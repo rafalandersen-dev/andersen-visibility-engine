@@ -4,6 +4,12 @@ on:
   pull_request:
     paths:
       - "src/**"
+      - "build/**"
+      - "public/**"
+      - vite.config.ts
+      - tsconfig.json
+      - "scripts/verify-deployed-source*.ts"
+      - vitest.config.ts
       - "supabase/migrations/**"
       - package.json
       - package-lock.json
@@ -15,6 +21,12 @@ on:
     branches: [main]
     paths:
       - "src/**"
+      - "build/**"
+      - "public/**"
+      - vite.config.ts
+      - tsconfig.json
+      - "scripts/verify-deployed-source*.ts"
+      - vitest.config.ts
       - "supabase/migrations/**"
       - package.json
       - package-lock.json
@@ -56,3 +68,13 @@ jobs:
         run: npx --no-install tsc --noEmit
       - name: Build with the frozen Bun dependency tree
         run: npm run build
+      - name: Compare the compiled release identity and static manifest with the checked-out commit
+        run: |
+          node --input-type=module - <<'JS'
+          import app from './.output/server/index.mjs';
+          import { writeFileSync } from 'node:fs';
+          const response = await app.fetch(new Request('https://release.test/api/app-version'), {}, { waitUntil() {} });
+          if (!response.ok) throw new Error('Compiled release identity is unavailable');
+          writeFileSync(process.env.RUNNER_TEMP + '/milo-version.json', await response.text());
+          JS
+          bun scripts/verify-deployed-source.ts HEAD "$RUNNER_TEMP/milo-version.json" .output/public/assets/milo-source-*.json
