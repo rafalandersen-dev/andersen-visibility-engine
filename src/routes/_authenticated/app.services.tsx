@@ -60,37 +60,31 @@ function ServicesPage() {
         </Button>
       }
     >
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-secondary/60 text-xs uppercase tracking-[0.14em] text-muted-foreground">
-            <tr>
-              <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.name")}</th>
-              <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.type")}</th>
-              <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.audience")}</th>
-              <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.location")}</th>
-              <th className="text-left px-5 py-3 font-medium">{t("evidenceScreen.priority")}</th>
-              <th className="w-32" />
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-border">
-            {items.length === 0 ? (
+      {items.length === 0 ? (
+        <div className="rounded-lg border border-border bg-card px-5 py-12 text-center">
+          <div className="font-display text-lg mb-1">{t("servicesScreen.emptyTitle")}</div>
+          <p className="text-sm text-muted-foreground max-w-md mx-auto">
+            {t("servicesScreen.emptyHelp")}
+          </p>
+          <Button className="mt-4" onClick={startCreate}>
+            <Plus className="h-4 w-4" /> {t("servicesScreen.first")}
+          </Button>
+        </div>
+      ) : (
+        <div className="rounded-lg border border-border bg-card overflow-x-auto">
+          <table className="w-full min-w-[40rem] text-sm">
+            <thead className="bg-secondary/60 text-xs uppercase tracking-[0.14em] text-muted-foreground">
               <tr>
-                <td colSpan={6} className="px-5 py-12">
-                  <div className="text-center">
-                    <div className="font-display text-lg mb-1">
-                      {t("servicesScreen.emptyTitle")}
-                    </div>
-                    <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                      {t("servicesScreen.emptyHelp")}
-                    </p>
-                    <Button className="mt-4" onClick={startCreate}>
-                      <Plus className="h-4 w-4" /> {t("servicesScreen.first")}
-                    </Button>
-                  </div>
-                </td>
+                <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.name")}</th>
+                <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.type")}</th>
+                <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.audience")}</th>
+                <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.location")}</th>
+                <th className="text-left px-5 py-3 font-medium">{t("evidenceScreen.priority")}</th>
+                <th className="w-32" />
               </tr>
-            ) : (
-              items.map((s) => (
+            </thead>
+            <tbody className="divide-y divide-border">
+              {items.map((s) => (
                 <tr key={s.id} className="hover:bg-secondary/40">
                   <td className="px-5 py-3">
                     <div className="font-medium">{s.name}</div>
@@ -108,7 +102,7 @@ function ServicesPage() {
                   <td className="px-5 py-3">
                     <PriorityPill p={s.priority} />
                   </td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="px-5 py-3 text-right whitespace-nowrap">
                     <Button
                       variant="ghost"
                       size="icon"
@@ -130,11 +124,11 @@ function ServicesPage() {
                     </Button>
                   </td>
                 </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </div>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       {(editing || creating) && (
         <Editor

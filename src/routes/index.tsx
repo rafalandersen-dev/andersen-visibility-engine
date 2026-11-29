@@ -14,7 +14,6 @@ import {
   FileText,
   Gauge,
   Globe,
-  Leaf,
   LinkSimple,
   Lock,
   Medal,
@@ -191,29 +190,30 @@ function Hero({ t }: { t: HomeTranslate }) {
             <span className="text-[#bd9250]">{t("publicHome.heroEmphasis")}</span>{" "}
             {t("publicHome.heroAfter")}
           </h1>
-          <p className="mt-6 text-[19px] leading-8 text-[#647183]">{t("publicHome.heroLead")}</p>
+          <p className="mt-6 text-[19px] leading-8 text-[#647183]">
+            {t("publicBeta.aGuided30DaySetupToPlan")}
+          </p>
           <p className="mt-3 max-w-[410px] text-[15px] leading-6 text-[#647183]">
-            {t("publicHome.heroBody", { count: PLAN_LIMITS.agency.maxProjects })}
+            {t("publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually")}
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg" className="min-w-[142px] gap-2">
-              <Link to="/auth" search={{ mode: "register" }}>
-                {t("publicHome.startFree")}
+              <Link to="/beta">
+                {t("publicStudies.beta")}
                 <ArrowRight size={17} />
               </Link>
             </Button>
             <Button asChild size="lg" variant="outline">
-              <a href="#how">{t("publicHome.seeHow")}</a>
+              <Link to="/case-studies">{t("publicBeta.examples")}</Link>
+            </Button>
+            <Button asChild size="lg" variant="ghost">
+              <Link to="/auth" search={{ mode: "register" }}>
+                {t("publicHome.startFree")}
+              </Link>
             </Button>
           </div>
           <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-3 text-[10px] text-[#647183]">
             <TrustItem icon={CheckCircle} label={t("publicHome.noCard")} />
-            <TrustItem icon={Lock} label={t("publicHome.noAgency")} />
-            <TrustItem icon={Leaf} label={t("publicHome.selfService")} />
-            <TrustItem
-              icon={UsersThree}
-              label={t("publicHome.agencyProjects", { count: PLAN_LIMITS.agency.maxProjects })}
-            />
           </div>
         </div>
 

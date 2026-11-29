@@ -39,7 +39,7 @@ it.each(UI_LANGUAGE_CODES)(
     state.locale = language;
     const html = render(Beta);
     expect(links(html)).toEqual(links(baseline));
-    expect(links(html)).toContain("/auth?source=beta");
+    expect(links(html)).not.toContain("/auth?source=beta");
     expect(links(html)).toContain("mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta");
     expect(paragraphs(html)).toHaveLength(4);
     expect(paragraphs(html)).toEqual(paragraphs(baseline));

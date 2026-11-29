@@ -14,7 +14,8 @@ import { toast } from "sonner";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { z } from "zod";
-import { safeRedirect, startOAuthSignIn } from "@/lib/auth-redirect";
+import { PLAN_META } from "@/lib/billing";
+import { parseSignupInterest, postSignupPath, startOAuthSignIn } from "@/lib/auth-redirect";
 
 import {
   EMAIL_LANGUAGE_OPTIONS,
@@ -26,6 +27,12 @@ const searchSchema = z.object({
   mode: z.enum(["login", "register", "reset"]).optional(),
   message: z.string().optional(),
   redirect: z.string().optional(),
+  // Public entry points (free audit, market pages, pricing) say where the visitor came from and which
+  // plan/market they looked at. Interest only: validated by `parseSignupInterest`, never an entitlement.
+  source: z.string().optional(),
+  website: z.string().optional(),
+  plan: z.string().optional(),
+  market: z.string().optional(),
 });
 // `safeRedirect` (only an internal /app path survives as the post-login target — prevents open redirect)
 // now lives in `@/lib/auth-redirect` so the password flow, the Google/Apple callback and the tests share
@@ -33,35 +40,48 @@ const searchSchema = z.object({
 
 export const Route = createFileRoute("/auth")({
   validateSearch: searchSchema,
-  head: () => ({
-    meta: [
-      { title: "Sign in — Milo Growth" },
-      {
-        name: "description",
-        content:
-          "Sign in or create your Milo Growth account to plan your monthly business visibility workflow.",
-      },
-      { property: "og:title", content: "Sign in — Milo Growth" },
-      {
-        property: "og:description",
-        content:
-          "Sign in or create your Milo Growth account to plan your monthly business visibility workflow.",
-      },
-      { property: "og:url", content: "https://milogrowth.com/auth" },
-      { name: "robots", content: "noindex" },
-    ],
-    links: [{ rel: "canonical", href: "https://milogrowth.com/auth" }],
-  }),
+  head: ({ match }) => {
+    const title =
+      modeFromParam(match.search.mode, isPublicEntry(match.search)) === "signup"
+        ? "Create account — Milo Growth"
+        : "Sign in — Milo Growth";
+    return {
+      meta: [
+        { title },
+        {
+          name: "description",
+          content:
+            "Sign in or create your Milo Growth account to plan your monthly business visibility workflow.",
+        },
+        { property: "og:title", content: title },
+        {
+          property: "og:description",
+          content:
+            "Sign in or create your Milo Growth account to plan your monthly business visibility workflow.",
+        },
+        { property: "og:url", content: "https://milogrowth.com/auth" },
+        { name: "robots", content: "noindex" },
+      ],
+      links: [{ rel: "canonical", href: "https://milogrowth.com/auth" }],
+    };
+  },
 
   component: AuthPage,
 });
 
 type Mode = "signin" | "signup" | "reset";
 
-function modeFromParam(p: string | undefined): Mode {
+// A visitor sent here from a public "get started" entry point (no explicit mode) is creating an account,
+// so the heading and form must say so instead of defaulting to sign-in.
+function isPublicEntry(s: { source?: string; plan?: string; market?: string }): boolean {
+  return Boolean(s.source || s.plan || s.market);
+}
+
+function modeFromParam(p: string | undefined, fromPublicEntry = false): Mode {
   if (p === "register") return "signup";
   if (p === "reset") return "reset";
-  return "signin";
+  if (p === "login") return "signin";
+  return fromPublicEntry ? "signup" : "signin";
 }
 
 function AuthPage() {
@@ -69,7 +89,9 @@ function AuthPage() {
   const { session, loading } = useAuth();
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const [mode, setMode] = useState<Mode>(() => modeFromParam(search.mode));
+  const fromPublicEntry = isPublicEntry(search);
+  const interest = parseSignupInterest({ plan: search.plan, market: search.market });
+  const [mode, setMode] = useState<Mode>(() => modeFromParam(search.mode, fromPublicEntry));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -77,8 +99,19 @@ function AuthPage() {
   const [emailLanguage, setEmailLanguage] = useState<EmailLanguage>("en");
 
   useEffect(() => {
-    setMode(modeFromParam(search.mode));
-  }, [search.mode]);
+    setMode(modeFromParam(search.mode, fromPublicEntry));
+  }, [search.mode, fromPublicEntry]);
+
+  const headingKey =
+    mode === "signup"
+      ? "authScreen.createHeading"
+      : mode === "reset"
+        ? "authScreen.resetHeading"
+        : "authScreen.signIn";
+  // The route's `head` only knows the URL; keep the tab title in step with the mode switched in-page.
+  useEffect(() => {
+    document.title = `${t(headingKey)} — Milo Growth`;
+  }, [headingKey, t]);
 
   useEffect(() => {
     if (search.message) toast.success(search.message);
@@ -90,7 +123,7 @@ function AuthPage() {
   // present (e.g. /app/connect?req=…), otherwise the dashboard. A redirect that
   // carries a query uses a full navigation so the search params are preserved.
   function goAfterAuth() {
-    const dest = safeRedirect(search.redirect);
+    const dest = postSignupPath(search.redirect, interest);
     if (dest !== "/app") window.location.assign(dest);
     else navigate({ to: "/app", replace: true });
   }
@@ -114,7 +147,9 @@ function AuthPage() {
             emailLanguage,
             password,
             displayName: displayName || email.split("@")[0],
-            redirectTo: `${window.location.origin}/app`,
+            // The confirmation link lands on the validated deep link, else onboarding carrying the plan/market
+            // interest, else /app. Interest is display-only and grants nothing.
+            redirectTo: `${window.location.origin}${postSignupPath(search.redirect, interest)}`,
           },
         });
         toast.success(t("authScreen.signupSent"));
@@ -153,7 +188,10 @@ function AuthPage() {
       // same validated navigation the password flow performs. Never a foreign or non-/app destination.
       const result = await startOAuthSignIn(
         provider,
-        { origin: window.location.origin, redirect: search.redirect },
+        {
+          origin: window.location.origin,
+          redirect: mode === "signup" ? postSignupPath(search.redirect, interest) : search.redirect,
+        },
         (p, opts) => lovable.auth.signInWithOAuth(p, opts),
       );
       if (result && "error" in result && result.error) {
@@ -200,20 +238,33 @@ function AuthPage() {
           >
             ← {t("authScreen.home")}
           </Link>
-          <h1 className="font-display text-3xl">
-            {t(
-              mode === "signup"
-                ? "authScreen.createHeading"
-                : mode === "reset"
-                  ? "authScreen.resetHeading"
-                  : "authScreen.signIn",
-            )}
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {mode === "signup"
-              ? t("authScreen.signupHelp", { plan: t("billingScreen.freePreview") })
-              : t(mode === "reset" ? "authScreen.resetHelp" : "authScreen.signInHelp")}
-          </p>
+          <h1 className="font-display text-3xl">{t(headingKey)}</h1>
+          {mode === "signup" && (
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t("authScreen.signupHelp", { plan: t("billingScreen.freePreview") })}
+            </p>
+          )}
+          {mode === "signup" ? (
+            interest ? (
+              // Interest the visitor chose on a public page; the account itself is not changed by it.
+              <p className="mt-2 text-sm text-muted-foreground">
+                {[
+                  interest.plan
+                    ? interest.plan === "freePreview"
+                      ? t("billingScreen.freePreview")
+                      : PLAN_META[interest.plan].name
+                    : "",
+                  interest.region ? t(`market.${interest.region.toUpperCase()}`) : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </p>
+            ) : null
+          ) : (
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t(mode === "reset" ? "authScreen.resetHelp" : "authScreen.signInHelp")}
+            </p>
+          )}
 
           <form onSubmit={handleSubmit} className="mt-8 space-y-4">
             {mode === "signup" ? (
@@ -284,7 +335,7 @@ function AuthPage() {
                 busy
                   ? "authScreen.wait"
                   : mode === "signup"
-                    ? "authScreen.create"
+                    ? "authScreen.createHeading"
                     : mode === "reset"
                       ? "authScreen.sendReset"
                       : "authScreen.signIn",

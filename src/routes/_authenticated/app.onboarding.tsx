@@ -22,6 +22,8 @@ import {
   ProjectLimitError,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { parseSignupInterest } from "@/lib/auth-redirect";
+import { PLAN_META, type PlanId } from "@/lib/billing";
 import {
   MARKETS,
   LANGUAGE_OPTIONS,
@@ -44,7 +46,7 @@ import {
 } from "@/lib/mock-ai";
 import { defaultAssetTypeFor } from "@/components/CreateContentDialog";
 import type { Market, Currency, OnboardingLanguage, Priority, Project } from "@/lib/types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ProjectKnowledgePanel } from "@/components/ProjectKnowledgePanel";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react";
@@ -125,6 +127,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
   const alive = useRef(true);
   const baseline = useRef<Partial<Project> | undefined>(undefined);
   const [restoredDraft, setRestoredDraft] = useState(false);
+  const [planInterest, setPlanInterest] = useState<PlanId | undefined>();
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -193,6 +196,30 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
         }
       }
       sessionStorage.removeItem("milo_free_audit");
+    } catch {
+      /* ignore */
+    }
+    // Plan/market the visitor looked at before signing up arrive in the URL (validated; never read from
+    // device storage, so another person's earlier visit cannot leak in). The market is only a starting
+    // point for the still-editable field; the plan is shown back as interest and grants nothing.
+    try {
+      const params = new URLSearchParams(window.location.search);
+      const interest = parseSignupInterest({
+        plan: params.get("plan"),
+        market: params.get("market"),
+      });
+      setPlanInterest(interest?.plan);
+      if (interest?.region && !restored) {
+        const market = interest.region.toUpperCase() as Market;
+        const d = marketDefaults(market);
+        setW((p) => ({
+          ...p,
+          market,
+          currency: d.currency,
+          appLanguage: d.appLanguage,
+          primaryContentLanguage: d.primaryContentLanguage,
+        }));
+      }
     } catch {
       /* ignore */
     }
@@ -594,55 +621,72 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           <div className="mt-7 space-y-6">
             {step === 1 && (
               <>
+                {planInterest ? (
+                  <div className="rounded-md border border-gold/30 bg-gold/5 px-3 py-2 text-xs text-foreground/80">
+                    {planInterest === "freePreview"
+                      ? t("billingScreen.freePreview")
+                      : PLAN_META[planInterest].name}
+                  </div>
+                ) : null}
                 <Field label={t("onboarding.market")}>
-                  <Select value={w.market} onValueChange={(v) => setMarket(v as Market)}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MARKETS.map((m) => (
-                        <SelectItem key={m.value} value={m.value}>
-                          {t(marketKey(m.value))}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Helper>{t("onboarding.marketHint", { currency: w.currency })}</Helper>
+                  {({ id }) => (
+                    <>
+                      <Select value={w.market} onValueChange={(v) => setMarket(v as Market)}>
+                        <SelectTrigger id={id}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {MARKETS.map((m) => (
+                            <SelectItem key={m.value} value={m.value}>
+                              {t(marketKey(m.value))}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Helper>{t("onboarding.marketHint", { currency: w.currency })}</Helper>
+                    </>
+                  )}
                 </Field>
                 <div className="grid md:grid-cols-2 gap-5">
                   <Field label={t("onboarding.appLanguage")}>
-                    <Select
-                      value={w.appLanguage}
-                      onValueChange={(v) => set("appLanguage", v as OnboardingLanguage)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {LANGUAGE_OPTIONS.map((l) => (
-                          <SelectItem key={l.value} value={l.value}>
-                            {t(`lang.${l.value}`)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {({ id }) => (
+                      <Select
+                        value={w.appLanguage}
+                        onValueChange={(v) => set("appLanguage", v as OnboardingLanguage)}
+                      >
+                        <SelectTrigger id={id}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {LANGUAGE_OPTIONS.map((l) => (
+                            <SelectItem key={l.value} value={l.value}>
+                              {t(`lang.${l.value}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   </Field>
                   <Field label={t("onboarding.contentLanguage")}>
-                    <Select
-                      value={w.primaryContentLanguage}
-                      onValueChange={(v) => set("primaryContentLanguage", v as ContentLanguageCode)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {CONTENT_LANGUAGE_OPTIONS.map((l) => (
-                          <SelectItem key={l.value} value={l.value}>
-                            {l.native === l.label ? l.label : `${l.native} · ${l.label}`}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {({ id }) => (
+                      <Select
+                        value={w.primaryContentLanguage}
+                        onValueChange={(v) =>
+                          set("primaryContentLanguage", v as ContentLanguageCode)
+                        }
+                      >
+                        <SelectTrigger id={id}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CONTENT_LANGUAGE_OPTIONS.map((l) => (
+                            <SelectItem key={l.value} value={l.value}>
+                              {l.native === l.label ? l.label : `${l.native} · ${l.label}`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   </Field>
                 </div>
               </>
@@ -729,11 +773,15 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
                   </div>
                 ) : null}
                 <div className="grid md:grid-cols-2 gap-5">
-                  <Field label={`${t("onboarding.businessName")} *`}>
-                    <Input
-                      value={w.businessName}
-                      onChange={(e) => set("businessName", e.target.value)}
-                    />
+                  <Field label={t("onboarding.businessName")} required>
+                    {({ id, required }) => (
+                      <Input
+                        id={id}
+                        required={required}
+                        value={w.businessName}
+                        onChange={(e) => set("businessName", e.target.value)}
+                      />
+                    )}
                   </Field>
                   <Field label={t("onboarding.businessType")}>
                     <Input
@@ -957,7 +1005,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           </div>
 
           {/* Footer */}
-          <div className="mt-9 flex items-center justify-between">
+          <div className="mt-9 flex flex-wrap items-center justify-between gap-2">
             <Button
               variant="ghost"
               onClick={() => setStep((s) => Math.max(1, s - 1))}
@@ -965,8 +1013,20 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
             >
               <ArrowLeft className="h-4 w-4" /> {t("common.back")}
             </Button>
+            {step === 3 && (
+              <Button
+                variant="outline"
+                onClick={() => void handleGenerate()}
+                disabled={!canContinue || generating || scanning || knowledgeBusy}
+              >
+                {t("knowledge.ui.reviewKnowledge")}
+              </Button>
+            )}
             {step < 7 ? (
-              <Button onClick={handleContinue} disabled={scanning || knowledgeBusy || !canContinue}>
+              <Button
+                onClick={handleContinue}
+                disabled={generating || scanning || knowledgeBusy || !canContinue}
+              >
                 {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 {t("common.continue")} <ArrowRight className="h-4 w-4" />
               </Button>
@@ -987,11 +1047,27 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+// The control is rendered through a render prop so the label can point at it with `htmlFor`: Radix
+// SelectTrigger and Input accept the generated id, giving each field a programmatic accessible name.
+function Field({
+  label,
+  required,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode | ((control: { id: string; required?: boolean }) => React.ReactNode);
+}) {
+  const id = useId();
   return (
     <div>
-      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
-      <div className="mt-1.5">{children}</div>
+      <Label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+        {label}
+        {required ? <span aria-hidden="true"> *</span> : null}
+      </Label>
+      <div className="mt-1.5">
+        {typeof children === "function" ? children({ id, required }) : children}
+      </div>
     </div>
   );
 }
