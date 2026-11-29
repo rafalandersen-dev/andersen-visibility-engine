@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { hrConversation } from "./hr-conversation";
 import { hrWorkflow } from "./hr-workflow";
 import { hrEvidence } from "./hr-evidence";
@@ -151,10 +155,10 @@ export const HR_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: hrConfig,
+    copy: stagedConfiguration(hrConfig),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "aedd7bf",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "aedd7bf (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "public beta",

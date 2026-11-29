@@ -1,3 +1,5 @@
+import { STAGED_CONFIGURATION_SOURCE_HASH } from "./configuration-consent-fallback";
+
 /** Reviewed English source fingerprints. Source changes require translation review before updating. */
 export const DE_AUTHORING_SOURCE_REVISION = "5a9416d74f532b65f78c0f19b89d221c6b2af6c2";
 export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
@@ -22,7 +24,9 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   knowledge: "1e4b4ca8d390967bb9420df4148f75cd81ba4516ed137e06496ba213a3652c59",
   technical: "106a19b8ceaf725528ddc9d4de7317d823108425584418d93729346f29c135e6",
   measurements: "2080a1c30718c7f9c9a2c3f414305a52232950b304c200e271c0b6945f125cb8",
-  configuration: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+  // Shared with every staged locale; app-connection consent messages are reviewed English fallback
+  // (./configuration-consent-fallback.ts), not a German review record.
+  configuration: STAGED_CONFIGURATION_SOURCE_HASH,
   evidence: "1f9a2a7eea39cee7f70dfc8fa256ee24b64223a0743142ff8894fbde7cdbb2f5",
   links: "7b8c4cfd6fb08b518e7e0eb7fd53e767b72972a0048a75521eda0d4b9ebd40d7",
   outreach: "c2bfe98eb710f1587237c92b04696e6f9221e67def7d1080eb7ce08e3d1161b4",

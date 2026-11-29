@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { fiConversation } from "./fi-conversation";
 import { fiWorkflow } from "./fi-workflow";
 import { fiEvidence } from "./fi-evidence";
@@ -152,10 +156,10 @@ export const FI_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: fiConfiguration,
+    copy: stagedConfiguration(fiConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "5cb0696",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "5cb0696 (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "public beta",

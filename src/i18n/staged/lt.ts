@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { ltAnalyticsScreen } from "./lt-analytics-screen";
 import { ltAuditScreen } from "./lt-audit-screen";
 import { ltAuthScreen } from "./lt-auth-screen";
@@ -292,10 +296,10 @@ export const LT_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: { ...ltConfiguration, ...ltCoverage },
+    copy: stagedConfiguration({ ...ltConfiguration, ...ltCoverage }),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "ff9b085",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "ff9b085 (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "conversation",

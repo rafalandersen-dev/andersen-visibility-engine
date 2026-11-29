@@ -14,7 +14,7 @@ Milo Growth exposes one **MCP server** so you can work with your Milo data from 
 | Capability                                                                                                                                                                                              | How it is granted                                                                                                                                                                                                                                                                                                                                                                                                        | Notes                                                                                                                                                                                                                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | **Reads** — `list_projects`, `get_project_brief`, `get_project_readiness`, `list_opportunities`, `list_content`, `get_content`, `get_latest_audit`, `get_gsc_summary`, `list_authority_opportunities`   | Milo connection token (all reads, never writes), or OAuth read scopes `milo.projects.read`, `milo.content.read`, `milo.insights.read`, `milo.authority.read` (the default OAuth grant)                                                                                                                                                                                                                                   | Never modifies Milo data                                                                                                                                                                                                             |
-| **Draft / proposal tools** — profile fill, opportunity batch, growth task, project recommendation, content draft create/update, image attach to an unpublished draft, pending actions (create/list/get) | **OAuth only**, and only while Milo's operator has the write feature switched on in the deployment (`MCP_WRITE_TOOLS_ENABLED`, a deployment environment flag — there is no per-workspace toggle in the Milo UI); each tool needs an explicit write or propose scope (`milo.projects.write`, `milo.content.write`, `milo.tasks.write`, `milo.actions.propose`). Proposals land as items the owner approves in the Milo UI | Never available to a connection token. While the flag is off (the last recorded July 2026 smoke state; current deployment state unverified), these tools are not listed, the scopes are not issued, and the OAuth grant is read-only |
+| **Draft / proposal tools** — profile fill, opportunity batch, growth task, project recommendation, content draft create/update, image attach to an unpublished draft, pending actions (create/list/get) | **OAuth only**, and only while Milo's operator has the write feature switched on in the deployment (`MCP_WRITE_TOOLS_ENABLED`, a deployment environment flag — there is no per-workspace toggle in the Milo UI); each tool needs an explicit write or propose scope (`milo.projects.write`, `milo.content.write`, `milo.tasks.write`, `milo.actions.propose`). Proposals land as items the owner approves in the Milo UI | Never available to a connection token. While the flag is off (as recorded after the July 2026 smoke), these tools are not listed, the scopes are not issued, and the OAuth grant is read-only |
 | **Publishing, deleting, settings, billing**                                                                                                                                                             | **Not available through the connector**                                                                                                                                                                                                                                                                                                                                                                                  | `milo.content.publish` is defined but never issuable; publishing stays in Milo's own approval flow                                                                                                                                   |
 
 Tokens and OAuth grants are stored hashed / server-side only, shown once, never logged, and revocable at any time. A tool called without its scope returns JSON-RPC error `-32002` ("Insufficient scope for this tool.").
@@ -30,7 +30,7 @@ Official route: [Get started with custom connectors using remote MCP](https://su
 1. **Settings → Connectors → Add custom connector.**
 2. Enter `https://milogrowth.com/api/mcp` and click **Add**. Leave the advanced OAuth client id/secret empty: Milo supports dynamic client registration and PKCE (`S256`), so Claude registers itself.
 3. Sign in to Milo when the browser window opens and **Allow access**. The grant is read-only by default; write/propose scopes are only offered while the operator deployment flag described above is on.
-4. The connector then appears under **Project Setup → Claude connector (MCP) → Connected apps**, where you can see its scopes and revoke it.
+4. The connector then appears under **Project Setup → MCP connector → Connected apps**, where you can see its scopes and revoke it.
 
 > `claude_desktop_config.json` (Settings → Developer → Edit Config) is Claude Desktop's mechanism for **local** MCP servers that Desktop launches itself (`command` / `args`): [Connect to local MCP servers](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers). Remote servers reach Desktop through Connectors, as above: [Connect to remote MCP servers](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-remote-servers). A `url` + `headers` entry in that file is not a documented route, and the Milo setup page no longer shows one.
 
@@ -38,7 +38,7 @@ Official route: [Get started with custom connectors using remote MCP](https://su
 
 Official route: [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp) — HTTP transport with a custom header, or OAuth.
 
-With a Milo connection token (generate it under **Project Setup → Claude connector (MCP)**; it is shown once, and the CLI line the page shows contains it — run it in your own shell, do not paste it into a shared file):
+With a Milo connection token (generate it under **Project Setup → MCP connector**; it is shown once, and the CLI line the page shows contains it — run it in your own shell, do not paste it into a shared file):
 
 ```bash
 claude mcp add --transport http milo-growth https://milogrowth.com/api/mcp \
@@ -61,16 +61,27 @@ Project-shared configuration (`.mcp.json`, checked in **without** the secret —
 
 Or, on a deployment with OAuth enabled (see the prerequisite above), with OAuth instead of a token: `claude mcp add --transport http milo-growth https://milogrowth.com/api/mcp`, then run `/mcp` inside Claude Code (or `claude mcp login milo-growth`) and complete the browser sign-in.
 
-## ChatGPT (custom MCP connector, Developer mode)
+## ChatGPT (custom MCP server)
 
-Official sources: [ChatGPT Developer mode](https://developers.openai.com/api/docs/guides/developer-mode.md) and [Building MCP servers for ChatGPT](https://developers.openai.com/api/docs/mcp.md) (OpenAI developer docs, read 28 September 2026).
+Current route: the Business trial steps below, from OpenAI's Help Center. OpenAI's plugin authentication page ([developers.openai.com/plugins/build/auth](https://developers.openai.com/plugins/build/auth)) lists dynamic client registration and PKCE as supported, which is what Milo's OAuth endpoints implement.
 
-- Eligibility as documented: "Available to Pro, Plus, Business, Enterprise, and Education accounts on the web." The OpenAI Help Center states that on Business/Enterprise/Edu a workspace admin must first enable Developer mode (that page could not be retrieved directly here; see the evidence matrix).
-- Transports as documented: "Supported MCP protocols: SSE and streaming HTTP." Milo serves plain JSON-RPC over HTTP `POST` and does not implement SSE streaming; whether ChatGPT's streaming-HTTP client accepts Milo's responses has **not** been tested, and the missing SSE is not by itself proof of incompatibility.
-- Authentication: OAuth or no-auth; "Dynamic client registration remains supported when configured." Milo's registration endpoint is implemented and served only while the deployment has OAuth enabled; on such a deployment ChatGPT can register itself.
-- Writes: "Write actions by default require confirmation." ChatGPT can remember an approve/deny choice per conversation. With Milo's write flag off, no write tool is listed anyway.
+Transport and write behaviour as documented by OpenAI's developer docs (read 28 September 2026): "Supported MCP protocols: SSE and streaming HTTP." Milo serves plain JSON-RPC over HTTP `POST` and does not implement SSE streaming; whether ChatGPT's streaming-HTTP client accepts Milo's responses has **not** been tested, and the missing SSE is not by itself proof of incompatibility. "Write actions by default require confirmation." With Milo's write flag off, no write tool is listed anyway.
 
-Steps, as documented:
+### ChatGPT Business trial route (read-only pilot)
+
+The [OpenAI connection guide](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) was checked on 29 November 2026.
+
+1. In ChatGPT open **Plugins → Add custom MCP server**, paste `https://milogrowth.com/api/mcp` and choose **OAuth**. Workspaces still on the older layout use **Workspace settings → Apps → Create**.
+2. Sign in to Milo. The consent screen names the requesting app (a name the app supplied itself; Milo does not verify it) and lists the scopes actually requested.
+3. For the pilot, approve only the read permissions. The grant covers the whole Milo account (every project), not one project. If the consent screen asks for write or proposal access, choose **Cancel**.
+
+The Milo setup page shows these steps and the OpenAI link only while the status call reports OAuth enabled; with OAuth off or unverified it shows a short "not available / not verified" line instead.
+
+**Status, kept apart:** _Read-only pilot acceptance_ is a Milo decision about what to approve. _Exact-client status_ is **unverified**: we have no verified tool call from ChatGPT Business. Live discovery advertises the four read scopes and write scopes, refresh tokens, PKCE and dynamic client registration; that is not evidence that ChatGPT Business accepts the server.
+
+### Historical: developer-mode route (OpenAI developer docs, read 28 September 2026)
+
+Superseded by the route above and kept only as a record of what was documented then; Business/Enterprise/Edu workspaces needed an admin to enable Developer mode first. Steps as documented at the time:
 
 1. In ChatGPT, open **Settings → Security and login** and turn on **Developer mode** (Business/Enterprise/Edu: after the admin has enabled it).
 2. Go to [chatgpt.com/plugins](https://chatgpt.com/plugins), select the **plus** button and create a **developer-mode app** for the remote MCP server, URL `https://milogrowth.com/api/mcp`, authentication **OAuth**; complete the Milo sign-in.
@@ -92,8 +103,8 @@ Documented custom-connector routes. "Documented route" is what the vendor's page
 
 ## Disconnect / revoke
 
-- **Connection tokens:** Project Setup → Claude connector (MCP) → trash icon → revoke (immediate). Also remove the server from the client.
-- **OAuth grants:** Project Setup → Claude connector (MCP) → Connected apps → revoke; and remove the connector in the client.
+- **Connection tokens:** Project Setup → MCP connector → trash icon → revoke (immediate). Also remove the server from the client.
+- **OAuth grants (any client, Claude or ChatGPT):** Project Setup → MCP connector → Connected apps → revoke; and remove the connector in the client.
 
 ## Troubleshooting (check state first; do not churn credentials)
 

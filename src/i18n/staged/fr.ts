@@ -1,4 +1,5 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import { stagedConfiguration } from "./configuration-consent-fallback";
 import { frConversation } from "./fr-conversation";
 import { frPublicStudies } from "./fr-public-studies";
 import { frPublicPricing } from "./fr-public-pricing";
@@ -109,7 +110,7 @@ export const FR_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: frConfiguration,
+    copy: stagedConfiguration(frConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
   },
   {

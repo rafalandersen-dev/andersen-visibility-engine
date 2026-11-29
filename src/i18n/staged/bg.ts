@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { bgConversation } from "./bg-conversation";
 import { bgWorkflow } from "./bg-workflow";
 import { bgEvidence } from "./bg-evidence";
@@ -151,10 +155,10 @@ export const BG_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: bgConfiguration,
+    copy: stagedConfiguration(bgConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "abd962a",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "abd962a (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "public beta",
