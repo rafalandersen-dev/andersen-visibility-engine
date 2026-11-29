@@ -987,11 +987,11 @@ export const da: Record<string, string> = {
     "Shopify understøtter kun blogartikler. Dette indhold udgives som en blogartikel.",
 
   // ---- Claude connector (MCP) ----
-  "claude.title": "Claude-forbindelse (MCP)",
+  "claude.title": "MCP-forbindelse",
   "claude.subtitle":
     "Forbind Milo til Claude som en MCP-forbindelse, og læs dine projekter, muligheder, indhold, Milo Score, revisioner, Search Console- og autoritetsdata direkte i Claude. Claude Code kan bruge en forbindelsestoken (eller OAuth, hvor det er aktiveret); Claude.ai, Claude Desktop og Cowork kræver OAuth, som er en udrulningsindstilling — se dens status nedenfor.",
   "claude.accountNote":
-    "Forbindelsen er på kontoniveau: én token giver Claude skrivebeskyttet adgang til alle projekter i dette arbejdsområde.",
+    "Forbindelsen er på kontoniveau: én token giver den forbundne klient skrivebeskyttet adgang til alle projekter i dette arbejdsområde.",
   "claude.endpoint": "MCP-slutpunkt",
   "claude.label": "Token-etiket",
   "claude.labelPlaceholder": "f.eks. Min laptop",
@@ -1007,6 +1007,13 @@ export const da: Record<string, string> = {
   "claude.oauthUnavailableBody": "OAuth er slået fra i denne udrulning, så disse klienter kan ikke forbinde lige nu. Brug Claude Code med en forbindelsestoken nedenfor. Eksisterende tilladelser under Forbundne apps kan stadig gennemses og tilbagekaldes.",
   "claude.oauthUnknownHeading": "Claude.ai, Claude Desktop og Cowork (OAuth) — tilgængelighed ikke bekræftet",
   "claude.oauthUnknownBody": "Milo kunne ikke bekræfte, om OAuth er aktiveret i denne udrulning (indlæser stadig, eller statusforespørgslen mislykkedes). Stol ikke på OAuth-ruten, før status er indlæst. Claude Code med en forbindelsestoken virker uafhængigt af dette.",
+  "claude.chatgpt.heading": "ChatGPT Business-pilot — tilføj som brugerdefineret MCP-server (OAuth)",
+  "claude.chatgpt.steps": "Åbn i ChatGPT Plugins → Tilføj brugerdefineret MCP-server, indsæt MCP-endepunktet ovenfor (HTTPS), vælg OAuth, og log ind i Milo. Ældre arbejdsområder bruger Workspace settings → Apps → Create. Tilladelsen gælder hele din Milo-konto, ikke et enkelt projekt.",
+  "claude.chatgpt.pilot": "Skrivebeskyttet pilot: godkend kun læsetilladelserne. Hvis Milos samtykkeskærm beder om skrive- eller forslagsadgang, så vælg Annuller.",
+  "claude.chatgpt.unverified": "Ikke bekræftet: Milo har ikke gennemført en reel forbindelse med ChatGPT Business. Milos server tilbyder OAuth med opdateringstokens, PKCE og dynamisk klientregistrering, men det bekræfter ikke, at ChatGPT accepterer den.",
+  "claude.chatgpt.link": "OpenAI: forbind brugerdefinerede MCP-servere i ChatGPT",
+  "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — ikke tilgængelig i denne udrulning: OAuth er slået fra, så ingen opsætningstrin vises.",
+  "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — tilgængelighed ikke bekræftet: opsætningstrin er skjult, indtil OAuth-status er indlæst.",
   "claude.mcpJsonHeading": "Projektkonfiguration til Claude Code (.mcp.json)",
   "claude.mcpJsonNote": "Sikker at committe: den henviser til miljøvariablen MILO_MCP_TOKEN i stedet for en token. Sæt variablen til en forbindelsestoken på hver maskine.",
   "claude.activeTokens": "Aktive tokens",
@@ -1027,7 +1034,7 @@ export const da: Record<string, string> = {
   // ---- Claude connected apps (OAuth) ----
   "claude.apps.title": "Forbundne apps",
   "claude.apps.subtitle":
-    "Apps forbundet til din Milo Growth-konto via Claude.ai. Du kan til enhver tid tilbagekalde adgangen.",
+    "Apps forbundet til din Milo Growth-konto med OAuth. Du kan til enhver tid tilbagekalde adgangen.",
   "claude.apps.status.active": "Aktiv",
   "claude.apps.status.expired": "Udløbet",
   "claude.apps.status.revoked": "Tilbagekaldt",
@@ -1035,17 +1042,17 @@ export const da: Record<string, string> = {
   "claude.apps.expires": "token udløber",
   "claude.apps.unnamed": "Ukendt app",
   "claude.apps.revoke": "Tilbagekald adgang",
-  "claude.apps.revokeTitle": "Afbryd Claude?",
+  "claude.apps.revokeTitle": "Afbryd denne app?",
   "claude.apps.revokeBody":
-    "Claude mister øjeblikkeligt adgangen til dine Milo Growth-data. Dine projekter og dit indhold påvirkes ikke — intet slettes. Du kan altid forbinde igen fra Claude.ai.",
+    "Appen mister øjeblikkeligt adgangen til dine Milo Growth-data. Dine projekter og dit indhold påvirkes ikke — intet slettes. Du kan altid forbinde igen fra appen.",
   "claude.apps.revoked": "Adgang tilbagekaldt.",
   "claude.apps.revokeError": "Adgangen kunne ikke tilbagekaldes. Prøv igen.",
   "claude.apps.loadError": "Forbundne apps kunne ikke indlæses.",
 
-  // ---- Claude OAuth consent (Phase 3) ----
+  // ---- MCP OAuth consent (Phase 3) ----
   "connect.loading": "Indlæser autorisationsanmodning…",
-  "connect.badge": "Claude-forbindelse",
-  "connect.title": "Forbind Milo Growth til Claude",
+  "connect.badge": "Appforbindelse",
+  "connect.title": "Forbind en app til Milo Growth",
   "connect.write.badge": "Læse- og skriveadgang",
   "connect.write.title": "Skriverettigheder",
   "connect.write.warning":
@@ -1054,13 +1061,20 @@ export const da: Record<string, string> = {
   "connect.propose.title": "Forslagstilladelser",
   "connect.propose.warning":
     "Denne forbindelse kan foreslå ændringer til din godkendelse. Intet anvendes, før du godkender det i Milo. Den kan aldrig godkende sine egne forslag og kan aldrig udgive, slette noget eller ændre indstillinger eller fakturering.",
-  "connect.intro": "Claude anmoder om skrivebeskyttet adgang til dit Milo Growth-arbejdsområde.",
+  "connect.intro": "Appen nedenfor anmoder om skrivebeskyttet adgang til din Milo Growth-konto.",
+  "connect.intro.elevated":
+    "Appen nedenfor anmoder om mere end skrivebeskyttet adgang til din Milo Growth-konto. Gennemgå de markerede tilladelser nedenfor, før du tillader det.",
+  "connect.accountScope":
+    "Tilladelsen gælder hele din Milo-konto (alle projekter i den), ikke et enkelt projekt.",
+  "connect.clientSelfDeclared": "navn angivet af appen, ikke bekræftet af Milo",
+  "connect.pilotDecline":
+    "Kører du en skrivebeskyttet pilot? Denne anmodning går ud over læsning. Vælg Annuller, medmindre du vil give den.",
   "connect.requestedBy": "Anmodet af",
   "connect.account": "Logget ind som",
   "connect.readOnly": "Skrivebeskyttet adgang",
   "connect.requesting": "Anmoder om adgang til",
-  "connect.canTitle": "Claude vil kunne",
-  "connect.cannotTitle": "Claude vil IKKE kunne",
+  "connect.canTitle": "Denne app vil kunne",
+  "connect.cannotTitle": "Denne app vil IKKE kunne",
   "connect.can.projects": "Læse dine projekter og brandprofil",
   "connect.can.content": "Læse dine muligheder, udkast og Milo Score",
   "connect.can.insights": "Læse dine revisioner og Search Console-oversigter",
@@ -1074,14 +1088,14 @@ export const da: Record<string, string> = {
   "connect.cannot.approve": "Godkende eller anvende sine egne forslag",
   "connect.allow": "Tillad adgang",
   "connect.cancel": "Annuller",
-  "connect.footer": "Du kan afbryde Claude når som helst i Projektopsætning.",
+  "connect.footer": "Du kan afbryde denne app når som helst under Forbundne apps i Projektopsætning.",
   "connect.error.title": "Autorisationsanmodning utilgængelig",
   "connect.error.notFound": "Denne autorisationsanmodning kunne ikke findes.",
   "connect.error.expired": "Denne autorisationsanmodning er udløbet.",
   "connect.error.used": "Denne autorisationsanmodning er allerede blevet brugt.",
   "connect.error.client": "Den anmodende app er ukendt eller deaktiveret.",
-  "connect.error.restart": "Start forfra fra Claude.",
-  "connect.error.generic": "Noget gik galt. Start forfra fra Claude.",
+  "connect.error.restart": "Start forfra fra den app, du forbinder.",
+  "connect.error.generic": "Noget gik galt. Start forfra fra den app, du forbinder.",
 
   // ---- Billing ----
   "billing.stripeTest.title": "Test Stripe-betaling",

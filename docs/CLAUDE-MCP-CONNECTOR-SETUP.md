@@ -30,7 +30,7 @@ Official route: [Get started with custom connectors using remote MCP](https://su
 1. **Settings → Connectors → Add custom connector.**
 2. Enter `https://milogrowth.com/api/mcp` and click **Add**. Leave the advanced OAuth client id/secret empty: Milo supports dynamic client registration and PKCE (`S256`), so Claude registers itself.
 3. Sign in to Milo when the browser window opens and **Allow access**. The grant is read-only by default; write/propose scopes are only offered while the operator deployment flag described above is on.
-4. The connector then appears under **Project Setup → Claude connector (MCP) → Connected apps**, where you can see its scopes and revoke it.
+4. The connector then appears under **Project Setup → MCP connector → Connected apps**, where you can see its scopes and revoke it.
 
 > `claude_desktop_config.json` (Settings → Developer → Edit Config) is Claude Desktop's mechanism for **local** MCP servers that Desktop launches itself (`command` / `args`): [Connect to local MCP servers](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-local-servers). Remote servers reach Desktop through Connectors, as above: [Connect to remote MCP servers](https://modelcontextprotocol.io/docs/2026-07-28/develop/connect-remote-servers). A `url` + `headers` entry in that file is not a documented route, and the Milo setup page no longer shows one.
 
@@ -38,7 +38,7 @@ Official route: [Get started with custom connectors using remote MCP](https://su
 
 Official route: [Connect Claude Code to tools via MCP](https://code.claude.com/docs/en/mcp) — HTTP transport with a custom header, or OAuth.
 
-With a Milo connection token (generate it under **Project Setup → Claude connector (MCP)**; it is shown once, and the CLI line the page shows contains it — run it in your own shell, do not paste it into a shared file):
+With a Milo connection token (generate it under **Project Setup → MCP connector**; it is shown once, and the CLI line the page shows contains it — run it in your own shell, do not paste it into a shared file):
 
 ```bash
 claude mcp add --transport http milo-growth https://milogrowth.com/api/mcp \
@@ -70,6 +70,20 @@ Official sources: [ChatGPT Developer mode](https://developers.openai.com/api/doc
 - Authentication: OAuth or no-auth; "Dynamic client registration remains supported when configured." Milo's registration endpoint is implemented and served only while the deployment has OAuth enabled; on such a deployment ChatGPT can register itself.
 - Writes: "Write actions by default require confirmation." ChatGPT can remember an approve/deny choice per conversation. With Milo's write flag off, no write tool is listed anyway.
 
+### ChatGPT Business trial route (read-only pilot)
+
+Official route: [Connecting custom MCP servers in ChatGPT](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) (OpenAI Help Center; cited for this change, not re-fetched in this review).
+
+1. In ChatGPT open **Plugins → Add custom MCP server**, paste `https://milogrowth.com/api/mcp` and choose **OAuth**. Workspaces still on the older layout use **Workspace settings → Apps → Create**.
+2. Sign in to Milo. The consent screen names the requesting app (a name the app supplied itself; Milo does not verify it) and lists the scopes actually requested.
+3. For the pilot, approve only the read permissions. The grant covers the whole Milo account (every project), not one project. If the consent screen asks for write or proposal access, choose **Cancel**.
+
+The Milo setup page shows these steps and the OpenAI link only while the status call reports OAuth enabled; with OAuth off or unverified it shows a short "not available / not verified" line instead.
+
+**Status, kept apart:** _Read-only pilot acceptance_ is a Milo decision about what to approve. _Exact-client status_ is **unverified**: no real ChatGPT Business handshake has been completed against Milo. Live discovery advertises four read scopes plus optional write scopes, refresh tokens, PKCE and dynamic client registration; that is not evidence that ChatGPT Business accepts the server.
+
+### ChatGPT developer-mode route (as documented by OpenAI developer docs)
+
 Steps, as documented:
 
 1. In ChatGPT, open **Settings → Security and login** and turn on **Developer mode** (Business/Enterprise/Edu: after the admin has enabled it).
@@ -92,8 +106,8 @@ Documented custom-connector routes. "Documented route" is what the vendor's page
 
 ## Disconnect / revoke
 
-- **Connection tokens:** Project Setup → Claude connector (MCP) → trash icon → revoke (immediate). Also remove the server from the client.
-- **OAuth grants:** Project Setup → Claude connector (MCP) → Connected apps → revoke; and remove the connector in the client.
+- **Connection tokens:** Project Setup → MCP connector → trash icon → revoke (immediate). Also remove the server from the client.
+- **OAuth grants (any client, Claude or ChatGPT):** Project Setup → MCP connector → Connected apps → revoke; and remove the connector in the client.
 
 ## Troubleshooting (check state first; do not churn credentials)
 

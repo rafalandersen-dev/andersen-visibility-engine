@@ -985,11 +985,11 @@ export const sv: Record<string, string> = {
     "Shopify stöder endast blogginlägg. Detta innehåll publiceras som ett blogginlägg.",
 
   // ---- Claude connector (MCP) ----
-  "claude.title": "Claude-anslutning (MCP)",
+  "claude.title": "MCP-anslutning",
   "claude.subtitle":
     "Anslut Milo till Claude som en MCP-anslutning och läs dina projekt, möjligheter, innehåll, Milo Score, granskningar, Search Console- och auktoritetsdata direkt i Claude. Claude Code kan använda en anslutningstoken (eller OAuth där det är aktiverat); Claude.ai, Claude Desktop och Cowork kräver OAuth, som är en driftsättningsinställning — se dess status nedan.",
   "claude.accountNote":
-    "Anslutningen är på kontonivå: en token ger Claude skrivskyddad åtkomst till alla projekt i denna arbetsyta.",
+    "Anslutningen är på kontonivå: en token ger den anslutna klienten skrivskyddad åtkomst till alla projekt i denna arbetsyta.",
   "claude.endpoint": "MCP-slutpunkt",
   "claude.label": "Token-etikett",
   "claude.labelPlaceholder": "t.ex. Min laptop",
@@ -1005,6 +1005,13 @@ export const sv: Record<string, string> = {
   "claude.oauthUnavailableBody": "OAuth är avstängt i den här driftsättningen, så dessa klienter kan inte ansluta just nu. Använd Claude Code med en anslutningstoken nedan. Befintliga behörigheter under Anslutna appar kan fortfarande granskas och återkallas.",
   "claude.oauthUnknownHeading": "Claude.ai, Claude Desktop och Cowork (OAuth) — tillgänglighet inte verifierad",
   "claude.oauthUnknownBody": "Milo kunde inte bekräfta om OAuth är aktiverat i den här driftsättningen (laddar fortfarande, eller så misslyckades statusbegäran). Förlita dig inte på OAuth-vägen förrän statusen har lästs in. Claude Code med en anslutningstoken fungerar oberoende av detta.",
+  "claude.chatgpt.heading": "ChatGPT Business-pilot — lägg till som anpassad MCP-server (OAuth)",
+  "claude.chatgpt.steps": "Öppna i ChatGPT Plugins → Lägg till anpassad MCP-server, klistra in MCP-slutpunkten ovan (HTTPS), välj OAuth och logga in i Milo. Äldre arbetsytor använder Workspace settings → Apps → Create. Behörigheten gäller hela ditt Milo-konto, inte ett enskilt projekt.",
+  "claude.chatgpt.pilot": "Skrivskyddad pilot: godkänn bara läsbehörigheterna. Om Milos godkännandesida ber om skriv- eller förslagsåtkomst, välj Avbryt.",
+  "claude.chatgpt.unverified": "Inte verifierat: Milo har inte genomfört en verklig anslutning med ChatGPT Business. Milos server erbjuder OAuth med uppdateringstokens, PKCE och dynamisk klientregistrering, men det bekräftar inte att ChatGPT accepterar den.",
+  "claude.chatgpt.link": "OpenAI: ansluta anpassade MCP-servrar i ChatGPT",
+  "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — inte tillgängligt i den här driftsättningen: OAuth är avstängt, så inga installationssteg visas.",
+  "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — tillgänglighet inte verifierad: installationsstegen är dolda tills OAuth-statusen har lästs in.",
   "claude.mcpJsonHeading": "Projektkonfiguration för Claude Code (.mcp.json)",
   "claude.mcpJsonNote": "Säker att checka in: den refererar till miljövariabeln MILO_MCP_TOKEN i stället för en token. Sätt variabeln till en anslutningstoken på varje dator.",
   "claude.activeTokens": "Aktiva tokens",
@@ -1025,7 +1032,7 @@ export const sv: Record<string, string> = {
   // ---- Claude connected apps (OAuth) ----
   "claude.apps.title": "Anslutna appar",
   "claude.apps.subtitle":
-    "Appar anslutna till ditt Milo Growth-konto via Claude.ai. Du kan återkalla åtkomsten när som helst.",
+    "Appar anslutna till ditt Milo Growth-konto med OAuth. Du kan återkalla åtkomsten när som helst.",
   "claude.apps.status.active": "Aktiv",
   "claude.apps.status.expired": "Utgången",
   "claude.apps.status.revoked": "Återkallad",
@@ -1033,17 +1040,17 @@ export const sv: Record<string, string> = {
   "claude.apps.expires": "token går ut",
   "claude.apps.unnamed": "Okänd app",
   "claude.apps.revoke": "Återkalla åtkomst",
-  "claude.apps.revokeTitle": "Koppla från Claude?",
+  "claude.apps.revokeTitle": "Koppla från den här appen?",
   "claude.apps.revokeBody":
-    "Claude förlorar omedelbart åtkomsten till dina Milo Growth-data. Dina projekt och ditt innehåll påverkas inte — inget raderas. Du kan ansluta igen från Claude.ai när som helst.",
+    "Appen förlorar omedelbart åtkomsten till dina Milo Growth-data. Dina projekt och ditt innehåll påverkas inte — inget raderas. Du kan ansluta igen från appen när som helst.",
   "claude.apps.revoked": "Åtkomst återkallad.",
   "claude.apps.revokeError": "Det gick inte att återkalla åtkomsten. Försök igen.",
   "claude.apps.loadError": "Det gick inte att läsa in anslutna appar.",
 
-  // ---- Claude OAuth consent (Phase 3) ----
+  // ---- MCP OAuth consent (Phase 3) ----
   "connect.loading": "Laddar auktoriseringsbegäran…",
-  "connect.badge": "Claude-anslutning",
-  "connect.title": "Anslut Milo Growth till Claude",
+  "connect.badge": "Appanslutning",
+  "connect.title": "Anslut en app till Milo Growth",
   "connect.write.badge": "Läs- och skrivåtkomst",
   "connect.write.title": "Skrivbehörigheter",
   "connect.write.warning":
@@ -1052,13 +1059,20 @@ export const sv: Record<string, string> = {
   "connect.propose.title": "Förslagsbehörigheter",
   "connect.propose.warning":
     "Den här anslutningen kan föreslå ändringar som du granskar. Inget tillämpas förrän du godkänner det i Milo. Den kan aldrig godkänna sina egna förslag och kan aldrig publicera, radera något eller ändra inställningar eller fakturering.",
-  "connect.intro": "Claude begär skrivskyddad åtkomst till din Milo Growth-arbetsyta.",
+  "connect.intro": "Appen nedan begär skrivskyddad åtkomst till ditt Milo Growth-konto.",
+  "connect.intro.elevated":
+    "Appen nedan begär mer än skrivskyddad åtkomst till ditt Milo Growth-konto. Kontrollera de markerade behörigheterna nedan innan du tillåter.",
+  "connect.accountScope":
+    "Behörigheten gäller hela ditt Milo-konto (alla projekt i det), inte ett enskilt projekt.",
+  "connect.clientSelfDeclared": "namn angivet av appen, inte verifierat av Milo",
+  "connect.pilotDecline":
+    "Kör du en skrivskyddad pilot? Den här begäran gäller mer än läsning. Välj Avbryt om du inte avser att bevilja den.",
   "connect.requestedBy": "Begärt av",
   "connect.account": "Inloggad som",
   "connect.readOnly": "Skrivskyddad åtkomst",
   "connect.requesting": "Begär åtkomst till",
-  "connect.canTitle": "Claude kommer att kunna",
-  "connect.cannotTitle": "Claude kommer INTE att kunna",
+  "connect.canTitle": "Den här appen kommer att kunna",
+  "connect.cannotTitle": "Den här appen kommer INTE att kunna",
   "connect.can.projects": "Läsa dina projekt och varumärkesprofil",
   "connect.can.content": "Läsa dina möjligheter, utkast och Milo Score",
   "connect.can.insights": "Läsa dina granskningar och Search Console-sammanfattningar",
@@ -1072,14 +1086,14 @@ export const sv: Record<string, string> = {
   "connect.cannot.approve": "Godkänna eller tillämpa sina egna förslag",
   "connect.allow": "Tillåt åtkomst",
   "connect.cancel": "Avbryt",
-  "connect.footer": "Du kan koppla från Claude när som helst i Projektinställningar.",
+  "connect.footer": "Du kan koppla från den här appen när som helst under Anslutna appar i Projektinställningar.",
   "connect.error.title": "Auktoriseringsbegäran otillgänglig",
   "connect.error.notFound": "Denna auktoriseringsbegäran kunde inte hittas.",
   "connect.error.expired": "Denna auktoriseringsbegäran har gått ut.",
   "connect.error.used": "Denna auktoriseringsbegäran har redan använts.",
   "connect.error.client": "Den begärande appen är okänd eller inaktiverad.",
-  "connect.error.restart": "Börja om från Claude.",
-  "connect.error.generic": "Något gick fel. Börja om från Claude.",
+  "connect.error.restart": "Börja om från appen du ansluter.",
+  "connect.error.generic": "Något gick fel. Börja om från appen du ansluter.",
 
   // ---- Billing ----
   "billing.stripeTest.title": "Testa Stripe-betalning",

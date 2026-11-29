@@ -986,11 +986,11 @@ export const en: Record<string, string> = {
     "Shopify supports blog articles only. This content will be published as a blog article.",
 
   // ---- Claude connector (MCP) ----
-  "claude.title": "Claude connector (MCP)",
+  "claude.title": "MCP connector",
   "claude.subtitle":
     "Connect Milo to Claude as an MCP connector and read your projects, opportunities, content, Milo Score, audits, Search Console and authority data directly inside Claude. Claude Code can use a connection token (or OAuth where enabled); Claude.ai, Claude Desktop and Cowork need OAuth, which is a deployment setting — see its status below.",
   "claude.accountNote":
-    "This connection is account-level: one token gives Claude read-only access to all projects in this workspace.",
+    "This connection is account-level: one token gives the connected client read-only access to all projects in this workspace.",
   "claude.endpoint": "MCP endpoint",
   "claude.label": "Token label",
   "claude.labelPlaceholder": "e.g. My laptop",
@@ -1006,6 +1006,13 @@ export const en: Record<string, string> = {
   "claude.oauthUnavailableBody": "OAuth is switched off on this deployment, so these clients cannot connect right now. Use Claude Code with a connection token below. Existing grants under Connected apps can still be reviewed and revoked.",
   "claude.oauthUnknownHeading": "Claude.ai, Claude Desktop and Cowork (OAuth) — availability not verified",
   "claude.oauthUnknownBody": "Milo could not confirm whether OAuth is enabled on this deployment (still loading, or the status request failed). Do not rely on the OAuth route until the status loads. Claude Code with a connection token works independently of it.",
+  "claude.chatgpt.heading": "ChatGPT Business trial — add as a custom MCP server (OAuth)",
+  "claude.chatgpt.steps": "In ChatGPT open Plugins → Add custom MCP server, paste the HTTPS MCP endpoint above, choose OAuth and sign in to Milo. Older workspaces use Workspace settings → Apps → Create. The grant covers your whole Milo account, not a single project.",
+  "claude.chatgpt.pilot": "Read-only pilot: approve only the read permissions. If the Milo consent screen asks for write or proposal access, choose Cancel.",
+  "claude.chatgpt.unverified": "Not verified: Milo has not completed a real connection with ChatGPT Business. Milo's server advertises OAuth with refresh tokens, PKCE and dynamic client registration, but that does not confirm ChatGPT will accept it.",
+  "claude.chatgpt.link": "OpenAI: connecting custom MCP servers in ChatGPT",
+  "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — not available on this deployment: OAuth is switched off, so no setup steps are shown.",
+  "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — availability not verified: setup steps are hidden until the OAuth status loads.",
   "claude.mcpJsonHeading": "Claude Code project config (.mcp.json)",
   "claude.mcpJsonNote": "Safe to commit: it references the MILO_MCP_TOKEN environment variable instead of a token. Set that variable to a connection token on each machine.",
   "claude.activeTokens": "Active tokens",
@@ -1026,7 +1033,7 @@ export const en: Record<string, string> = {
   // ---- Claude connected apps (OAuth) ----
   "claude.apps.title": "Connected apps",
   "claude.apps.subtitle":
-    "Apps connected to your Milo Growth account via Claude.ai. You can revoke access at any time.",
+    "Apps connected to your Milo Growth account with OAuth. You can revoke access at any time.",
   "claude.apps.status.active": "Active",
   "claude.apps.status.expired": "Expired",
   "claude.apps.status.revoked": "Revoked",
@@ -1034,17 +1041,17 @@ export const en: Record<string, string> = {
   "claude.apps.expires": "token expires",
   "claude.apps.unnamed": "Unknown app",
   "claude.apps.revoke": "Revoke access",
-  "claude.apps.revokeTitle": "Disconnect Claude?",
+  "claude.apps.revokeTitle": "Disconnect this app?",
   "claude.apps.revokeBody":
-    "Claude will immediately lose access to your Milo Growth data. Your projects and content stay untouched — nothing is deleted. You can reconnect from Claude.ai at any time.",
+    "The app will immediately lose access to your Milo Growth data. Your projects and content stay untouched — nothing is deleted. You can reconnect from the app at any time.",
   "claude.apps.revoked": "Access revoked.",
   "claude.apps.revokeError": "Could not revoke access. Please try again.",
   "claude.apps.loadError": "Could not load connected apps.",
 
-  // ---- Claude OAuth consent (Phase 3) ----
+  // ---- MCP OAuth consent (Phase 3) ----
   "connect.loading": "Loading authorization request…",
-  "connect.badge": "Claude connector",
-  "connect.title": "Connect Milo Growth to Claude",
+  "connect.badge": "App connection",
+  "connect.title": "Connect an app to Milo Growth",
   "connect.write.badge": "Read & write access",
   "connect.write.title": "Write permissions",
   "connect.write.warning":
@@ -1053,13 +1060,20 @@ export const en: Record<string, string> = {
   "connect.propose.title": "Proposal permissions",
   "connect.propose.warning":
     "This connection can suggest changes for your review. Nothing is applied until you approve it in Milo. It can never approve its own suggestions, and it can never publish, delete anything, or change settings or billing.",
-  "connect.intro": "Claude is requesting read-only access to your Milo Growth workspace.",
+  "connect.intro": "The app below is requesting read-only access to your Milo Growth account.",
+  "connect.intro.elevated":
+    "The app below is requesting more than read-only access to your Milo Growth account. Check the permissions marked below before you allow it.",
+  "connect.accountScope":
+    "This grant covers your whole Milo account (every project in it), not a single project.",
+  "connect.clientSelfDeclared": "name supplied by the app, not verified by Milo",
+  "connect.pilotDecline":
+    "Running a read-only pilot? This request asks for more than reading. Choose Cancel unless you intend to grant it.",
   "connect.requestedBy": "Requested by",
   "connect.account": "Signed in as",
   "connect.readOnly": "Read-only access",
   "connect.requesting": "Requesting access to",
-  "connect.canTitle": "Claude will be able to",
-  "connect.cannotTitle": "Claude will NOT be able to",
+  "connect.canTitle": "This app will be able to",
+  "connect.cannotTitle": "This app will NOT be able to",
   "connect.can.projects": "Read your projects and brand profile",
   "connect.can.content": "Read your opportunities, drafts and Milo Scores",
   "connect.can.insights": "Read your audits and Search Console summaries",
@@ -1073,14 +1087,14 @@ export const en: Record<string, string> = {
   "connect.cannot.approve": "Approve or apply its own proposals",
   "connect.allow": "Allow access",
   "connect.cancel": "Cancel",
-  "connect.footer": "You can disconnect Claude at any time from Project Setup.",
+  "connect.footer": "You can disconnect this app at any time from Connected apps in Project Setup.",
   "connect.error.title": "Authorization request unavailable",
   "connect.error.notFound": "This authorization request could not be found.",
   "connect.error.expired": "This authorization request has expired.",
   "connect.error.used": "This authorization request has already been used.",
   "connect.error.client": "The requesting app is unknown or disabled.",
-  "connect.error.restart": "Please start again from Claude.",
-  "connect.error.generic": "Something went wrong. Please start again from Claude.",
+  "connect.error.restart": "Please start again from the app you were connecting.",
+  "connect.error.generic": "Something went wrong. Please start again from the app you were connecting.",
 
   // ---- Billing ----
   "billing.stripeTest.title": "Stripe payment test",

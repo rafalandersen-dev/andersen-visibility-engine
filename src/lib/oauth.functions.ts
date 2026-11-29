@@ -1,5 +1,7 @@
 /**
- * Claude.ai OAuth connector — Phase 3 consent server functions (auth-gated).
+ * MCP OAuth connector — Phase 3 consent server functions (auth-gated). Client-neutral: the consent
+ * view carries whatever client name the app registered (self-declared, not verified by Milo) and the
+ * scopes actually requested; it never assumes a particular client.
  *
  * These run only for an authenticated Milo user (requireSupabaseAuth →
  * context.userId). The server-only oauth module is lazy-imported per handler.

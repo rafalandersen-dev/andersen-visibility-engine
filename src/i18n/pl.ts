@@ -985,11 +985,11 @@ export const pl: Record<string, string> = {
     "Shopify obsługuje tylko artykuły na blogu. Ta treść zostanie opublikowana jako artykuł na blogu.",
 
   // ---- Claude connector (MCP) ----
-  "claude.title": "Konektor Claude (MCP)",
+  "claude.title": "Konektor MCP",
   "claude.subtitle":
     "Połącz Milo z Claude jako konektor MCP i czytaj swoje projekty, szanse, treści, Milo Score, audyty, dane Search Console i autorytetu bezpośrednio w Claude. Claude Code może użyć tokenu połączenia (lub OAuth, gdy jest włączony); Claude.ai, Claude Desktop i Cowork wymagają OAuth, który jest ustawieniem wdrożenia — zobacz jego status poniżej.",
   "claude.accountNote":
-    "To połączenie działa na poziomie konta: jeden token daje Claude dostęp tylko do odczytu do wszystkich projektów w tym workspace.",
+    "To połączenie działa na poziomie konta: jeden token daje połączonemu klientowi dostęp tylko do odczytu do wszystkich projektów w tym workspace.",
   "claude.endpoint": "Punkt końcowy MCP",
   "claude.label": "Etykieta tokenu",
   "claude.labelPlaceholder": "np. Mój laptop",
@@ -1006,6 +1006,13 @@ export const pl: Record<string, string> = {
   "claude.oauthUnavailableBody": "OAuth jest wyłączony w tym wdrożeniu, więc te klienty nie mogą się teraz połączyć. Użyj Claude Code z tokenem połączenia poniżej. Istniejące uprawnienia w sekcji Połączone aplikacje nadal można przeglądać i unieważniać.",
   "claude.oauthUnknownHeading": "Claude.ai, Claude Desktop i Cowork (OAuth) — dostępność niezweryfikowana",
   "claude.oauthUnknownBody": "Milo nie mógł potwierdzić, czy OAuth jest włączony w tym wdrożeniu (trwa ładowanie albo żądanie statusu się nie powiodło). Nie polegaj na ścieżce OAuth, dopóki status się nie wczyta. Claude Code z tokenem połączenia działa niezależnie od tego.",
+  "claude.chatgpt.heading": "Pilotaż ChatGPT Business — dodaj jako niestandardowy serwer MCP (OAuth)",
+  "claude.chatgpt.steps": "W ChatGPT otwórz Wtyczki (Plugins) → Dodaj niestandardowy serwer MCP, wklej powyższy punkt końcowy MCP (HTTPS), wybierz OAuth i zaloguj się do Milo. Starsze workspace'y używają Ustawienia workspace → Aplikacje → Utwórz. Uprawnienie obejmuje całe Twoje konto Milo, a nie pojedynczy projekt.",
+  "claude.chatgpt.pilot": "Pilotaż tylko do odczytu: zatwierdzaj wyłącznie uprawnienia do odczytu. Jeśli ekran zgody Milo prosi o dostęp do zapisu lub propozycji, wybierz Anuluj.",
+  "claude.chatgpt.unverified": "Niezweryfikowane: Milo nie przeprowadziło prawdziwego połączenia z ChatGPT Business. Serwer Milo udostępnia OAuth z tokenami odświeżania, PKCE i dynamiczną rejestracją klienta, ale to nie potwierdza, że ChatGPT go zaakceptuje.",
+  "claude.chatgpt.link": "OpenAI: łączenie niestandardowych serwerów MCP w ChatGPT",
+  "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — niedostępne w tym wdrożeniu: OAuth jest wyłączony, więc kroki konfiguracji nie są pokazywane.",
+  "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — dostępność niezweryfikowana: kroki konfiguracji są ukryte, dopóki status OAuth się nie wczyta.",
   "claude.mcpJsonHeading": "Konfiguracja projektu Claude Code (.mcp.json)",
   "claude.mcpJsonNote": "Bezpieczna do zapisania w repozytorium: odwołuje się do zmiennej środowiskowej MILO_MCP_TOKEN zamiast tokenu. Ustaw tę zmienną na token połączenia na każdym komputerze.",
   "claude.activeTokens": "Aktywne tokeny",
@@ -1026,7 +1033,7 @@ export const pl: Record<string, string> = {
   // ---- Claude connected apps (OAuth) ----
   "claude.apps.title": "Połączone aplikacje",
   "claude.apps.subtitle":
-    "Aplikacje połączone z Twoim kontem Milo Growth przez Claude.ai. Dostęp możesz odebrać w każdej chwili.",
+    "Aplikacje połączone z Twoim kontem Milo Growth przez OAuth. Dostęp możesz odebrać w każdej chwili.",
   "claude.apps.status.active": "Aktywne",
   "claude.apps.status.expired": "Wygasłe",
   "claude.apps.status.revoked": "Odebrane",
@@ -1034,17 +1041,17 @@ export const pl: Record<string, string> = {
   "claude.apps.expires": "token wygasa",
   "claude.apps.unnamed": "Nieznana aplikacja",
   "claude.apps.revoke": "Odbierz dostęp",
-  "claude.apps.revokeTitle": "Odłączyć Claude?",
+  "claude.apps.revokeTitle": "Odłączyć tę aplikację?",
   "claude.apps.revokeBody":
-    "Claude natychmiast utraci dostęp do Twoich danych Milo Growth. Twoje projekty i treści pozostaną nietknięte — nic nie zostanie usunięte. Możesz połączyć się ponownie z Claude.ai w dowolnym momencie.",
+    "Aplikacja natychmiast utraci dostęp do Twoich danych Milo Growth. Twoje projekty i treści pozostaną nietknięte — nic nie zostanie usunięte. Możesz połączyć się ponownie z poziomu aplikacji w dowolnym momencie.",
   "claude.apps.revoked": "Dostęp odebrany.",
   "claude.apps.revokeError": "Nie udało się odebrać dostępu. Spróbuj ponownie.",
   "claude.apps.loadError": "Nie udało się wczytać połączonych aplikacji.",
 
-  // ---- Claude OAuth consent (Phase 3) ----
+  // ---- MCP OAuth consent (Phase 3) ----
   "connect.loading": "Ładowanie żądania autoryzacji…",
-  "connect.badge": "Konektor Claude",
-  "connect.title": "Połącz Milo Growth z Claude",
+  "connect.badge": "Połączenie aplikacji",
+  "connect.title": "Połącz aplikację z Milo Growth",
   "connect.write.badge": "Dostęp do odczytu i zapisu",
   "connect.write.title": "Uprawnienia do zapisu",
   "connect.write.warning":
@@ -1053,13 +1060,20 @@ export const pl: Record<string, string> = {
   "connect.propose.title": "Uprawnienia do propozycji",
   "connect.propose.warning":
     "To połączenie może sugerować zmiany do Twojej akceptacji. Nic nie zostanie zastosowane, dopóki nie zatwierdzisz tego w Milo. Nigdy nie zatwierdza własnych sugestii i nigdy niczego nie publikuje, nie usuwa ani nie zmienia ustawień czy rozliczeń.",
-  "connect.intro": "Claude prosi o dostęp tylko do odczytu do Twojego workspace Milo Growth.",
+  "connect.intro": "Poniższa aplikacja prosi o dostęp tylko do odczytu do Twojego konta Milo Growth.",
+  "connect.intro.elevated":
+    "Poniższa aplikacja prosi o dostęp szerszy niż tylko do odczytu do Twojego konta Milo Growth. Zanim zezwolisz, sprawdź zaznaczone poniżej uprawnienia.",
+  "connect.accountScope":
+    "To uprawnienie obejmuje całe Twoje konto Milo (wszystkie jego projekty), a nie pojedynczy projekt.",
+  "connect.clientSelfDeclared": "nazwa podana przez aplikację, niezweryfikowana przez Milo",
+  "connect.pilotDecline":
+    "Prowadzisz pilotaż tylko do odczytu? To żądanie wykracza poza odczyt. Wybierz Anuluj, chyba że świadomie chcesz je przyznać.",
   "connect.requestedBy": "Żąda",
   "connect.account": "Zalogowano jako",
   "connect.readOnly": "Dostęp tylko do odczytu",
   "connect.requesting": "Prośba o dostęp do",
-  "connect.canTitle": "Claude będzie mógł",
-  "connect.cannotTitle": "Claude NIE będzie mógł",
+  "connect.canTitle": "Ta aplikacja będzie mogła",
+  "connect.cannotTitle": "Ta aplikacja NIE będzie mogła",
   "connect.can.projects": "Czytać Twoje projekty i profil marki",
   "connect.can.content": "Czytać Twoje szanse, szkice i Milo Score",
   "connect.can.insights": "Czytać Twoje audyty i podsumowania Search Console",
@@ -1073,14 +1087,14 @@ export const pl: Record<string, string> = {
   "connect.cannot.approve": "Zatwierdzać lub stosować własne propozycje",
   "connect.allow": "Zezwól na dostęp",
   "connect.cancel": "Anuluj",
-  "connect.footer": "Możesz odłączyć Claude w dowolnym momencie w ustawieniach projektu.",
+  "connect.footer": "Możesz odłączyć tę aplikację w dowolnym momencie w sekcji Połączone aplikacje w ustawieniach projektu.",
   "connect.error.title": "Żądanie autoryzacji niedostępne",
   "connect.error.notFound": "Nie znaleziono tego żądania autoryzacji.",
   "connect.error.expired": "To żądanie autoryzacji wygasło.",
   "connect.error.used": "To żądanie autoryzacji zostało już użyte.",
   "connect.error.client": "Aplikacja żądająca jest nieznana lub wyłączona.",
-  "connect.error.restart": "Zacznij ponownie z Claude.",
-  "connect.error.generic": "Coś poszło nie tak. Zacznij ponownie z Claude.",
+  "connect.error.restart": "Zacznij ponownie z aplikacji, którą łączysz.",
+  "connect.error.generic": "Coś poszło nie tak. Zacznij ponownie z aplikacji, którą łączysz.",
 
   // ---- Billing ----
   "billing.stripeTest.title": "Test płatności Stripe",
