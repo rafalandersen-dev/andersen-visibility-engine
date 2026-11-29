@@ -27,6 +27,26 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
   };
 }
 
+// Session namespace for Lovable Cloud backends. The backend URL may be a proxy
+// whose hostname differs from the canonical project ref, but existing sign-ins
+// live under the canonical ref, so it is pinned explicitly. Any other URL keeps
+// the SDK's hostname-derived default (returns undefined).
+function lovableCloudStorageKey(supabaseUrl: string): string | undefined {
+  let hostname: string;
+  try {
+    hostname = new URL(supabaseUrl).hostname;
+  } catch {
+    return undefined;
+  }
+  if (!hostname.endsWith('.lovable.cloud')) return undefined;
+
+  const projectRef =
+    import.meta.env.VITE_SUPABASE_PROJECT_ID ||
+    (typeof process !== 'undefined' ? process.env.SUPABASE_PROJECT_ID : undefined);
+  if (!projectRef || !/^[A-Za-z0-9_-]+$/.test(projectRef)) return undefined;
+
+  return `sb-${projectRef}-auth-token`;
+}
 
 function createSupabaseClient() {
   // Use import.meta.env for client-side (Vite build-time replacement)
@@ -44,15 +64,19 @@ function createSupabaseClient() {
     throw new Error(message);
   }
 
+  const storageKey = lovableCloudStorageKey(SUPABASE_URL);
+  const auth = {
+    storage: brokeredPreviewStorage(),
+    persistSession: true,
+    autoRefreshToken: true,
+    ...(storageKey ? { storageKey } : {}),
+  };
+
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     global: {
       fetch: createSupabaseFetch(SUPABASE_PUBLISHABLE_KEY),
     },
-    auth: {
-      storage: brokeredPreviewStorage(),
-      persistSession: true,
-      autoRefreshToken: true,
-    }
+    auth,
   });
 }
 
