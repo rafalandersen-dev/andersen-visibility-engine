@@ -113,7 +113,9 @@ export function archiveObservation(
     });
   let commit: string;
   try {
-    commit = run(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]).toString().trim();
+    commit = run(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`])
+      .toString()
+      .trim();
   } catch {
     return bad("commit_not_found");
   }
