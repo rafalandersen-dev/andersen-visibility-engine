@@ -454,10 +454,10 @@ function ProjectAnalytics() {
                 {data.underperformingPages.map((p) => (
                   <div
                     key={p.path}
-                    className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-4"
+                    className="min-w-0 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4"
                   >
-                    <div className="flex items-center justify-between gap-2">
-                      <div className="font-medium truncate">{p.title}</div>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="min-w-0 break-words font-medium">{p.title}</div>
                       <span className="shrink-0 text-[10px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full border border-amber-500/40 text-amber-600">
                         {t(`analytics.issue.${p.issue}`)}
                       </span>

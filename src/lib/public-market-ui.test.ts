@@ -112,38 +112,48 @@ it.each(DISPLAY_REGIONS)(
   },
 );
 it.each(["en", "pl", "sv", "da"] as const)(
-  "%s has translated copy for the signup-to-first-result journey",
+  "%s reuses existing translated copy for the beta entry points",
   (lang) => {
-    for (const key of ["journey.heroBeta", "journey.applyByEmail", "journey.auditFallbackBeta"]) {
+    for (const key of ["publicStudies.beta", "publicBeta.emailUs"]) {
       const text = translate(lang, key);
       expect(text).toBeTruthy();
       expect(text).not.toBe(key);
+      if (lang !== "en") expect(text).not.toBe(translate("en", key));
     }
-    if (lang !== "en")
-      expect(translate(lang, "journey.applyByEmail")).not.toBe(
-        translate("en", "journey.applyByEmail"),
-      );
   },
 );
-it("public entry points lead to the beta, the monitored email and a register-mode signup", () => {
-  const read = (file: string) => readFileSync(new URL(`../routes/${file}`, import.meta.url), "utf8");
+it("public entry points lead to the beta, an email application and a register-mode signup", () => {
+  const read = (file: string) =>
+    readFileSync(new URL(`../routes/${file}`, import.meta.url), "utf8");
   const home = read("index.tsx");
-  expect(home).toMatch(/<Link to="\/beta">\s*\{t\("journey\.heroBeta"\)\}/);
+  expect(home).toMatch(/<Link to="\/beta">\s*\{t\("publicStudies\.beta"\)\}/);
   expect(home).toContain('<Link to="/case-studies">{t("publicBeta.examples")}</Link>');
   const beta = read("beta.tsx");
   expect(beta).toContain(
     'const BETA_APPLY_MAILTO = "mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta"',
   );
   expect(beta).toContain("<a href={BETA_APPLY_MAILTO}>");
+  expect(beta).toContain('t("publicBeta.emailUs")');
   expect(beta).not.toContain("/auth?source=beta");
   const audit = read("free-ai-visibility-audit.tsx");
   // Fallback is additive: the bot-proof gate in `canRun` is untouched.
-  expect(audit).toContain('t("journey.auditFallbackBeta")');
+  expect(audit).toContain('t("publicStudies.beta")');
+  expect(audit).not.toContain("journey.");
   expect(audit).toContain("(!import.meta.env.PROD || Boolean(botProof))");
-  expect(audit).toMatch(/<Link to="\/auth" search=\{\{ mode: "register" \}\}>\s*\{t\("onboarding\.getStarted"\)\}/);
+  expect(audit).toMatch(
+    /<Link to="\/auth" search=\{\{ mode: "register" \}\}>\s*\{t\("onboarding\.getStarted"\)\}/,
+  );
   const auth = read("auth.tsx");
   expect(auth).toContain('if (p === "login") return "signin"');
-  expect(auth).toContain("fromPublicEntry ? \"signup\" : \"signin\"");
+  expect(auth).toContain('fromPublicEntry ? "signup" : "signin"');
+  // The tab/SEO title follows the mode instead of always saying "Sign in".
+  expect(auth).toContain('"Create account — Milo Growth"');
+  expect(auth).toContain("modeFromParam(match.search.mode, isPublicEntry(match.search))");
+  expect(auth).not.toContain("localStorage");
+  expect(read("_authenticated/app.onboarding.tsx")).not.toContain("localStorage");
+  // No journey.* catalog keys: the staged languages would not have them.
+  for (const file of ["index.tsx", "beta.tsx", "auth.tsx", "free-ai-visibility-audit.tsx"])
+    expect(read(file)).not.toContain('"journey.');
 });
 it("region navigation survives unavailable device storage", () => {
   state.store.mockImplementation(() => {

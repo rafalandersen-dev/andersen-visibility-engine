@@ -90,18 +90,16 @@ export function redirectFromAuthUrl(url: string): string {
 }
 
 /**
- * Plan/market a visitor looked at before signing up. It is INTEREST only: it pre-selects the onboarding
- * market and nothing else — it never grants a plan, price, entitlement or billing state, and it never
- * changes where the user is sent after authentication (that stays `safeRedirect`). Values are re-validated
- * against the known plan ids and display regions on the way in and on the way out of storage, so a crafted
- * `?plan=` / `?market=` or a tampered stored value is dropped rather than trusted.
+ * Plan/market a visitor looked at before signing up. It is INTEREST only: it is shown back to the visitor
+ * and pre-selects the onboarding market — it never grants a plan, price, entitlement or billing state. It
+ * travels in the URL (the signup landing path), not in device storage, so a shared browser cannot leak it
+ * into another person's sign-in. Values are re-validated against the known plan ids and display regions
+ * wherever they are read, so a crafted `?plan=` / `?market=` is dropped rather than trusted.
  */
-export const SIGNUP_INTEREST_KEY = "milo_signup_interest";
 export interface SignupInterest {
   plan?: PlanId;
   region?: DisplayRegion;
 }
-type InterestStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 export function parseSignupInterest(input: {
   plan?: unknown;
@@ -112,31 +110,21 @@ export function parseSignupInterest(input: {
   return plan || region ? { ...(plan ? { plan } : {}), ...(region ? { region } : {}) } : null;
 }
 
-export function saveSignupInterest(storage: InterestStorage, interest: SignupInterest): void {
-  try {
-    storage.setItem(SIGNUP_INTEREST_KEY, JSON.stringify(interest));
-  } catch {
-    /* storage unavailable: the interest is optional */
-  }
-}
-
-export function readSignupInterest(storage: InterestStorage): SignupInterest | null {
-  try {
-    const raw = storage.getItem(SIGNUP_INTEREST_KEY);
-    if (!raw) return null;
-    const stored = JSON.parse(raw) as { plan?: unknown; region?: unknown };
-    return parseSignupInterest({ plan: stored.plan, market: stored.region });
-  } catch {
-    return null;
-  }
-}
-
-export function clearSignupInterest(storage: InterestStorage): void {
-  try {
-    storage.removeItem(SIGNUP_INTEREST_KEY);
-  } catch {
-    /* ignore */
-  }
+/**
+ * Where a NEW account lands after sign-up (email-confirmation link or provider callback). A validated
+ * deep link always wins, so a scoped link is never dropped. Otherwise interest is carried to onboarding as
+ * `?plan=&market=`; with neither, the historical `/app`. The result always passes `safeRedirect`.
+ */
+export function postSignupPath(
+  redirect: string | null | undefined,
+  interest: SignupInterest | null,
+): string {
+  const target = safeRedirect(redirect);
+  if (target !== DEFAULT_APP_PATH || !interest) return target;
+  const query = new URLSearchParams();
+  if (interest.plan) query.set("plan", interest.plan);
+  if (interest.region) query.set("market", interest.region);
+  return `${DEFAULT_APP_PATH}?${query.toString()}`;
 }
 
 /** The display region (`se`) a billing market label ("Sweden") belongs to, for plan links on /pricing. */

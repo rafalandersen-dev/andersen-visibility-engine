@@ -27,7 +27,7 @@ export const Route = createFileRoute("/beta")({
   component: BetaPage,
 });
 
-// Same monitored contact the market pages already use.
+// Same contact address the market pages already use.
 const BETA_APPLY_MAILTO = "mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta";
 
 const OUTREACH = [
@@ -336,10 +336,10 @@ function BetaPage() {
             {t("publicBeta.startWithAFreeAuditOrGet")}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
-            {/* Beta applications go to the monitored support inbox; a generic login is not an application. */}
+            {/* Beta applications are sent by email; a generic login is not an application. */}
             <Button asChild>
               <a href={BETA_APPLY_MAILTO}>
-                {t("journey.applyByEmail")}
+                {t("publicBeta.emailUs")}
                 <ArrowRight className="h-4 w-4" />
               </a>
             </Button>

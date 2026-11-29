@@ -181,7 +181,7 @@ function PublicAuditPage() {
           <p className="mt-4 text-xs text-destructive">
             Bot protection is temporarily unavailable. Please try again later.{" "}
             <Link to="/beta" className="underline underline-offset-4">
-              {t("journey.auditFallbackBeta")}
+              {t("publicStudies.beta")}
             </Link>
           </p>
         ) : null}
@@ -210,7 +210,7 @@ function PublicAuditPage() {
               <div className="mt-4 flex flex-wrap justify-center gap-2">
                 <Button onClick={startProject}>{t("publicAudit.cta")}</Button>
                 <Button asChild variant="outline">
-                  <Link to="/beta">{t("journey.auditFallbackBeta")}</Link>
+                  <Link to="/beta">{t("publicStudies.beta")}</Link>
                 </Button>
               </div>
             ) : (

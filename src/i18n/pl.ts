@@ -74,9 +74,6 @@ export const pl: Record<string, string> = {
   "goal.trustAuthority": "Większe zaufanie i autorytet",
 
   "onboarding.getStarted": "Rozpocznij",
-  "journey.heroBeta": "Zobacz wspomaganą betę",
-  "journey.applyByEmail": "Zgłoś się e-mailem",
-  "journey.auditFallbackBeta": "Zapytaj o wspomaganą betę",
   "onboarding.stepOf": "Krok {step} z 7",
   "onboarding.step1.title": "Gdzie Milo ma pomóc Ci rosnąć?",
   "onboarding.step2.title": "Nad jaką stroną ma pracować Milo?",

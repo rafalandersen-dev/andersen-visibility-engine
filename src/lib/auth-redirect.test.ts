@@ -6,15 +6,12 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_APP_PATH,
   hasScopedRedirect,
-  SIGNUP_INTEREST_KEY,
-  clearSignupInterest,
   oauthRedirectUri,
   parseSignupInterest,
-  readSignupInterest,
+  postSignupPath,
   redirectFromAuthUrl,
   regionForBillingMarket,
   safeRedirect,
-  saveSignupInterest,
   startOAuthSignIn,
 } from "./auth-redirect";
 import { absoluteReviewerLink, reviewerLinkContext } from "./citation-review-ui";
@@ -108,15 +105,6 @@ describe("oauthRedirectUri — the callback carries the validated target on the 
 });
 
 describe("signup interest — remembered plan/market never changes access or the redirect", () => {
-  const memory = () => {
-    const data = new Map<string, string>();
-    return {
-      getItem: (k: string) => data.get(k) ?? null,
-      setItem: (k: string, v: string) => void data.set(k, v),
-      removeItem: (k: string) => void data.delete(k),
-    };
-  };
-
   it("keeps only known plans and display regions", () => {
     expect(parseSignupInterest({ plan: "growth", market: "se" })).toEqual({
       plan: "growth",
@@ -127,20 +115,38 @@ describe("signup interest — remembered plan/market never changes access or the
     expect(parseSignupInterest({})).toBeNull();
   });
 
-  it("survives the email-confirmation return and is dropped once cleared", () => {
-    const storage = memory();
-    saveSignupInterest(storage, { plan: "starter", region: "pl" });
-    expect(readSignupInterest(storage)).toEqual({ plan: "starter", region: "pl" });
-    clearSignupInterest(storage);
-    expect(readSignupInterest(storage)).toBeNull();
+  it("carries interest to onboarding through the signup landing path, without device storage", () => {
+    expect(postSignupPath(undefined, { plan: "starter", region: "pl" })).toBe(
+      "/app?plan=starter&market=pl",
+    );
+    expect(postSignupPath("/app", { region: "se" })).toBe("/app?market=se");
+    expect(postSignupPath(undefined, null)).toBe("/app");
+    // The landing path is itself a valid post-login target.
+    const landing = postSignupPath(undefined, { plan: "growth", region: "dk" });
+    expect(safeRedirect(landing)).toBe(landing);
+    expect(parseSignupInterest(Object.fromEntries(new URL(landing, origin).searchParams))).toEqual({
+      plan: "growth",
+      region: "dk",
+    });
   });
 
-  it("re-validates tampered or malformed stored values", () => {
-    const storage = memory();
-    storage.setItem(SIGNUP_INTEREST_KEY, JSON.stringify({ plan: "agency-free", region: "xx" }));
-    expect(readSignupInterest(storage)).toBeNull();
-    storage.setItem(SIGNUP_INTEREST_KEY, "{not json");
-    expect(readSignupInterest(storage)).toBeNull();
+  it("never drops a validated deep link for interest, and never trusts an unsafe redirect", () => {
+    expect(postSignupPath(scopedPath, { plan: "pro", region: "uk" })).toBe(scopedPath);
+    expect(postSignupPath("/app/connect?req=abc", { plan: "pro" })).toBe("/app/connect?req=abc");
+    expect(postSignupPath("//evil.example", null)).toBe("/app");
+    expect(postSignupPath("https://evil.example/app", { plan: "pro" })).toBe("/app?plan=pro");
+    // Crafted values never reach the path: they fail parsing first.
+    const crafted = parseSignupInterest({ plan: "pro&redirect=//evil", market: "se/../x" });
+    expect(crafted).toBeNull();
+    expect(postSignupPath(undefined, crafted)).toBe("/app");
+  });
+
+  it("carries the landing path through the OAuth callback", () => {
+    const landing = postSignupPath(undefined, { plan: "starter", region: "pl" });
+    expect(oauthRedirectUri(origin, landing)).toBe(
+      `${origin}/auth?redirect=${encodeURIComponent(landing)}`,
+    );
+    expect(redirectFromAuthUrl(oauthRedirectUri(origin, landing)!)).toBe(landing);
   });
 
   it("maps pricing market labels to display regions and leaves redirects untouched", () => {

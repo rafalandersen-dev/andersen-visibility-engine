@@ -22,7 +22,8 @@ import {
   ProjectLimitError,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { clearSignupInterest, readSignupInterest } from "@/lib/auth-redirect";
+import { parseSignupInterest } from "@/lib/auth-redirect";
+import { PLAN_META, type PlanId } from "@/lib/billing";
 import {
   MARKETS,
   LANGUAGE_OPTIONS,
@@ -126,6 +127,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
   const alive = useRef(true);
   const baseline = useRef<Partial<Project> | undefined>(undefined);
   const [restoredDraft, setRestoredDraft] = useState(false);
+  const [planInterest, setPlanInterest] = useState<PlanId | undefined>();
   useEffect(() => {
     alive.current = true;
     return () => {
@@ -197,10 +199,16 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
     } catch {
       /* ignore */
     }
-    // The market a visitor looked at before signing up is only a starting point for the (still editable)
-    // market field. The looked-at plan grants nothing here.
+    // Plan/market the visitor looked at before signing up arrive in the URL (validated; never read from
+    // device storage, so another person's earlier visit cannot leak in). The market is only a starting
+    // point for the still-editable field; the plan is shown back as interest and grants nothing.
     try {
-      const interest = readSignupInterest(localStorage);
+      const params = new URLSearchParams(window.location.search);
+      const interest = parseSignupInterest({
+        plan: params.get("plan"),
+        market: params.get("market"),
+      });
+      setPlanInterest(interest?.plan);
       if (interest?.region && !restored) {
         const market = interest.region.toUpperCase() as Market;
         const d = marketDefaults(market);
@@ -212,7 +220,6 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           primaryContentLanguage: d.primaryContentLanguage,
         }));
       }
-      clearSignupInterest(localStorage);
     } catch {
       /* ignore */
     }
@@ -614,6 +621,13 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           <div className="mt-7 space-y-6">
             {step === 1 && (
               <>
+                {planInterest ? (
+                  <div className="rounded-md border border-gold/30 bg-gold/5 px-3 py-2 text-xs text-foreground/80">
+                    {planInterest === "freePreview"
+                      ? t("billingScreen.freePreview")
+                      : PLAN_META[planInterest].name}
+                  </div>
+                ) : null}
                 <Field label={t("onboarding.market")}>
                   {({ id }) => (
                     <>
@@ -991,7 +1005,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           </div>
 
           {/* Footer */}
-          <div className="mt-9 flex items-center justify-between">
+          <div className="mt-9 flex flex-wrap items-center justify-between gap-2">
             <Button
               variant="ghost"
               onClick={() => setStep((s) => Math.max(1, s - 1))}
@@ -999,8 +1013,20 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
             >
               <ArrowLeft className="h-4 w-4" /> {t("common.back")}
             </Button>
+            {step === 3 && (
+              <Button
+                variant="outline"
+                onClick={() => void handleGenerate()}
+                disabled={!canContinue || generating || scanning || knowledgeBusy}
+              >
+                {t("knowledge.ui.reviewKnowledge")}
+              </Button>
+            )}
             {step < 7 ? (
-              <Button onClick={handleContinue} disabled={scanning || knowledgeBusy || !canContinue}>
+              <Button
+                onClick={handleContinue}
+                disabled={generating || scanning || knowledgeBusy || !canContinue}
+              >
                 {scanning ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 {t("common.continue")} <ArrowRight className="h-4 w-4" />
               </Button>
