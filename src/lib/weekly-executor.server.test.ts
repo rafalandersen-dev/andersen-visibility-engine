@@ -394,6 +394,79 @@ describe("weekly executor integrated orchestration without live providers", () =
     expect(h.generate).toHaveBeenCalledTimes(2);
     expect(queue).toHaveLength(4);
   });
+  describe("fully queued week", () => {
+    // A manually queued week: no weekly stages exist, only upcoming Tuesday and
+    // Thursday queue rows matching the fixture schedule.
+    const queueManualWeek = () => {
+      const slots = ["2026-09-15T07:00:00.000Z", "2026-09-17T07:00:00.000Z"];
+      workspace.content = slots.map(
+        (publishAt, i) =>
+          ({
+            id: `manual${i}`,
+            projectId: "p",
+            title: `Manual ${i}`,
+            status: "Approved",
+            autoSchedulerPlannedAt: publishAt,
+            scheduledPublishAt: publishAt,
+          }) as ContentAsset,
+      );
+      queue = slots.map((publishAt, i) => ({
+        assetId: `manual${i}`,
+        publishAt,
+        status: "pending" as const,
+      }));
+    };
+    const calls = (name: string) => h.rpc.mock.calls.filter(([n]) => n === name);
+    const expectNoWork = () => {
+      expect(h.acquire).not.toHaveBeenCalled();
+      expect(h.release).not.toHaveBeenCalled();
+      expect(h.runStage).not.toHaveBeenCalled();
+      expect(h.arm).not.toHaveBeenCalled();
+      expect(h.generate).not.toHaveBeenCalled();
+    };
+    it("reports queued without a lease, stage or arming on every consecutive tick", async () => {
+      queueManualWeek();
+      for (let i = 0; i < 3; i++)
+        expect(await runWeeklyProject(scope, now)).toMatchObject({
+          period: "week:2026-09-14",
+          slots: 2,
+          drafted: 2,
+          queued: 2,
+          uncovered: 0,
+          action: "queued",
+        });
+      expect(calls("reconcile_weekly_preparation")).toHaveLength(3);
+      expect(calls("save_weekly_preparation_summary")).toHaveLength(3);
+      expect(calls("save_weekly_preparation_summary")[0][1]).toMatchObject({
+        p_summary: { slots: 2, drafted: 2, queued: 2, uncovered: 0, action: "queued" },
+      });
+      expectNoWork();
+    });
+    it("does not claim success or a lease when reconciliation returns false", async () => {
+      queueManualWeek();
+      h.rpc.mockImplementation(async (name: string) => ({
+        data: name !== "reconcile_weekly_preparation",
+        error: null,
+      }));
+      expect(await runWeeklyProject(scope, now)).toMatchObject({
+        period: "week:2026-09-14",
+        queued: 2,
+        uncovered: 0,
+        action: "recovery-required",
+      });
+      expectNoWork();
+    });
+    it("propagates an unavailable reconciliation without a lease", async () => {
+      queueManualWeek();
+      h.rpc.mockImplementation(async (name: string) =>
+        name === "reconcile_weekly_preparation"
+          ? { data: null, error: new Error("unavailable") }
+          : { data: true, error: null },
+      );
+      await expect(runWeeklyProject(scope, now)).rejects.toThrow("weekly_storage_unavailable");
+      expectNoWork();
+    });
+  });
   it("never regenerates or arms cancelled-only slots that carry stale mirrors", async () => {
     workspace.projects[0].autoScheduler!.mode = "auto_publish";
     const slots = ["2026-09-15T07:00:00.000Z", "2026-09-17T07:00:00.000Z"];

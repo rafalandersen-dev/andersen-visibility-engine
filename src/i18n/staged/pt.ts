@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { ptConversation } from "./pt-conversation";
 import { ptWorkflow } from "./pt-workflow";
 import { ptEvidence } from "./pt-evidence";
@@ -191,10 +195,10 @@ export const PT_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: ptConfiguration,
+    copy: stagedConfiguration(ptConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "8446b55",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "8446b55 (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "collaboration",

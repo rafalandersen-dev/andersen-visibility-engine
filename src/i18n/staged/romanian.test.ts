@@ -1,3 +1,4 @@
+import { stagedConsentFallback } from "./configuration-consent-fallback";
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
 import { createHash } from "node:crypto";
 import { expect, it } from "vitest";
@@ -88,7 +89,7 @@ it("keeps staged Romanian outside runtime and assigns each authored key once", (
   const keys = RO_STAGED_BATCHES.flatMap((batch) => Object.keys(batch.copy));
   expect(new Set(keys).size).toBe(keys.length);
   expect(Object.keys(RO_STAGED_CATALOG).sort()).toEqual(keys.sort());
-  expect(keys).toHaveLength(5191);
+  expect(keys).toHaveLength(5202);
   expect(Object.isFrozen(RO_STAGED_CATALOG)).toBe(true);
 });
 it("covers the complete current English interface key set", () => {
@@ -100,6 +101,9 @@ it("does not copy English text into authored Romanian values", () => {
   // excluded by their exact partition — the billing keys this locale has no
   // translation for — so any other English value still fails, and so does any
   // drift in the size of that partition.
+  expect(Object.keys(stagedConsentFallback)).toHaveLength(24);
+  for (const [key, value] of Object.entries(stagedConsentFallback))
+    expect(RO_STAGED_CATALOG[key], key).toBe(value);
   const fallback = new Set(
     Object.keys(UI_CATALOGS.en).filter(
       (key) => key.split(".")[0] === "billingScreen" && !(key in roBillingScreen),
@@ -160,6 +164,7 @@ it("does not copy English text into authored Romanian values", () => {
       !manualCapture.has(key) &&
       !nativeIntake.has(key) &&
       !aiEvalAccess.has(key) &&
+      !Object.hasOwn(stagedConsentFallback, key) &&
       !Object.hasOwn(stagedChatGptChannel.copy, key),
   );
   expect(unchanged.map(([key]) => key)).toEqual([]);

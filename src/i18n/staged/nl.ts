@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { nlConversation } from "./nl-conversation";
 import { nlWorkflow } from "./nl-workflow";
 import { nlEvidence } from "./nl-evidence";
@@ -156,10 +160,10 @@ export const NL_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: nlConfiguration,
+    copy: stagedConfiguration(nlConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "053f237",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "053f237 (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "public beta",

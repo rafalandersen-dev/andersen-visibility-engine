@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { huConversation } from "./hu-conversation";
 import { huWorkflow } from "./hu-workflow";
 import { huEvidence } from "./hu-evidence";
@@ -155,10 +159,10 @@ export const HU_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: huConfiguration,
+    copy: stagedConfiguration(huConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "2e1ca3c",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "2e1ca3c (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "public beta",

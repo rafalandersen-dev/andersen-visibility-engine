@@ -1,4 +1,5 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import { stagedConfiguration } from "./configuration-consent-fallback";
 import { deConversation } from "./de-conversation";
 import { dePublicPricing } from "./de-public-pricing";
 import { dePublicStudies } from "./de-public-studies";
@@ -118,7 +119,7 @@ export const DE_STAGED_BATCHES = [
   { name: "measurements", copy: deMeasurements, namespaces: ["analytics", "gsc", "report"] },
   {
     name: "configuration",
-    copy: deConfiguration,
+    copy: stagedConfiguration(deConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
   },
   {

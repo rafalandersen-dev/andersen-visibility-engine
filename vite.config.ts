@@ -7,7 +7,11 @@
 import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { releaseIdentity } from "./build/release-identity";
+import { manifestPath, releaseObservation } from "./build/release-identity";
+
+// Observed once, before any build output exists, so the emitted manifest below can
+// never enter the fingerprint. Both the identity and the manifest come from one read.
+const release = releaseObservation();
 
 export default defineConfig({
   tanstackStart: {
@@ -30,6 +34,21 @@ export default defineConfig({
           });
         },
       },
+      {
+        // Hash-only source manifest emitted next to the client's static assets (served
+        // from .output/public). Not imported by any bundle; skipped when identity is
+        // unknown (incomplete tree, symlink) and for non-client environments.
+        name: "milo-source-manifest",
+        apply: "build",
+        generateBundle() {
+          if (this.environment?.name !== "client" || !release.manifest) return;
+          this.emitFile({
+            type: "asset",
+            fileName: manifestPath(release.manifest.fingerprint),
+            source: JSON.stringify(release.manifest),
+          });
+        },
+      },
     ],
     server: { host: "0.0.0.0", allowedHosts: ["terminal.local"] },
     define: {
@@ -39,7 +58,7 @@ export default defineConfig({
       // reload when they differ — users were seeing the PRE-REDESIGN app from
       // cached bundles after deploys.
       __MILO_BUILD_ID__: JSON.stringify(String(Date.now())),
-      __MILO_RELEASE_IDENTITY__: JSON.stringify(releaseIdentity()),
+      __MILO_RELEASE_IDENTITY__: JSON.stringify(release.identity),
     },
   },
 });

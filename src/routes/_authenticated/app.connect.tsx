@@ -18,16 +18,18 @@ import { toast } from "sonner";
 export const Route = createFileRoute("/_authenticated/app/connect")({
   validateSearch: z.object({ req: z.string().optional() }),
   head: () => ({
-    meta: [{ title: "Connect to Claude — Milo Growth" }, { name: "robots", content: "noindex" }],
+    // The requesting client is only known after the consent request loads, so the title stays client-neutral.
+    meta: [{ title: "Connect an app — Milo Growth" }, { name: "robots", content: "noindex" }],
   }),
   component: ConnectPage,
 });
 
-const CAN_KEYS = [
-  "connect.can.projects",
-  "connect.can.content",
-  "connect.can.insights",
-  "connect.can.authority",
+// Each ability line is shown only when its read scope is actually part of the request.
+const CAN_BY_SCOPE: [scope: string, key: string][] = [
+  ["milo.projects.read", "connect.can.projects"],
+  ["milo.content.read", "connect.can.content"],
+  ["milo.insights.read", "connect.can.insights"],
+  ["milo.authority.read", "connect.can.authority"],
 ];
 const CANNOT_KEYS = [
   "connect.cannot.create",
@@ -96,6 +98,11 @@ function ConnectPage() {
     }
   }
 
+  // Anything beyond read scopes changes the framing of the whole request (intro, pilot note).
+  const elevated = (view?.ok ? (view.scopes ?? []) : []).some(
+    (s) => s.kind === "write" || s.kind === "propose",
+  );
+
   if (!req)
     return (
       <AppShell
@@ -129,13 +136,18 @@ function ConnectPage() {
               <span className="text-[10px] uppercase tracking-[0.22em]">{t("connect.badge")}</span>
             </div>
             <h1 className="mt-3 font-display text-2xl">{t("connect.title")}</h1>
-            <p className="mt-2 text-sm text-muted-foreground">{t("connect.intro")}</p>
+            <p className="mt-2 text-sm text-muted-foreground">
+              {t(elevated ? "connect.intro.elevated" : "connect.intro")}
+            </p>
 
             <div className="mt-4 space-y-1 text-sm">
               {view.clientName ? (
                 <div>
                   <span className="text-muted-foreground">{t("connect.requestedBy")}: </span>
                   <span className="font-medium">{view.clientName}</span>
+                  <span className="ml-1 text-xs text-muted-foreground">
+                    ({t("connect.clientSelfDeclared")})
+                  </span>
                 </div>
               ) : null}
               {user?.email ? (
@@ -145,6 +157,9 @@ function ConnectPage() {
                 </div>
               ) : null}
             </div>
+            <p className="mt-2 text-xs text-muted-foreground" data-account-scope>
+              {t("connect.accountScope")}
+            </p>
 
             {(() => {
               const readScopes = (view.scopes ?? []).filter(
@@ -163,6 +178,10 @@ function ConnectPage() {
                 : CANNOT_KEYS;
               // Proposals are never self-approving — true for mixed grants too.
               if (hasPropose) cannotKeys = ["connect.cannot.approve", ...cannotKeys];
+              const requested = new Set((view.scopes ?? []).map((s) => s.scope));
+              const canKeys = CAN_BY_SCOPE.filter(([scope]) => requested.has(scope)).map(
+                ([, key]) => key,
+              );
               return (
                 <>
                   {hasWrite ? (
@@ -231,20 +250,31 @@ function ConnectPage() {
                     </div>
                   ) : null}
 
-                  <div className="mt-5 grid sm:grid-cols-2 gap-4">
-                    <div className="rounded-md border border-border p-3">
-                      <div className="text-xs font-medium text-foreground">
-                        {t("connect.canTitle")}
+                  {hasWrite || hasPropose ? (
+                    <p className="mt-4 text-xs font-medium text-amber-700" data-pilot-decline>
+                      {t("connect.pilotDecline")}
+                    </p>
+                  ) : null}
+
+                  <div className={`mt-5 grid gap-4 ${canKeys.length ? "sm:grid-cols-2" : ""}`}>
+                    {canKeys.length ? (
+                      <div className="rounded-md border border-border p-3">
+                        <div className="text-xs font-medium text-foreground">
+                          {t("connect.canTitle")}
+                        </div>
+                        <ul className="mt-2 space-y-1.5">
+                          {canKeys.map((k) => (
+                            <li
+                              key={k}
+                              className="flex items-start gap-2 text-xs text-foreground/85"
+                            >
+                              <Check className="mt-0.5 h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                              {t(k)}
+                            </li>
+                          ))}
+                        </ul>
                       </div>
-                      <ul className="mt-2 space-y-1.5">
-                        {CAN_KEYS.map((k) => (
-                          <li key={k} className="flex items-start gap-2 text-xs text-foreground/85">
-                            <Check className="mt-0.5 h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                            {t(k)}
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
+                    ) : null}
                     <div className="rounded-md border border-border p-3">
                       <div className="text-xs font-medium text-foreground">
                         {t("connect.cannotTitle")}

@@ -206,8 +206,8 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
   let readiness = await readWeeklyPreparation(scope, week, now);
   const period = readiness.period;
   let action: z.infer<typeof weeklySummarySchema>["action"] = "waiting";
-  const report = async () => {
-    readiness = await readWeeklyPreparation(scope, week, now);
+  const report = async (checked?: typeof readiness) => {
+    readiness = checked ?? (await readWeeklyPreparation(scope, week, now));
     const summary = weeklySummarySchema.parse({
       slots: readiness.slots.length,
       drafted: readiness.readiness.filter((s) =>
@@ -247,11 +247,22 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     action = "context-changed";
     return report();
   }
-  await rpc("reconcile_weekly_preparation", {
+  const reconciled = await rpc("reconcile_weekly_preparation", {
     p_user: scope.ownerId,
     p_project: scope.projectId,
     p_period: period,
   });
+  // The RPC only recovers pre-existing archived stages and never mutates the
+  // publication queue, so a fully covered week needs no lease. A concurrent
+  // queue change is observed by the next tick.
+  if (
+    readiness.slots.length > 0 &&
+    readiness.readiness.length === readiness.slots.length &&
+    readiness.readiness.every((s) => ["queued", "publishing", "published"].includes(s.state))
+  ) {
+    action = reconciled === true ? "queued" : "recovery-required";
+    return report(readiness);
+  }
   let lease: string | undefined;
   try {
     lease = await acquireSchedulerLease(scope.ownerId, scope.projectId, period);

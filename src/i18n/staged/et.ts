@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { etConversation } from "./et-conversation";
 import { etWorkflow } from "./et-workflow";
 import { etEvidence } from "./et-evidence";
@@ -155,10 +159,10 @@ export const ET_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: etConfiguration,
+    copy: stagedConfiguration(etConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "20b7d4e",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "20b7d4e (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "public beta",

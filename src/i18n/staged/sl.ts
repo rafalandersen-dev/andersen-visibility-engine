@@ -1,4 +1,8 @@
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
+import {
+  STAGED_CONFIGURATION_SOURCE_HASH,
+  stagedConfiguration,
+} from "./configuration-consent-fallback";
 import { slConversation } from "./sl-conversation";
 import { slWorkflow } from "./sl-workflow";
 import { slEvidence } from "./sl-evidence";
@@ -155,10 +159,10 @@ export const SL_STAGED_BATCHES = [
   },
   {
     name: "configuration",
-    copy: slConfiguration,
+    copy: stagedConfiguration(slConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "b8f7f14",
-    sourceHash: "c7a21405a0e079bfafbf14747dfad84b284e717e035127aaf77bae98d6583413",
+    sourceRevision: "b8f7f14 (app-connection consent: English fallback)",
+    sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
     name: "authentication",
