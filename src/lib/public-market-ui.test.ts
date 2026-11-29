@@ -87,10 +87,9 @@ it.each(DISPLAY_REGIONS)(
     }
     for (const addon of ["assistedSetup", "monthlyCare"] as const)
       expect(html).toContain(escaped(formatMoney(addOnPrice(market, addon), currency)));
-    expect(
-      html.match(new RegExp(`href="/auth\\?source=market-beta&amp;market=${region}"`, "g")),
-    ).toHaveLength(2);
-    expect(html).toContain('href="mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta"');
+    const emailHref = `mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta%20-%20${region.toUpperCase()}`;
+    expect(html.split(emailHref)).toHaveLength(3);
+    expect(html).not.toContain("source=market-beta");
     expect(html).not.toMatch(/<a\b[^>]*>(?:(?!<\/a>).)*<button\b/s);
     expect(html).toMatch(/<a[^>]*class="[^"]*h-10[^"]*"[^>]*href="\/free-ai-visibility-audit"/);
     for (const option of DISPLAY_REGIONS) {
