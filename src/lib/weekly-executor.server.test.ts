@@ -395,26 +395,37 @@ describe("weekly executor integrated orchestration without live providers", () =
     expect(queue).toHaveLength(4);
   });
   describe("fully queued week", () => {
-    const queueWeek = async () => {
-      for (let i = 0; i < 6; i++) await runWeeklyProject(scope, now);
-      workspace.projects[0].autoScheduler!.mode = "auto_publish";
-      for (const asset of workspace.content) {
-        asset.status = "Approved";
-        queue.push({
-          assetId: asset.id,
-          publishAt: asset.autoSchedulerPlannedAt!,
-          status: "pending",
-        });
-      }
-      h.acquire.mockClear();
-      h.release.mockClear();
-      h.rpc.mockClear();
-      h.readiness.mockClear();
+    // A manually queued week: no weekly stages exist, only upcoming Tuesday and
+    // Thursday queue rows matching the fixture schedule.
+    const queueManualWeek = () => {
+      const slots = ["2026-09-15T07:00:00.000Z", "2026-09-17T07:00:00.000Z"];
+      workspace.content = slots.map(
+        (publishAt, i) =>
+          ({
+            id: `manual${i}`,
+            projectId: "p",
+            title: `Manual ${i}`,
+            status: "Approved",
+            autoSchedulerPlannedAt: publishAt,
+            scheduledPublishAt: publishAt,
+          }) as ContentAsset,
+      );
+      queue = slots.map((publishAt, i) => ({
+        assetId: `manual${i}`,
+        publishAt,
+        status: "pending" as const,
+      }));
     };
     const calls = (name: string) => h.rpc.mock.calls.filter(([n]) => n === name);
-    it("reconciles, claims no lease and reports covered on every subsequent tick", async () => {
-      await queueWeek();
-      const stageCalls = h.runStage.mock.calls.length;
+    const expectNoWork = () => {
+      expect(h.acquire).not.toHaveBeenCalled();
+      expect(h.release).not.toHaveBeenCalled();
+      expect(h.runStage).not.toHaveBeenCalled();
+      expect(h.arm).not.toHaveBeenCalled();
+      expect(h.generate).not.toHaveBeenCalled();
+    };
+    it("reports queued without a lease, stage or arming on every consecutive tick", async () => {
+      queueManualWeek();
       for (let i = 0; i < 3; i++)
         expect(await runWeeklyProject(scope, now)).toMatchObject({
           period: "week:2026-09-14",
@@ -422,80 +433,38 @@ describe("weekly executor integrated orchestration without live providers", () =
           drafted: 2,
           queued: 2,
           uncovered: 0,
-          action: "waiting",
+          action: "queued",
         });
       expect(calls("reconcile_weekly_preparation")).toHaveLength(3);
       expect(calls("save_weekly_preparation_summary")).toHaveLength(3);
-      expect(h.rpc.mock.calls[0][0]).toBe("reconcile_weekly_preparation");
-      expect(h.acquire).not.toHaveBeenCalled();
-      expect(h.release).not.toHaveBeenCalled();
-      expect(h.runStage).toHaveBeenCalledTimes(stageCalls);
-      expect(h.arm).not.toHaveBeenCalled();
-      expect(h.generate).toHaveBeenCalledTimes(2);
-    });
-    it("saves the summary from the same checked readiness read that proved coverage", async () => {
-      await queueWeek();
-      await runWeeklyProject(scope, now);
-      const saved = calls("save_weekly_preparation_summary");
-      expect(saved).toHaveLength(1);
-      expect(saved[0][1]).toMatchObject({
-        p_summary: { slots: 2, drafted: 2, queued: 2, uncovered: 0, action: "waiting" },
+      expect(calls("save_weekly_preparation_summary")[0][1]).toMatchObject({
+        p_summary: { slots: 2, drafted: 2, queued: 2, uncovered: 0, action: "queued" },
       });
-      // Current-week stage read, current week, target week, then ONE post-recovery check.
-      expect(h.readiness.mock.calls.map(([, weekStart]) => weekStart)).toEqual([
-        "2026-09-07",
-        "2026-09-14",
-        "2026-09-14",
-      ]);
+      expectNoWork();
     });
-    it.each([
-      ["false", async () => ({ data: false, error: null })],
-      ["unexpected", async () => ({ data: null, error: null })],
-      ["failing", async () => ({ data: null, error: new Error("unavailable") })],
-      [
-        "rejecting",
-        async () => {
-          throw new Error("unavailable");
-        },
-      ],
-    ])("never claims success or a lease when reconciliation is %s", async (_label, reply) => {
-      await queueWeek();
-      const stageCalls = h.runStage.mock.calls.length;
-      h.rpc.mockImplementation(async (name: string) =>
-        name === "reconcile_weekly_preparation" ? reply() : { data: true, error: null },
-      );
+    it("does not claim success or a lease when reconciliation returns false", async () => {
+      queueManualWeek();
+      h.rpc.mockImplementation(async (name: string) => ({
+        data: name !== "reconcile_weekly_preparation",
+        error: null,
+      }));
       expect(await runWeeklyProject(scope, now)).toMatchObject({
         period: "week:2026-09-14",
         queued: 2,
         uncovered: 0,
         action: "recovery-required",
       });
-      expect(h.acquire).not.toHaveBeenCalled();
-      expect(h.runStage).toHaveBeenCalledTimes(stageCalls);
-      expect(h.arm).not.toHaveBeenCalled();
-      // Recovery is retried on the next tick and succeeds without a lease.
-      h.rpc.mockResolvedValue({ data: true, error: null });
-      expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "waiting" });
-      expect(h.acquire).not.toHaveBeenCalled();
+      expectNoWork();
     });
-    it("continues genuine recovery when reconciliation reopens a covered week", async () => {
-      await queueWeek();
-      workspace.projects[0].autoScheduler!.mode = "approve_first";
-      h.rpc.mockImplementation(async (name: string) => {
-        if (name === "reconcile_weekly_preparation") queue.length = 0;
-        return { data: true, error: null };
-      });
-      expect(await runWeeklyProject(scope, now)).toMatchObject({ queued: 0 });
-      expect(h.acquire).toHaveBeenCalledTimes(1);
-    });
-    it("still propagates an unavailable reconciliation for an uncovered week", async () => {
+    it("propagates an unavailable reconciliation without a lease", async () => {
+      queueManualWeek();
       h.rpc.mockImplementation(async (name: string) =>
         name === "reconcile_weekly_preparation"
           ? { data: null, error: new Error("unavailable") }
           : { data: true, error: null },
       );
       await expect(runWeeklyProject(scope, now)).rejects.toThrow("weekly_storage_unavailable");
-      expect(h.acquire).not.toHaveBeenCalled();
+      expectNoWork();
     });
   });
   it("never regenerates or arms cancelled-only slots that carry stale mirrors", async () => {

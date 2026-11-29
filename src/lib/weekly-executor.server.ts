@@ -247,35 +247,22 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     action = "context-changed";
     return report();
   }
-  const reconcile = () =>
-    rpc("reconcile_weekly_preparation", {
-      p_user: scope.ownerId,
-      p_project: scope.projectId,
-      p_period: period,
-    });
-  const covered = (r: typeof readiness) =>
-    r.slots.length > 0 &&
-    r.readiness.length === r.slots.length &&
-    r.readiness.every((s) => ["queued", "publishing", "published"].includes(s.state));
-  if (covered(readiness)) {
-    // A fully queued week needs no lease. It is reported as complete only after
-    // recovery succeeded and a fresh read still shows it covered; a false or
-    // indeterminate reconciliation is never claimed as success.
-    const reconciled = await reconcile().then(
-      (v) => v === true,
-      () => false,
-    );
-    if (!reconciled) {
-      action = "recovery-required";
-      return report(readiness);
-    }
-    const checked = await readWeeklyPreparation(scope, week, now);
-    if (covered(checked)) {
-      action = "waiting";
-      return report(checked);
-    }
-    readiness = checked;
-  } else await reconcile();
+  const reconciled = await rpc("reconcile_weekly_preparation", {
+    p_user: scope.ownerId,
+    p_project: scope.projectId,
+    p_period: period,
+  });
+  // The RPC only recovers pre-existing archived stages and never mutates the
+  // publication queue, so a fully covered week needs no lease. A concurrent
+  // queue change is observed by the next tick.
+  if (
+    readiness.slots.length > 0 &&
+    readiness.readiness.length === readiness.slots.length &&
+    readiness.readiness.every((s) => ["queued", "publishing", "published"].includes(s.state))
+  ) {
+    action = reconciled === true ? "queued" : "recovery-required";
+    return report(readiness);
+  }
   let lease: string | undefined;
   try {
     lease = await acquireSchedulerLease(scope.ownerId, scope.projectId, period);
