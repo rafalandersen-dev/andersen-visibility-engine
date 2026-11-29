@@ -5606,8 +5606,17 @@ describe("the caller-owned billing summary and the manual clearance", () => {
     readCommercialAccountSummary(COMMERCIAL_OWNER, { env: deps.env ?? COMMERCIAL_ENV });
 
   beforeEach(() => {
+    // The fixtures' period ends are fixed calendar dates, so the summary's
+    // own clock is pinned to the suite's NOW_MS. Only Date is faked; real
+    // timeout timers are left alone.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(NOW_MS);
     rpcTable();
     tables();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   it("reads a complete clean absence as verified free, with no money claimed", async () => {
