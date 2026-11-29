@@ -8,7 +8,8 @@ on:
       - "public/**"
       - vite.config.ts
       - tsconfig.json
-      - scripts/verify-deployed-source.ts
+      - "scripts/verify-deployed-source*.ts"
+      - vitest.config.ts
       - "supabase/migrations/**"
       - package.json
       - package-lock.json
@@ -24,7 +25,8 @@ on:
       - "public/**"
       - vite.config.ts
       - tsconfig.json
-      - scripts/verify-deployed-source.ts
+      - "scripts/verify-deployed-source*.ts"
+      - vitest.config.ts
       - "supabase/migrations/**"
       - package.json
       - package-lock.json
