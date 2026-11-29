@@ -16,7 +16,7 @@ import { ArrowRight, Check } from "lucide-react";
 
 export function MarketPage({ config }: { config: MarketConfig }) {
   const t = (key: string) => translate(config.lang, key);
-  const betaHref = `/auth?source=market-beta&market=${config.region}`;
+  const betaHref = `mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta%20-%20${config.region.toUpperCase()}`;
   const billingMarket = regionToBillingMarket(config.region);
   const currency = MARKET_CURRENCY[billingMarket];
   return (
@@ -149,9 +149,9 @@ export function MarketPage({ config }: { config: MarketConfig }) {
               </a>
             </Button>
             <Button asChild variant="outline">
-              <a href="mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta">
-                {t("publicBeta.emailUs")}
-              </a>
+              <Link to="/auth" search={{ mode: "register", market: config.region }}>
+                {t("publicPricing.startPreview")}
+              </Link>
             </Button>
             <Button asChild variant="outline">
               <Link to="/free-ai-visibility-audit">{config.ctaAudit}</Link>

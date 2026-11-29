@@ -195,10 +195,11 @@ function ProjectSetup() {
               />
             )}
           </Field>
-          <Field label={t("onboarding.businessName")}>
+          <Field label={t("onboarding.businessName")} required>
             {(id) => (
               <Input
                 id={id}
+                required
                 value={form.businessName}
                 onChange={(e) => update("businessName", e.target.value)}
               />
@@ -1215,16 +1216,19 @@ function Field({
   label,
   children,
   full,
+  required,
 }: {
   label: string;
   children: (id: string) => React.ReactNode;
   full?: boolean;
+  required?: boolean;
 }) {
   const id = useId();
   return (
     <div className={full ? "md:col-span-2" : ""}>
       <Label htmlFor={id} className="text-xs font-medium text-muted-foreground">
         {label}
+        {required ? <span aria-hidden="true"> *</span> : null}
       </Label>
       <div className="mt-1.5">{children(id)}</div>
     </div>
