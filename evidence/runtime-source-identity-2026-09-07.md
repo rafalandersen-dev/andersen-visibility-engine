@@ -33,3 +33,17 @@ PR #70 email migration `20260907170000` is now applied and recorded. A real SQL 
 The clean source commit `030f383b59326c2431ac508e8c09d8b144b46a87` built successfully with fingerprint `bb9b677171dbb9b965066592c2041aaa45e87e62b149df36872072a132339496`. Invoking the actual compiled Cloudflare-module fetch handler locally returned HTTP 200 with that exact fingerprint, revision and modified=false. This checks the baked server response, not only the helper function.
 
 The generic `vite preview` command looked for a missing TanStack `dist/server/server.js` although this project produces a Nitro Cloudflare-module artifact. That preview was stopped; verification used the actual `.output/server/index.mjs` fetch export instead. No production runtime failure is inferred from the incompatible local preview command, and no protected journey is claimed.
+
+## Byte-level comparison against a clean commit (added after PR #215)
+
+Two component hashes cannot say which file differs when a managed, gitless build reports a fingerprint that differs from a clean archive. The client build now also emits `assets/milo-source-<full fingerprint>.json` (served from `.output/public` next to the ordinary static assets, outside every fingerprint input, never imported by client code, absent from `/api/app-version`). It is produced from the same single read of the inputs as the fingerprint and carries `schema`, `algorithm`, `fingerprint`, `components` and one row per file: `[sha256("milo-source-path-v1\0" + path), sha256("milo-source-file-v1\0" + path + "\0" + bytes)]`, in framing order (about 270 KB). It holds no file names, source, bare content hashes, environment values or Git details, and is not emitted for an incomplete or symlinked tree or for non-client environments. The `milo-source-v1` framing, exclusions, null semantics and `/api/app-version` response are unchanged. The artifact exists only for builds made after this change, and the hashes are guessable for known paths and contents, so it is an integrity aid, not a secret.
+
+Operator check (Bun, from any checkout that contains the commit; uncommitted files are never read, the commit is extracted with `git archive`):
+
+```sh
+bun scripts/verify-deployed-source.ts <commit> https://<custom-domain>          # fetches /api/app-version, then the manifest named by its fingerprint
+bun scripts/verify-deployed-source.ts <commit> app-version.json manifest.json   # saved artifacts
+# optional: --repo <path-to-checkout>
+```
+
+Exit 0 means the aggregate, every component and every file row match, and any reported revision equals the commit with modified=false. Exit 1 lists mismatching groups, modified and missing paths by name (from the commit) and added files only as opaque path IDs. Exit 2 means unusable input: null or malformed identity, unsupported algorithm, an unknown commit, or a manifest that does not match the reported fingerprint/components (stale or foreign). Aggregate/row contradictions fail too. Absent Git metadata (revision and modified both null) is accepted when the source matches. A pass proves source-input equality only, with the same limits stated above.
