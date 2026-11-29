@@ -9,6 +9,7 @@ import { answerCoverageCopy } from "../answer-coverage";
 import { panelCoverageCopy } from "../panel-coverage";
 import { manualCaptureCopy } from "../manual-capture";
 import { nativeIntakeCopy } from "../native-google-intake";
+import { aiEvaluationAccessCopy } from "../ai-evaluation-access";
 import { euEmailCopy } from "../email-copy-eu";
 import { MT_STAGED_BATCHES, MT_STAGED_CATALOG } from "./mt";
 import { mtBillingScreen } from "./mt-billing-screen";
@@ -84,7 +85,7 @@ it("keeps staged Maltese outside runtime and assigns each authored key once", ()
   const keys = MT_STAGED_BATCHES.flatMap((batch) => Object.keys(batch.copy));
   expect(new Set(keys).size).toBe(keys.length);
   expect(Object.keys(MT_STAGED_CATALOG).sort()).toEqual(keys.sort());
-  expect(keys).toHaveLength(5200);
+  expect(keys).toHaveLength(5202);
   expect(Object.isFrozen(MT_STAGED_CATALOG)).toBe(true);
 });
 it("covers the complete current English interface key set", () => {
@@ -141,6 +142,12 @@ it("does not copy English text into authored Maltese values", () => {
   );
   expect([...nativeIntake].sort()).toEqual(Object.keys(nativeIntakeCopy.en).sort());
   expect(nativeIntake.size).toBe(120);
+  // The AI Evaluation access messages too (./ai-evaluation-access-fallback.ts), by their own exact partition.
+  const aiEvalAccess = new Set(
+    Object.keys(UI_CATALOGS.en).filter((key) => key.split(".")[0] === "aiEvalAccess"),
+  );
+  expect([...aiEvalAccess].sort()).toEqual(Object.keys(aiEvaluationAccessCopy.en).sort());
+  expect(aiEvalAccess.size).toBe(2);
   const unchanged = Object.entries(MT_STAGED_CATALOG).filter(
     ([key, value]) =>
       value === UI_CATALOGS.en[key] &&
@@ -152,6 +159,7 @@ it("does not copy English text into authored Maltese values", () => {
       !panelCoverage.has(key) &&
       !manualCapture.has(key) &&
       !nativeIntake.has(key) &&
+      !aiEvalAccess.has(key) &&
       !Object.hasOwn(stagedConsentFallback, key) &&
       !Object.hasOwn(stagedChatGptChannel.copy, key),
   );
@@ -178,6 +186,10 @@ it("does not copy English text into authored Maltese values", () => {
     );
   for (const key of nativeIntake)
     expect(MT_STAGED_CATALOG[key], key).toBe(nativeIntakeCopy.en[key]);
+  for (const key of aiEvalAccess)
+    expect(MT_STAGED_CATALOG[key], key).toBe(
+      aiEvaluationAccessCopy.en[key as keyof typeof aiEvaluationAccessCopy.en],
+    );
   for (const [key, value] of Object.entries(mtBillingScreen))
     expect(MT_STAGED_CATALOG[key], key).toBe(value);
 });
