@@ -1010,7 +1010,7 @@ export const da: Record<string, string> = {
   "claude.chatgpt.heading": "ChatGPT Business-pilot — tilføj som brugerdefineret MCP-server (OAuth)",
   "claude.chatgpt.steps": "Åbn i ChatGPT Plugins → Tilføj brugerdefineret MCP-server, indsæt MCP-endepunktet ovenfor (HTTPS), vælg OAuth, og log ind i Milo. Ældre arbejdsområder bruger Workspace settings → Apps → Create. Tilladelsen gælder hele din Milo-konto, ikke et enkelt projekt.",
   "claude.chatgpt.pilot": "Skrivebeskyttet pilot: godkend kun læsetilladelserne. Hvis Milos samtykkeskærm beder om skrive- eller forslagsadgang, så vælg Annuller.",
-  "claude.chatgpt.unverified": "Ikke bekræftet: Milo har ikke gennemført en reel forbindelse med ChatGPT Business. Milos server tilbyder OAuth med opdateringstokens, PKCE og dynamisk klientregistrering, men det bekræfter ikke, at ChatGPT accepterer den.",
+  "claude.chatgpt.unverified": "Pilotstatus: læsning af Milo-data i ChatGPT Business mangler stadig at blive bekræftet.",
   "claude.chatgpt.link": "OpenAI: forbind brugerdefinerede MCP-servere i ChatGPT",
   "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — ikke tilgængelig i denne udrulning: OAuth er slået fra, så ingen opsætningstrin vises.",
   "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — tilgængelighed ikke bekræftet: opsætningstrin er skjult, indtil OAuth-status er indlæst.",

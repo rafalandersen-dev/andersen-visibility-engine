@@ -1009,7 +1009,7 @@ export const pl: Record<string, string> = {
   "claude.chatgpt.heading": "Pilotaż ChatGPT Business — dodaj jako niestandardowy serwer MCP (OAuth)",
   "claude.chatgpt.steps": "W ChatGPT otwórz Wtyczki (Plugins) → Dodaj niestandardowy serwer MCP, wklej powyższy punkt końcowy MCP (HTTPS), wybierz OAuth i zaloguj się do Milo. Starsze workspace'y używają Ustawienia workspace → Aplikacje → Utwórz. Uprawnienie obejmuje całe Twoje konto Milo, a nie pojedynczy projekt.",
   "claude.chatgpt.pilot": "Pilotaż tylko do odczytu: zatwierdzaj wyłącznie uprawnienia do odczytu. Jeśli ekran zgody Milo prosi o dostęp do zapisu lub propozycji, wybierz Anuluj.",
-  "claude.chatgpt.unverified": "Niezweryfikowane: Milo nie przeprowadziło prawdziwego połączenia z ChatGPT Business. Serwer Milo udostępnia OAuth z tokenami odświeżania, PKCE i dynamiczną rejestracją klienta, ale to nie potwierdza, że ChatGPT go zaakceptuje.",
+  "claude.chatgpt.unverified": "Status pilotażu: odczyt danych Milo w ChatGPT Business czeka na weryfikację.",
   "claude.chatgpt.link": "OpenAI: łączenie niestandardowych serwerów MCP w ChatGPT",
   "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — niedostępne w tym wdrożeniu: OAuth jest wyłączony, więc kroki konfiguracji nie są pokazywane.",
   "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — dostępność niezweryfikowana: kroki konfiguracji są ukryte, dopóki status OAuth się nie wczyta.",

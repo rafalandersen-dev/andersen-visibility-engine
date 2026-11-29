@@ -1009,7 +1009,7 @@ export const en: Record<string, string> = {
   "claude.chatgpt.heading": "ChatGPT Business trial — add as a custom MCP server (OAuth)",
   "claude.chatgpt.steps": "In ChatGPT open Plugins → Add custom MCP server, paste the HTTPS MCP endpoint above, choose OAuth and sign in to Milo. Older workspaces use Workspace settings → Apps → Create. The grant covers your whole Milo account, not a single project.",
   "claude.chatgpt.pilot": "Read-only pilot: approve only the read permissions. If the Milo consent screen asks for write or proposal access, choose Cancel.",
-  "claude.chatgpt.unverified": "Not verified: Milo has not completed a real connection with ChatGPT Business. Milo's server advertises OAuth with refresh tokens, PKCE and dynamic client registration, but that does not confirm ChatGPT will accept it.",
+  "claude.chatgpt.unverified": "Pilot status: a verified read from Milo in ChatGPT Business is still pending.",
   "claude.chatgpt.link": "OpenAI: connecting custom MCP servers in ChatGPT",
   "claude.chatgpt.disabled": "ChatGPT Business (OAuth) — not available on this deployment: OAuth is switched off, so no setup steps are shown.",
   "claude.chatgpt.unknown": "ChatGPT Business (OAuth) — availability not verified: setup steps are hidden until the OAuth status loads.",

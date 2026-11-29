@@ -113,7 +113,7 @@ export function ClaudeConnectorCard() {
         </div>
       </div>
 
-      {/* Claude.ai / Claude Desktop / Cowork and the ChatGPT Business trial: OAuth routes, offered only when this deployment reports OAuth enabled */}
+      {/* Claude.ai / Claude Desktop / Cowork: OAuth route, offered only when this deployment reports it enabled */}
       <OAuthAvailabilityNotice availability={oauth} />
 
       {/* Claude Code project configuration — safe to commit (environment placeholder, never a token) */}
