@@ -206,8 +206,8 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
   let readiness = await readWeeklyPreparation(scope, week, now);
   const period = readiness.period;
   let action: z.infer<typeof weeklySummarySchema>["action"] = "waiting";
-  const report = async () => {
-    readiness = await readWeeklyPreparation(scope, week, now);
+  const report = async (checked?: typeof readiness) => {
+    readiness = checked ?? (await readWeeklyPreparation(scope, week, now));
     const summary = weeklySummarySchema.parse({
       slots: readiness.slots.length,
       drafted: readiness.readiness.filter((s) =>
@@ -247,11 +247,35 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     action = "context-changed";
     return report();
   }
-  await rpc("reconcile_weekly_preparation", {
-    p_user: scope.ownerId,
-    p_project: scope.projectId,
-    p_period: period,
-  });
+  const reconcile = () =>
+    rpc("reconcile_weekly_preparation", {
+      p_user: scope.ownerId,
+      p_project: scope.projectId,
+      p_period: period,
+    });
+  const covered = (r: typeof readiness) =>
+    r.slots.length > 0 &&
+    r.readiness.length === r.slots.length &&
+    r.readiness.every((s) => ["queued", "publishing", "published"].includes(s.state));
+  if (covered(readiness)) {
+    // A fully queued week needs no lease. It is reported as complete only after
+    // recovery succeeded and a fresh read still shows it covered; a false or
+    // indeterminate reconciliation is never claimed as success.
+    const reconciled = await reconcile().then(
+      (v) => v === true,
+      () => false,
+    );
+    if (!reconciled) {
+      action = "recovery-required";
+      return report(readiness);
+    }
+    const checked = await readWeeklyPreparation(scope, week, now);
+    if (covered(checked)) {
+      action = "waiting";
+      return report(checked);
+    }
+    readiness = checked;
+  } else await reconcile();
   let lease: string | undefined;
   try {
     lease = await acquireSchedulerLease(scope.ownerId, scope.projectId, period);
