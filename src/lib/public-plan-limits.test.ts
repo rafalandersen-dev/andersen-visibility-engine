@@ -27,7 +27,7 @@ import { Route as Pricing } from "@/routes/pricing";
 it("uses canonical Agency capacity in home copy, metadata and structured FAQ", () => {
   const html = renderToStaticMarkup(createElement(Home.options.component as ComponentType));
   const text = html.replace(/<[^>]*>/g, "");
-  expect(text.match(/17 projects on Agency/g)).toHaveLength(4);
+  expect(text.match(/17 projects on Agency/g)).toHaveLength(2);
   expect(text).toContain("up to 17 on Agency");
   const head = (
     Home.options.head as () => {

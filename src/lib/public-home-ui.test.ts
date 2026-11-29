@@ -55,11 +55,10 @@ it.each(UI_LANGUAGE_CODES)(
     expect(html).toContain(`value="${language}" selected=""`);
     expect(html).not.toContain('value="fr"');
     expect(html).not.toMatch(/publicHome\.[A-Za-z]|\{count\}|\{number\}/);
-    for (const key of ["heroBody", "agencyProjects", "pricingHeading", "faqProjectsA"])
+    for (const key of ["agencyProjects", "pricingHeading", "faqProjectsA"])
       expect(html).toContain(escaped(translate(language, `publicHome.${key}`, { count: 17 })));
     for (const key of [
       "nav",
-      "heroLead",
       "workspaceAlt",
       "publishBody",
       "measureBody",
@@ -68,6 +67,12 @@ it.each(UI_LANGUAGE_CODES)(
       "footerBody",
     ])
       expect(html).toContain(escaped(translate(language, `publicHome.${key}`)));
+    for (const key of [
+      "publicBeta.aGuided30DaySetupToPlan",
+      "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually",
+      "publicStudies.beta",
+    ])
+      expect(html).toContain(escaped(translate(language, key)));
     expect(state.choose).not.toHaveBeenCalled();
   },
 );
