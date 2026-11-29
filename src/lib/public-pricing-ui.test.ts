@@ -104,8 +104,13 @@ it.each(UI_LANGUAGE_CODES)(
     expect(state.choose).not.toHaveBeenCalled();
     const signupLinks = [...html.matchAll(/<a\b[^>]*href="\/auth"[^>]*>/g)];
     expect(signupLinks).toHaveLength(PLAN_IDS.length + 1);
-    for (const [link] of signupLinks)
-      expect(link).toContain('data-search="{&quot;mode&quot;:&quot;register&quot;}"');
+    const choices = signupLinks.map(([link]) =>
+      JSON.parse(link.match(/data-search="([^"]+)"/)![1].replaceAll("&quot;", '"')),
+    );
+    expect(choices).toEqual([
+      { mode: "register" },
+      ...PLAN_IDS.map((plan) => ({ mode: "register", plan, market: "eu" })),
+    ]);
   },
 );
 

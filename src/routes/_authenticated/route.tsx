@@ -14,6 +14,7 @@ import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { hydrateForUser, resetStore, useStore } from "@/lib/store";
+import { parseSignupInterest } from "@/lib/auth-redirect";
 import { ONBOARDING_PATH, onboardingRedirectNeeded } from "@/lib/onboarding-guard";
 import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
@@ -98,7 +99,18 @@ function AuthenticatedLayout() {
     // an assigned reviewer opens without an owned workspace) render for any
     // authenticated user; everyone else without a set-up project is onboarded.
     if (onboardingRedirectNeeded({ pathname, projects, activeProjectId })) {
-      navigate({ to: ONBOARDING_PATH, replace: true });
+      const params = new URLSearchParams(searchStr);
+      const interest =
+        (pathname === "/app" || pathname === "/app/") &&
+        parseSignupInterest({
+          plan: params.get("plan"),
+          market: params.get("market"),
+        });
+      navigate({
+        to: ONBOARDING_PATH,
+        replace: true,
+        search: interest ? { plan: interest.plan, market: interest.region } : {},
+      });
     }
   }, [
     loading,
@@ -110,6 +122,7 @@ function AuthenticatedLayout() {
     roleLoaded,
     isOwner,
     pathname,
+    searchStr,
     projects,
     activeProjectId,
     navigate,

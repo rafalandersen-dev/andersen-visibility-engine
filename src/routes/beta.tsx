@@ -27,6 +27,9 @@ export const Route = createFileRoute("/beta")({
   component: BetaPage,
 });
 
+// Same contact address the market pages already use.
+const BETA_APPLY_MAILTO = "mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta";
+
 const OUTREACH = [
   {
     label: "Polish — short",
@@ -333,15 +336,11 @@ function BetaPage() {
             {t("publicBeta.startWithAFreeAuditOrGet")}
           </p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
+            {/* Beta applications are sent by email; a generic login is not an application. */}
             <Button asChild>
-              <Link to={"/auth?source=beta" as never}>
-                {t("publicBeta.applyForBeta")}
-                <ArrowRight className="h-4 w-4" />
-              </Link>
-            </Button>
-            <Button asChild variant="outline">
-              <a href="mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta">
+              <a href={BETA_APPLY_MAILTO}>
                 {t("publicBeta.emailUs")}
+                <ArrowRight className="h-4 w-4" />
               </a>
             </Button>
             <Button asChild variant="outline">
