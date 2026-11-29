@@ -155,7 +155,7 @@ function ProjectAnalytics() {
             <span className="inline-flex items-center gap-2">{t("analyticsScreen.readOnly")}</span>
           </div>
 
-          <section className="grid gap-4 md:grid-cols-3">
+          <section className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
             <PremiumStat
               label={t("analyticsScreen.views")}
               value={data.growthSummary.visitsLast30.toLocaleString(locale)}
@@ -186,7 +186,7 @@ function ProjectAnalytics() {
           </div>
 
           <section className="grid gap-4 xl:grid-cols-[minmax(0,1.8fr)_minmax(300px,.75fr)]">
-            <div className="rounded-xl border border-border bg-card p-6">
+            <div className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
                   <div className="text-[10px] font-semibold uppercase tracking-[0.2em] text-muted-foreground">
@@ -199,7 +199,7 @@ function ProjectAnalytics() {
                 </span>
               </div>
               <TrendBars data={data.dailyTrend} />
-              <div className="mt-5 grid gap-3 border-t border-border pt-5 sm:grid-cols-3">
+              <div className="mt-5 grid gap-3 border-t border-border pt-5 sm:grid-cols-2 lg:grid-cols-3">
                 <MiniMetric
                   label={t("analyticsScreen.miloViews")}
                   value={data.growthSummary.miloPageViews}
@@ -217,7 +217,7 @@ function ProjectAnalytics() {
               </div>
             </div>
 
-            <aside className="rounded-xl border border-border bg-card p-6">
+            <aside className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
               <div className="flex items-center gap-2">
                 <TrendingUp className="h-4 w-4 text-[#b77f1f]" />
                 <h2 className="font-display text-xl">{t("analyticsScreen.summaryTitle")}</h2>

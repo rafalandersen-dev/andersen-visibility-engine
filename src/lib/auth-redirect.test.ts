@@ -6,9 +6,15 @@ import { describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_APP_PATH,
   hasScopedRedirect,
+  SIGNUP_INTEREST_KEY,
+  clearSignupInterest,
   oauthRedirectUri,
+  parseSignupInterest,
+  readSignupInterest,
   redirectFromAuthUrl,
+  regionForBillingMarket,
   safeRedirect,
+  saveSignupInterest,
   startOAuthSignIn,
 } from "./auth-redirect";
 import { absoluteReviewerLink, reviewerLinkContext } from "./citation-review-ui";
@@ -98,6 +104,52 @@ describe("oauthRedirectUri — the callback carries the validated target on the 
     ).toBe("/app");
     expect(redirectFromAuthUrl(`${origin}/app/citation-review?owner=x`)).toBe("/app");
     expect(redirectFromAuthUrl("not a url")).toBe("/app");
+  });
+});
+
+describe("signup interest — remembered plan/market never changes access or the redirect", () => {
+  const memory = () => {
+    const data = new Map<string, string>();
+    return {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, v),
+      removeItem: (k: string) => void data.delete(k),
+    };
+  };
+
+  it("keeps only known plans and display regions", () => {
+    expect(parseSignupInterest({ plan: "growth", market: "se" })).toEqual({
+      plan: "growth",
+      region: "se",
+    });
+    expect(parseSignupInterest({ plan: "enterprise", market: "se" })).toEqual({ region: "se" });
+    expect(parseSignupInterest({ plan: "<script>", market: "https://evil.example" })).toBeNull();
+    expect(parseSignupInterest({})).toBeNull();
+  });
+
+  it("survives the email-confirmation return and is dropped once cleared", () => {
+    const storage = memory();
+    saveSignupInterest(storage, { plan: "starter", region: "pl" });
+    expect(readSignupInterest(storage)).toEqual({ plan: "starter", region: "pl" });
+    clearSignupInterest(storage);
+    expect(readSignupInterest(storage)).toBeNull();
+  });
+
+  it("re-validates tampered or malformed stored values", () => {
+    const storage = memory();
+    storage.setItem(SIGNUP_INTEREST_KEY, JSON.stringify({ plan: "agency-free", region: "xx" }));
+    expect(readSignupInterest(storage)).toBeNull();
+    storage.setItem(SIGNUP_INTEREST_KEY, "{not json");
+    expect(readSignupInterest(storage)).toBeNull();
+  });
+
+  it("maps pricing market labels to display regions and leaves redirects untouched", () => {
+    expect(regionForBillingMarket("Sweden")).toBe("se");
+    expect(regionForBillingMarket("European Union")).toBe("eu");
+    expect(regionForBillingMarket("Atlantis")).toBeUndefined();
+    // Interest is not part of the redirect: a plan/market in the query cannot choose the destination.
+    expect(safeRedirect("https://evil.example/app?plan=pro")).toBe(DEFAULT_APP_PATH);
+    expect(oauthRedirectUri(origin, undefined)).toBe(`${origin}/app`);
   });
 });
 

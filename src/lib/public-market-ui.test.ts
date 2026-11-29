@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -110,6 +111,40 @@ it.each(DISPLAY_REGIONS)(
     expect(state.navigate.mock.calls).toEqual([[{ to: `/${region}` }]]);
   },
 );
+it.each(["en", "pl", "sv", "da"] as const)(
+  "%s has translated copy for the signup-to-first-result journey",
+  (lang) => {
+    for (const key of ["journey.heroBeta", "journey.applyByEmail", "journey.auditFallbackBeta"]) {
+      const text = translate(lang, key);
+      expect(text).toBeTruthy();
+      expect(text).not.toBe(key);
+    }
+    if (lang !== "en")
+      expect(translate(lang, "journey.applyByEmail")).not.toBe(
+        translate("en", "journey.applyByEmail"),
+      );
+  },
+);
+it("public entry points lead to the beta, the monitored email and a register-mode signup", () => {
+  const read = (file: string) => readFileSync(new URL(`../routes/${file}`, import.meta.url), "utf8");
+  const home = read("index.tsx");
+  expect(home).toMatch(/<Link to="\/beta">\s*\{t\("journey\.heroBeta"\)\}/);
+  expect(home).toContain('<Link to="/case-studies">{t("publicBeta.examples")}</Link>');
+  const beta = read("beta.tsx");
+  expect(beta).toContain(
+    'const BETA_APPLY_MAILTO = "mailto:support@milogrowth.com?subject=Milo%20Assisted%20Beta"',
+  );
+  expect(beta).toContain("<a href={BETA_APPLY_MAILTO}>");
+  expect(beta).not.toContain("/auth?source=beta");
+  const audit = read("free-ai-visibility-audit.tsx");
+  // Fallback is additive: the bot-proof gate in `canRun` is untouched.
+  expect(audit).toContain('t("journey.auditFallbackBeta")');
+  expect(audit).toContain("(!import.meta.env.PROD || Boolean(botProof))");
+  expect(audit).toMatch(/<Link to="\/auth" search=\{\{ mode: "register" \}\}>\s*\{t\("onboarding\.getStarted"\)\}/);
+  const auth = read("auth.tsx");
+  expect(auth).toContain('if (p === "login") return "signin"');
+  expect(auth).toContain("fromPublicEntry ? \"signup\" : \"signin\"");
+});
 it("region navigation survives unavailable device storage", () => {
   state.store.mockImplementation(() => {
     throw new Error("storage unavailable");

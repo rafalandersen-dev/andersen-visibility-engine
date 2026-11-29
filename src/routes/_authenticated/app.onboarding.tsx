@@ -22,6 +22,7 @@ import {
   ProjectLimitError,
 } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
+import { clearSignupInterest, readSignupInterest } from "@/lib/auth-redirect";
 import {
   MARKETS,
   LANGUAGE_OPTIONS,
@@ -44,7 +45,7 @@ import {
 } from "@/lib/mock-ai";
 import { defaultAssetTypeFor } from "@/components/CreateContentDialog";
 import type { Market, Currency, OnboardingLanguage, Priority, Project } from "@/lib/types";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { ProjectKnowledgePanel } from "@/components/ProjectKnowledgePanel";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react";
@@ -193,6 +194,25 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
         }
       }
       sessionStorage.removeItem("milo_free_audit");
+    } catch {
+      /* ignore */
+    }
+    // The market a visitor looked at before signing up is only a starting point for the (still editable)
+    // market field. The looked-at plan grants nothing here.
+    try {
+      const interest = readSignupInterest(localStorage);
+      if (interest?.region && !restored) {
+        const market = interest.region.toUpperCase() as Market;
+        const d = marketDefaults(market);
+        setW((p) => ({
+          ...p,
+          market,
+          currency: d.currency,
+          appLanguage: d.appLanguage,
+          primaryContentLanguage: d.primaryContentLanguage,
+        }));
+      }
+      clearSignupInterest(localStorage);
     } catch {
       /* ignore */
     }
@@ -595,54 +615,64 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
             {step === 1 && (
               <>
                 <Field label={t("onboarding.market")}>
-                  <Select value={w.market} onValueChange={(v) => setMarket(v as Market)}>
-                    <SelectTrigger>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {MARKETS.map((m) => (
-                        <SelectItem key={m.value} value={m.value}>
-                          {t(marketKey(m.value))}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  <Helper>{t("onboarding.marketHint", { currency: w.currency })}</Helper>
+                  {({ id }) => (
+                    <>
+                      <Select value={w.market} onValueChange={(v) => setMarket(v as Market)}>
+                        <SelectTrigger id={id}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {MARKETS.map((m) => (
+                            <SelectItem key={m.value} value={m.value}>
+                              {t(marketKey(m.value))}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <Helper>{t("onboarding.marketHint", { currency: w.currency })}</Helper>
+                    </>
+                  )}
                 </Field>
                 <div className="grid md:grid-cols-2 gap-5">
                   <Field label={t("onboarding.appLanguage")}>
-                    <Select
-                      value={w.appLanguage}
-                      onValueChange={(v) => set("appLanguage", v as OnboardingLanguage)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {LANGUAGE_OPTIONS.map((l) => (
-                          <SelectItem key={l.value} value={l.value}>
-                            {t(`lang.${l.value}`)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {({ id }) => (
+                      <Select
+                        value={w.appLanguage}
+                        onValueChange={(v) => set("appLanguage", v as OnboardingLanguage)}
+                      >
+                        <SelectTrigger id={id}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {LANGUAGE_OPTIONS.map((l) => (
+                            <SelectItem key={l.value} value={l.value}>
+                              {t(`lang.${l.value}`)}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   </Field>
                   <Field label={t("onboarding.contentLanguage")}>
-                    <Select
-                      value={w.primaryContentLanguage}
-                      onValueChange={(v) => set("primaryContentLanguage", v as ContentLanguageCode)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {CONTENT_LANGUAGE_OPTIONS.map((l) => (
-                          <SelectItem key={l.value} value={l.value}>
-                            {l.native === l.label ? l.label : `${l.native} · ${l.label}`}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {({ id }) => (
+                      <Select
+                        value={w.primaryContentLanguage}
+                        onValueChange={(v) =>
+                          set("primaryContentLanguage", v as ContentLanguageCode)
+                        }
+                      >
+                        <SelectTrigger id={id}>
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {CONTENT_LANGUAGE_OPTIONS.map((l) => (
+                            <SelectItem key={l.value} value={l.value}>
+                              {l.native === l.label ? l.label : `${l.native} · ${l.label}`}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    )}
                   </Field>
                 </div>
               </>
@@ -729,11 +759,15 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
                   </div>
                 ) : null}
                 <div className="grid md:grid-cols-2 gap-5">
-                  <Field label={`${t("onboarding.businessName")} *`}>
-                    <Input
-                      value={w.businessName}
-                      onChange={(e) => set("businessName", e.target.value)}
-                    />
+                  <Field label={t("onboarding.businessName")} required>
+                    {({ id, required }) => (
+                      <Input
+                        id={id}
+                        required={required}
+                        value={w.businessName}
+                        onChange={(e) => set("businessName", e.target.value)}
+                      />
+                    )}
                   </Field>
                   <Field label={t("onboarding.businessType")}>
                     <Input
@@ -987,11 +1021,27 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
+// The control is rendered through a render prop so the label can point at it with `htmlFor`: Radix
+// SelectTrigger and Input accept the generated id, giving each field a programmatic accessible name.
+function Field({
+  label,
+  required,
+  children,
+}: {
+  label: string;
+  required?: boolean;
+  children: React.ReactNode | ((control: { id: string; required?: boolean }) => React.ReactNode);
+}) {
+  const id = useId();
   return (
     <div>
-      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
-      <div className="mt-1.5">{children}</div>
+      <Label htmlFor={id} className="text-xs font-medium text-muted-foreground">
+        {label}
+        {required ? <span aria-hidden="true"> *</span> : null}
+      </Label>
+      <div className="mt-1.5">
+        {typeof children === "function" ? children({ id, required }) : children}
+      </div>
     </div>
   );
 }

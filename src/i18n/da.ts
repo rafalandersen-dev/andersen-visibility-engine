@@ -74,6 +74,9 @@ export const da: Record<string, string> = {
   "goal.trustAuthority": "Mere tillid og autoritet",
 
   "onboarding.getStarted": "Kom i gang",
+  "journey.heroBeta": "Se den assisterede beta",
+  "journey.applyByEmail": "Ansøg via e-mail",
+  "journey.auditFallbackBeta": "Spørg om den assisterede beta",
   "onboarding.stepOf": "Trin {step} af 7",
   "onboarding.step1.title": "Hvor skal Milo hjælpe dig med at vokse?",
   "onboarding.step2.title": "Hvilket websted skal Milo arbejde på?",

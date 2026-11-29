@@ -129,7 +129,9 @@ function PublicAuditPage() {
               <Link to="/">{t("shell.nav.home")}</Link>
             </Button>
             <Button asChild size="sm">
-              <Link to="/auth">{t("onboarding.getStarted")}</Link>
+              <Link to="/auth" search={{ mode: "register" }}>
+                {t("onboarding.getStarted")}
+              </Link>
             </Button>
           </div>
         </div>
@@ -177,7 +179,10 @@ function PublicAuditPage() {
           </div>
         ) : import.meta.env.PROD ? (
           <p className="mt-4 text-xs text-destructive">
-            Bot protection is temporarily unavailable. Please try again later.
+            Bot protection is temporarily unavailable. Please try again later.{" "}
+            <Link to="/beta" className="underline underline-offset-4">
+              {t("journey.auditFallbackBeta")}
+            </Link>
           </p>
         ) : null}
 
@@ -202,9 +207,12 @@ function PublicAuditPage() {
             <p className="mt-2 text-sm text-muted-foreground max-w-md mx-auto">{error}</p>
             {/* Offer project setup when no usable service response was received. */}
             {unavailable ? (
-              <Button className="mt-4" onClick={startProject}>
-                {t("publicAudit.cta")}
-              </Button>
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                <Button onClick={startProject}>{t("publicAudit.cta")}</Button>
+                <Button asChild variant="outline">
+                  <Link to="/beta">{t("journey.auditFallbackBeta")}</Link>
+                </Button>
+              </div>
             ) : (
               <Button className="mt-4" variant="outline" onClick={run} disabled={!canRun}>
                 {t("common.retry")}

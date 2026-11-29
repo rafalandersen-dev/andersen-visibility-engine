@@ -60,8 +60,9 @@ function ServicesPage() {
         </Button>
       }
     >
-      <div className="rounded-lg border border-border bg-card overflow-hidden">
-        <table className="w-full text-sm">
+      {/* Scrolls sideways on narrow screens instead of clipping the edit/delete actions. */}
+      <div className="rounded-lg border border-border bg-card overflow-x-auto">
+        <table className="w-full min-w-[40rem] text-sm">
           <thead className="bg-secondary/60 text-xs uppercase tracking-[0.14em] text-muted-foreground">
             <tr>
               <th className="text-left px-5 py-3 font-medium">{t("servicesScreen.name")}</th>
@@ -108,7 +109,7 @@ function ServicesPage() {
                   <td className="px-5 py-3">
                     <PriorityPill p={s.priority} />
                   </td>
-                  <td className="px-5 py-3 text-right">
+                  <td className="px-5 py-3 text-right whitespace-nowrap">
                     <Button
                       variant="ghost"
                       size="icon"

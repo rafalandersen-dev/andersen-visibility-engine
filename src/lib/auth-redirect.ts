@@ -13,6 +13,9 @@
  * path, and anything the URL parser would resolve outside the dummy origin fall back to `/app`. Nothing here
  * changes authentication, providers, or credentials; the destination is only ever an in-app path.
  */
+import { PLAN_IDS, type PlanId } from "./billing";
+import { DISPLAY_REGIONS, regionToBillingMarket, type DisplayRegion } from "./markets";
+
 export const DEFAULT_APP_PATH = "/app";
 const MAX_REDIRECT_LENGTH = 2048;
 const DUMMY_ORIGIN = "https://milo.invalid";
@@ -84,6 +87,61 @@ export function redirectFromAuthUrl(url: string): string {
   } catch {
     return DEFAULT_APP_PATH;
   }
+}
+
+/**
+ * Plan/market a visitor looked at before signing up. It is INTEREST only: it pre-selects the onboarding
+ * market and nothing else — it never grants a plan, price, entitlement or billing state, and it never
+ * changes where the user is sent after authentication (that stays `safeRedirect`). Values are re-validated
+ * against the known plan ids and display regions on the way in and on the way out of storage, so a crafted
+ * `?plan=` / `?market=` or a tampered stored value is dropped rather than trusted.
+ */
+export const SIGNUP_INTEREST_KEY = "milo_signup_interest";
+export interface SignupInterest {
+  plan?: PlanId;
+  region?: DisplayRegion;
+}
+type InterestStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+export function parseSignupInterest(input: {
+  plan?: unknown;
+  market?: unknown;
+}): SignupInterest | null {
+  const plan = PLAN_IDS.find((id) => id === input.plan);
+  const region = DISPLAY_REGIONS.find((id) => id === input.market);
+  return plan || region ? { ...(plan ? { plan } : {}), ...(region ? { region } : {}) } : null;
+}
+
+export function saveSignupInterest(storage: InterestStorage, interest: SignupInterest): void {
+  try {
+    storage.setItem(SIGNUP_INTEREST_KEY, JSON.stringify(interest));
+  } catch {
+    /* storage unavailable: the interest is optional */
+  }
+}
+
+export function readSignupInterest(storage: InterestStorage): SignupInterest | null {
+  try {
+    const raw = storage.getItem(SIGNUP_INTEREST_KEY);
+    if (!raw) return null;
+    const stored = JSON.parse(raw) as { plan?: unknown; region?: unknown };
+    return parseSignupInterest({ plan: stored.plan, market: stored.region });
+  } catch {
+    return null;
+  }
+}
+
+export function clearSignupInterest(storage: InterestStorage): void {
+  try {
+    storage.removeItem(SIGNUP_INTEREST_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** The display region (`se`) a billing market label ("Sweden") belongs to, for plan links on /pricing. */
+export function regionForBillingMarket(market: string): DisplayRegion | undefined {
+  return DISPLAY_REGIONS.find((region) => regionToBillingMarket(region) === market);
 }
 
 export type OAuthProvider = "google" | "apple";

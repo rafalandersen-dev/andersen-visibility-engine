@@ -2,6 +2,7 @@ import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { billingFeatureLabel, billingMarketLabel } from "@/lib/billing-presentation";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { regionForBillingMarket } from "@/lib/auth-redirect";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -198,7 +199,12 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
                 ))}
               </ul>
               <Button asChild className="w-full" variant={meta.recommended ? "default" : "outline"}>
-                <Link to="/auth" search={{ mode: "register" }} className="mt-6">
+                {/* Plan and market are remembered as interest only; nothing is granted by this link. */}
+                <Link
+                  to="/auth"
+                  search={{ mode: "register", plan: pid, market: regionForBillingMarket(market) }}
+                  className="mt-6"
+                >
                   {pid === "freePreview"
                     ? t("publicPricing.startPreview")
                     : t("onboarding.getStarted")}

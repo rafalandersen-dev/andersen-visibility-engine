@@ -14,7 +14,12 @@ import { toast } from "sonner";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { z } from "zod";
-import { safeRedirect, startOAuthSignIn } from "@/lib/auth-redirect";
+import {
+  parseSignupInterest,
+  safeRedirect,
+  saveSignupInterest,
+  startOAuthSignIn,
+} from "@/lib/auth-redirect";
 
 import {
   EMAIL_LANGUAGE_OPTIONS,
@@ -26,6 +31,12 @@ const searchSchema = z.object({
   mode: z.enum(["login", "register", "reset"]).optional(),
   message: z.string().optional(),
   redirect: z.string().optional(),
+  // Public entry points (free audit, market pages, pricing) say where the visitor came from and which
+  // plan/market they looked at. Interest only: validated by `parseSignupInterest`, never an entitlement.
+  source: z.string().optional(),
+  website: z.string().optional(),
+  plan: z.string().optional(),
+  market: z.string().optional(),
 });
 // `safeRedirect` (only an internal /app path survives as the post-login target — prevents open redirect)
 // now lives in `@/lib/auth-redirect` so the password flow, the Google/Apple callback and the tests share
@@ -58,10 +69,13 @@ export const Route = createFileRoute("/auth")({
 
 type Mode = "signin" | "signup" | "reset";
 
-function modeFromParam(p: string | undefined): Mode {
+// A visitor sent here from a public "get started" entry point (no explicit mode) is creating an account,
+// so the heading and form must say so instead of defaulting to sign-in.
+function modeFromParam(p: string | undefined, fromPublicEntry = false): Mode {
   if (p === "register") return "signup";
   if (p === "reset") return "reset";
-  return "signin";
+  if (p === "login") return "signin";
+  return fromPublicEntry ? "signup" : "signin";
 }
 
 function AuthPage() {
@@ -69,7 +83,8 @@ function AuthPage() {
   const { session, loading } = useAuth();
   const navigate = useNavigate();
   const search = Route.useSearch();
-  const [mode, setMode] = useState<Mode>(() => modeFromParam(search.mode));
+  const fromPublicEntry = Boolean(search.source || search.plan || search.market);
+  const [mode, setMode] = useState<Mode>(() => modeFromParam(search.mode, fromPublicEntry));
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [displayName, setDisplayName] = useState("");
@@ -77,8 +92,20 @@ function AuthPage() {
   const [emailLanguage, setEmailLanguage] = useState<EmailLanguage>("en");
 
   useEffect(() => {
-    setMode(modeFromParam(search.mode));
-  }, [search.mode]);
+    setMode(modeFromParam(search.mode, fromPublicEntry));
+  }, [search.mode, fromPublicEntry]);
+
+  // Remember the plan/market the visitor looked at across the email-confirmation return (a new tab or
+  // page load). Onboarding reads it as a market pre-selection only.
+  useEffect(() => {
+    const interest = parseSignupInterest({ plan: search.plan, market: search.market });
+    if (!interest) return;
+    try {
+      saveSignupInterest(localStorage, interest);
+    } catch {
+      /* storage blocked: interest is optional */
+    }
+  }, [search.plan, search.market]);
 
   useEffect(() => {
     if (search.message) toast.success(search.message);

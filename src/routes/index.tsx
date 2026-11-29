@@ -197,13 +197,18 @@ function Hero({ t }: { t: HomeTranslate }) {
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Button asChild size="lg" className="min-w-[142px] gap-2">
-              <Link to="/auth" search={{ mode: "register" }}>
-                {t("publicHome.startFree")}
+              <Link to="/beta">
+                {t("journey.heroBeta")}
                 <ArrowRight size={17} />
               </Link>
             </Button>
             <Button asChild size="lg" variant="outline">
-              <a href="#how">{t("publicHome.seeHow")}</a>
+              <Link to="/case-studies">{t("publicBeta.examples")}</Link>
+            </Button>
+            <Button asChild size="lg" variant="ghost">
+              <Link to="/auth" search={{ mode: "register" }}>
+                {t("publicHome.startFree")}
+              </Link>
             </Button>
           </div>
           <div className="mt-8 flex flex-wrap items-center gap-x-4 gap-y-3 text-[10px] text-[#647183]">

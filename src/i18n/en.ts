@@ -80,6 +80,9 @@ export const en: Record<string, string> = {
 
   // ---- Onboarding ----
   "onboarding.getStarted": "Get started",
+  "journey.heroBeta": "See the assisted beta",
+  "journey.applyByEmail": "Apply by email",
+  "journey.auditFallbackBeta": "Ask about the assisted beta",
   "onboarding.stepOf": "Step {step} of 7",
   "onboarding.step1.title": "Where should Milo help you grow?",
   "onboarding.step2.title": "What website should Milo work on?",
