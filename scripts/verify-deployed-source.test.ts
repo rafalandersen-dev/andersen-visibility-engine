@@ -255,4 +255,65 @@ describe("deployed source verification", () => {
     );
     expect(() => archiveObservation(repo, "HEAD")).toThrow("source_identity_symlink");
   });
+
+  it("reads the named commit even when the local clone has a replacement ref", () => {
+    const { repo, commit } = committedCopy();
+    writeFileSync(join(repo, "src", "app.ts"), "export const answer=0;");
+    git(repo, "commit", "-am", "different source");
+    git(repo, "replace", commit, "HEAD");
+    expect(archiveObservation(repo, commit).observation.fingerprint).toBe(sourceFingerprint(root));
+  });
+
+  it("rejects a commit that contains a submodule in the inputs", () => {
+    const { repo, commit } = committedCopy();
+    git(repo, "update-index", "--add", "--cacheinfo", `160000,${commit},src/sub`);
+    git(repo, "commit", "-m", "submodule");
+    expect(() => archiveObservation(repo, "HEAD")).toThrow("source_identity_submodule");
+  });
+
+  it("is not fooled by export-ignore or export-subst attributes", () => {
+    const secret = "src/hidden.ts";
+    const raw = 'export const rev = "$Format:%H$";';
+    const edit = (dir: string) => {
+      writeFileSync(join(dir, "src", "app.ts"), raw);
+      writeFileSync(join(dir, secret), "export const hidden = true;");
+    };
+    edit(root);
+    const { repo, commit } = committedCopy((dir) => {
+      edit(dir);
+      writeFileSync(
+        join(dir, ".gitattributes"),
+        `${secret} export-ignore\nsrc/app.ts export-subst\n`,
+      );
+    });
+    // Verifier-local attributes must be equally irrelevant.
+    writeFileSync(join(repo, ".git", "info", "attributes"), "src/** export-ignore\n");
+    const { observation } = archiveObservation(repo, commit);
+    expect(observation.files.map((file) => file.name)).toEqual([
+      "package.json",
+      "src/app.ts",
+      secret,
+    ]);
+    expect(observation.fingerprint).toBe(sourceFingerprint(root));
+    const honest = reported(root);
+    expect(compareDeployedSource(commit, observation, honest.body, honest.manifest).ok).toBe(true);
+
+    // A deployment that omits the hidden file, or carries the substituted text, must not pass.
+    rmSync(join(root, secret));
+    const omitted = reported(root);
+    const missing = compareDeployedSource(commit, observation, omitted.body, omitted.manifest);
+    expect(missing.ok).toBe(false);
+    expect(missing.lines.join("\n")).toContain(`missing ${secret}`);
+    edit(root);
+    writeFileSync(join(root, "src", "app.ts"), `export const rev = "${commit}";`);
+    const substituted = reported(root);
+    const changed = compareDeployedSource(
+      commit,
+      observation,
+      substituted.body,
+      substituted.manifest,
+    );
+    expect(changed.ok).toBe(false);
+    expect(changed.lines.join("\n")).toContain("modified src/app.ts");
+  });
 });

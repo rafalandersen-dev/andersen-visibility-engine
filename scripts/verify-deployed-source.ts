@@ -1,4 +1,4 @@
-// Compares a clean Git commit (via `git archive`, never the working tree) with the
+// Compares a clean Git commit (raw committed blobs, never the working tree) with the
 // identity a deployment reports and with its hash-only source manifest.
 //
 //   bun scripts/verify-deployed-source.ts <commit> <app-version.json | https-url> [manifest.json | https-url] [--repo <path>]
@@ -6,9 +6,10 @@
 // With an https origin/URL the manifest is fetched from its fingerprint-qualified path.
 // Exit 0 only when everything matches; 1 on any mismatch; 2 on unusable input or data.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   manifestPath,
   observeSource,
@@ -85,47 +86,84 @@ export function parseManifest(body: unknown): SourceManifest {
   };
 }
 
-/** Observation of the committed tree only; uncommitted files and Git metadata never participate. */
+// Same exclusions as observeSource: such a name is never part of the observed source.
+const isExcluded = (path: string) =>
+  path
+    .split("/")
+    .some((name) => name.startsWith(".env") || name === "node_modules" || name === ".git");
+
+/**
+ * Observation of the committed tree only; uncommitted files and Git metadata never participate.
+ *
+ * The raw blobs are read straight from the object database (`ls-tree` + `cat-file`), never via
+ * `git archive`: tracked or local (`info/attributes`) `export-ignore` / `export-subst` would
+ * otherwise hide or rewrite committed source. Every blob is re-hashed against its Git object id.
+ */
 export function archiveObservation(
   repo: string,
   rev: string,
 ): { commit: string; observation: SourceObservation } {
   if (!rev || rev.startsWith("-")) return bad("commit_invalid");
-  const run = (command: string, args: string[], input?: Buffer) =>
-    execFileSync(command, args, {
+  const run = (args: string[], input?: string) =>
+    execFileSync("git", ["--no-replace-objects", "-C", repo, ...args], {
       input,
       maxBuffer: 1 << 30,
       timeout: 120_000,
-      stdio: [input ? "pipe" : "ignore", "pipe", "ignore"],
+      stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
     });
   let commit: string;
   try {
-    commit = run("git", ["-C", repo, "rev-parse", "--verify", "--quiet", `${rev}^{commit}`])
-      .toString()
-      .trim();
+    commit = run(["rev-parse", "--verify", "--quiet", `${rev}^{commit}`]).toString().trim();
   } catch {
     return bad("commit_not_found");
   }
   if (!/^[a-f0-9]{40}$/.test(commit)) return bad("commit_not_found");
-  const dir = mkdtempSync(join(tmpdir(), "milo-archive-"));
+  const dir = mkdtempSync(join(tmpdir(), "milo-source-"));
   try {
-    const tracked = run("git", [
-      "-C",
-      repo,
-      "ls-tree",
-      "-z",
-      "--name-only",
-      commit,
-      "--",
-      ...sourceInputs,
-    ])
-      .toString()
-      .split("\0")
-      .filter(Boolean);
-    if (!tracked.includes("src") || !tracked.includes("package.json"))
+    const rows: { path: string; id: string }[] = [];
+    const listing = run(["ls-tree", "-r", "-z", "--full-tree", commit, "--", ...sourceInputs]);
+    const listingText = listing.toString("utf8");
+    if (!Buffer.from(listingText).equals(listing)) return bad("source_identity_unreadable");
+    for (const record of listingText.split("\0").filter(Boolean)) {
+      const tab = record.indexOf("\t");
+      const [mode, type, id] = record.slice(0, tab).split(" ");
+      const path = record.slice(tab + 1);
+      if (tab < 0 || !/^[a-f0-9]{40}$/.test(id ?? "")) return bad("source_identity_unreadable");
+      if (isExcluded(path)) continue;
+      if (mode === "120000") return bad("source_identity_symlink");
+      if (type === "commit" || mode === "160000") return bad("source_identity_submodule");
+      if (type !== "blob" || (mode !== "100644" && mode !== "100755"))
+        return bad("source_identity_unreadable");
+      if (path.split("/").some((name) => name === "" || name === "." || name === ".."))
+        return bad("source_identity_unreadable");
+      rows.push({ path, id });
+    }
+    if (
+      !rows.some((row) => row.path === "package.json") ||
+      !rows.some((row) => row.path.startsWith("src/"))
+    )
       return bad("source_identity_incomplete");
-    const tar = run("git", ["-C", repo, "archive", "--format=tar", commit, "--", ...tracked]);
-    run("tar", ["-xf", "-", "-C", dir], tar);
+    const blobs = run(["cat-file", "--batch"], rows.map((row) => `${row.id}\n`).join(""));
+    let at = 0;
+    for (const row of rows) {
+      const eol = blobs.indexOf(0x0a, at);
+      const [id, type, size]: (string | undefined)[] =
+        eol < 0 ? [] : blobs.toString("latin1", at, eol).split(" ");
+      const length = Number(size);
+      if (id !== row.id || type !== "blob" || !Number.isSafeInteger(length))
+        return bad("source_identity_unreadable");
+      const data = blobs.subarray(eol + 1, eol + 1 + length);
+      const actual = createHash("sha1").update(`blob ${length}\0`).update(data).digest("hex");
+      if (data.byteLength !== length || actual !== row.id) return bad("source_identity_unreadable");
+      at = eol + 1 + length + 1;
+      try {
+        mkdirSync(dirname(join(dir, row.path)), { recursive: true });
+        // "wx": a case-folding collision must fail, not silently overwrite another file.
+        writeFileSync(join(dir, row.path), data, { flag: "wx" });
+      } catch {
+        return bad("source_identity_path_conflict");
+      }
+    }
     return { commit, observation: observeSource(dir) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
