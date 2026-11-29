@@ -190,7 +190,9 @@ function Hero({ t }: { t: HomeTranslate }) {
             <span className="text-[#bd9250]">{t("publicHome.heroEmphasis")}</span>{" "}
             {t("publicHome.heroAfter")}
           </h1>
-          <p className="mt-6 text-[19px] leading-8 text-[#647183]">{t("publicBeta.aGuided30DaySetupToPlan")}</p>
+          <p className="mt-6 text-[19px] leading-8 text-[#647183]">
+            {t("publicBeta.aGuided30DaySetupToPlan")}
+          </p>
           <p className="mt-3 max-w-[410px] text-[15px] leading-6 text-[#647183]">
             {t("publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually")}
           </p>
