@@ -12,6 +12,7 @@
 import {
   PUBLIC_AUDIT_CATEGORY_KEYS,
   PUBLIC_AUDIT_FALLBACK_EXPLANATION,
+  isCleanPageUrl,
   type PublicAiVisibilityAudit,
   type PublicAuditCategoryKey,
 } from "./public-audit";
@@ -32,11 +33,13 @@ export interface AuditFirstAction {
   observation: string;
   /** The scan's own first suggestion for that category — what to change. */
   recommendation: string;
-  /** The single homepage that was scanned. */
+  /** The page the Worker actually fetched (after any redirect), not necessarily the address that was typed. */
   url: string;
   /** ISO timestamp the scan ran. */
   observedAt: string;
   businessName?: string;
+  /** Set only when `url` came from the Worker's scanned page field. Required to travel; absent on saved records that predate it. */
+  pageVerified?: true;
 }
 
 export type HandoffStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
@@ -83,10 +86,13 @@ function validObservedAt(value: unknown): value is string {
 /**
  * The weakest scanned category that carries both the scan's explanation and a suggestion. A category that is
  * already strong, lacks real text, or only has the "not enough information" placeholder is never presented as
- * an action. Returns null rather than inventing one.
+ * an action. Returns null rather than inventing one — including when the report carries no verified scanned
+ * page (older Worker or cache row): the requested address is not evidence of which page was read.
  */
 export function selectFirstAction(audit: PublicAiVisibilityAudit): AuditFirstAction | null {
-  if (!auditWebsiteParam(audit.normalizedUrl) || !validObservedAt(audit.auditedAt)) return null;
+  const scanned = audit.scannedPageUrl;
+  if (!isCleanPageUrl(scanned) || !auditWebsiteParam(scanned) || !validObservedAt(audit.auditedAt))
+    return null;
   const candidates = PUBLIC_AUDIT_CATEGORY_KEYS.map((key, order) => ({
     key,
     order,
@@ -112,11 +118,17 @@ export function selectFirstAction(audit: PublicAiVisibilityAudit): AuditFirstAct
     category: best.key,
     observation: best.category.explanation.trim(),
     recommendation: best.category.suggestions[0].trim(),
-    url: audit.normalizedUrl,
+    url: scanned,
     observedAt: audit.auditedAt,
     ...(businessName ? { businessName } : {}),
+    pageVerified: true as const,
   };
-  return isAction(action) ? action : null;
+  return isVerifiedAction(action) ? action : null;
+}
+
+/** Only an action whose page came from a verified scan may travel through the browser handoff. */
+function isVerifiedAction(value: unknown): value is AuditFirstAction {
+  return isAction(value) && (value as { pageVerified?: unknown }).pageVerified === true;
 }
 
 function isAction(value: unknown): value is AuditFirstAction {
@@ -184,13 +196,13 @@ export function createHandoff(
   now = Date.now(),
   randomHex: () => string = defaultRandomHex,
 ): string | null {
-  if (!storage || !isAction(action)) return null;
+  if (!storage || !isVerifiedAction(action)) return null;
   try {
     purgeExpired(storage, now);
     const ref = randomHex();
     if (!REF_RE.test(ref)) return null;
     const body = JSON.stringify({
-      v: 1,
+      v: 2,
       action,
       expiresAt: now + HANDOFF_TTL_MS,
     });
@@ -202,8 +214,9 @@ export function createHandoff(
   }
 }
 
+// v1 entries (written before the scanned page was verified) stay unreadable, so they can never claim it.
 type StoredHandoff = {
-  v: 1;
+  v: 2;
   action: AuditFirstAction;
   expiresAt: number;
   ownerId?: string;
@@ -222,8 +235,8 @@ function readEntry(
     const entry = JSON.parse(raw) as StoredHandoff | null;
     if (
       !entry ||
-      entry.v !== 1 ||
-      !isAction(entry.action) ||
+      entry.v !== 2 ||
+      !isVerifiedAction(entry.action) ||
       !Number.isSafeInteger(entry.expiresAt) ||
       entry.expiresAt > now + HANDOFF_TTL_MS ||
       (entry.ownerId !== undefined && (typeof entry.ownerId !== "string" || !entry.ownerId.trim()))

@@ -113,7 +113,9 @@ function PublicAuditPage() {
       setTransferFailed(true);
       return;
     }
-    navigate({ to: auditAuthPath(result?.normalizedUrl ?? url.trim(), ref) as never });
+    // With a finding, prefill the page that was actually scanned so the project it creates can match it.
+    const site = ref && firstAction ? firstAction.url : (result?.normalizedUrl ?? url.trim());
+    navigate({ to: auditAuthPath(site, ref) as never });
   }
 
   return (

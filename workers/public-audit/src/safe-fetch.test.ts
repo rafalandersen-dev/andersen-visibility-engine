@@ -72,6 +72,59 @@ describe("Worker outbound fetch", () => {
       ok: true,
       contentType: "text/html",
       body: "<h1>Safe</h1>",
+      finalUrl: "https://example.com",
+    });
+  });
+
+  describe("scanned page provenance", () => {
+    const html = { "content-type": "text/html" };
+    // Offline simulation: each known address answers with a redirect or a page.
+    const site = (pages: Record<string, Response | (() => Response)>) =>
+      vi.fn(async (input: RequestInfo | URL) => {
+        const page = pages[String(input)];
+        if (!page) throw new Error(`unexpected fetch ${String(input)}`);
+        return typeof page === "function" ? page() : page;
+      }) as typeof fetch;
+    const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+
+    it("reports the new domain after a cross-domain redirect, without query, fragment or credentials", async () => {
+      const fetchImpl = site({
+        "https://old-shop.example/start?session=abc": redirect(
+          "https://new-shop.example/welcome?token=secret#top",
+        ),
+        "https://new-shop.example/welcome?token=secret#top": new Response("<h1>New</h1>", {
+          headers: html,
+        }),
+      });
+      const result = await safeFetch("https://old-shop.example/start?session=abc", fetchImpl);
+      expect(result).toMatchObject({ ok: true, finalUrl: "https://new-shop.example/welcome" });
+      expect(JSON.stringify(result)).not.toMatch(/token|secret|session|#|\?|old-shop/);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it("keeps the path of a same-host sibling storefront and resolves relative redirects", async () => {
+      const fetchImpl = site({
+        "https://shared.example/": redirect("/vendors/roses/?utm=1"),
+        "https://shared.example/vendors/roses/?utm=1": () =>
+          new Response("<h1>Roses</h1>", { headers: html }),
+      });
+      await expect(safeFetch("https://shared.example/", fetchImpl)).resolves.toMatchObject({
+        ok: true,
+        finalUrl: "https://shared.example/vendors/roses",
+      });
+    });
+
+    it("names the requested page itself when nothing redirects, and never on a failed hop", async () => {
+      const direct = site({
+        "https://shop.example/about/": new Response("<h1>About</h1>", { headers: html }),
+      });
+      await expect(safeFetch("https://shop.example/about/", direct)).resolves.toMatchObject({
+        ok: true,
+        finalUrl: "https://shop.example/about",
+      });
+      const blocked = site({ "https://shop.example/": redirect("http://10.0.0.1/admin?x=1") });
+      const failed = await safeFetch("https://shop.example/", blocked);
+      expect(failed).toEqual({ ok: false, reason: "blocked" });
     });
   });
 });

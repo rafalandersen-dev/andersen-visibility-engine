@@ -1,5 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PUBLIC_AUDIT_CATEGORY_KEYS, type PublicAiVisibilityAudit } from "./public-audit";
+import {
+  PUBLIC_AUDIT_CATEGORY_KEYS,
+  deterministicFallbackAudit,
+  normalizePublicAudit,
+  type PublicAiVisibilityAudit,
+} from "./public-audit";
 import {
   AuditSaveError,
   HANDOFF_TTL_MS,
@@ -39,6 +44,7 @@ function memoryStorage(): HandoffStorage & { data: Map<string, string> } {
 
 function audit(
   over: Partial<Record<string, { score: number; explanation: string; suggestions: string[] }>> = {},
+  extra: Partial<PublicAiVisibilityAudit> = {},
 ) {
   const categories = Object.fromEntries(
     PUBLIC_AUDIT_CATEGORY_KEYS.map((k) => [
@@ -57,6 +63,7 @@ function audit(
     id: "x",
     url: "milo.example",
     normalizedUrl: "https://milo.example",
+    scannedPageUrl: "https://milo.example",
     auditedAt: "2026-11-20T10:00:00.000Z",
     overall: 50,
     status: "needsWork",
@@ -66,6 +73,7 @@ function audit(
     recommendedActions: [],
     summary: "",
     disclaimer: "",
+    ...extra,
   } as unknown as PublicAiVisibilityAudit;
 }
 
@@ -75,6 +83,7 @@ const action: AuditFirstAction = {
   recommendation: "Add two customer reviews near the top.",
   url: "https://www.milo.example",
   observedAt: "2026-11-20T10:00:00.000Z",
+  pageVerified: true,
 };
 
 describe("selectFirstAction", () => {
@@ -108,6 +117,133 @@ describe("selectFirstAction", () => {
         }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("scanned page provenance", () => {
+  const weak = {
+    trustSignals: { score: 20, explanation: action.observation, suggestions: [action.recommendation] },
+  };
+
+  it("targets the page that was actually fetched, not the requested address", () => {
+    const crossDomain = selectFirstAction(
+      audit(weak, {
+        url: "old-shop.example",
+        normalizedUrl: "https://old-shop.example",
+        scannedPageUrl: "https://new-shop.example/vendors/roses",
+      }),
+    );
+    expect(crossDomain).toMatchObject({
+      url: "https://new-shop.example/vendors/roses",
+      pageVerified: true,
+    });
+    expect(JSON.stringify(crossDomain)).not.toContain("old-shop");
+    const projects = [project("old", "old-shop.example"), project("new", "new-shop.example")];
+    expect(matchingProjects(projects, crossDomain!.url).map((p) => p.id)).toEqual(["new"]);
+
+    // Same host, a sibling storefront path: only the project covering that path matches.
+    const sibling = selectFirstAction(
+      audit(weak, {
+        normalizedUrl: "https://shared.example",
+        scannedPageUrl: "https://shared.example/vendors/ivy",
+      }),
+    )!;
+    expect(sibling.url).toBe("https://shared.example/vendors/ivy");
+    const shared = [
+      project("root", "shared.example"),
+      project("roses", "shared.example/vendors/roses"),
+      project("ivy", "shared.example/vendors/ivy"),
+    ];
+    expect(matchingProjects(shared, sibling.url).map((p) => p.id)).toEqual(["root", "ivy"]);
+  });
+
+  it("makes no verified claim without a clean scanned page (older Worker, cache row or tampering)", () => {
+    expect(selectFirstAction(audit(weak))).not.toBeNull();
+    const older = audit(weak);
+    delete older.scannedPageUrl;
+    expect(selectFirstAction(older)).toBeNull();
+    for (const scannedPageUrl of [
+      undefined,
+      "",
+      "milo.example",
+      "https://milo.example/?token=secret",
+      "https://milo.example/page#section",
+      "https://user:pass@milo.example/page",
+      "https://milo.example/page/",
+      "https://MILO.example",
+      "ftp://milo.example",
+      "javascript:alert(1)",
+    ]) {
+      expect(selectFirstAction(audit(weak, { scannedPageUrl }))).toBeNull();
+    }
+  });
+
+  it("only a verified action can enter the browser handoff; v1 pending entries cannot claim it", async () => {
+    const storage = memoryStorage();
+    const unverified = { ...action, pageVerified: undefined };
+    expect(createHandoff(storage, unverified)).toBeNull();
+    expect(storage.length).toBe(0);
+    const entry = (v: number, a: unknown) =>
+      JSON.stringify({ v, expiresAt: Date.now() + HANDOFF_TTL_MS, action: a });
+    storage.setItem(`milo_audit_handoff:${REF}`, entry(1, unverified));
+    expect((await claimHandoff(storage, REF, "u1")).status).toBe("unavailable");
+    storage.setItem(`milo_audit_handoff:${REF}`, entry(1, action));
+    expect((await claimHandoff(storage, REF, "u1")).status).toBe("unavailable");
+    storage.setItem(`milo_audit_handoff:${REF}`, entry(2, unverified));
+    expect((await claimHandoff(storage, REF, "u1")).status).toBe("unavailable");
+    storage.setItem(`milo_audit_handoff:${REF}`, entry(2, action));
+    expect(await claimHandoff(storage, REF, "u1")).toEqual({ status: "ok", action });
+  });
+
+  it("still displays a record saved before the field existed", () => {
+    const legacy = { ...action, pageVerified: undefined };
+    const saved = {
+      id: "old",
+      projectId: "a",
+      title: legacy.recommendation,
+      summary: legacy.observation,
+      source: "audit",
+      requestId: `free-audit:${legacy.category}:${legacy.observedAt}:${legacy.url}`,
+      evidence: [
+        { label: "Page", value: legacy.url },
+        { label: "Observed", value: legacy.observedAt },
+        { label: "Category", value: legacy.category },
+        { label: "Observation", value: legacy.observation },
+        { label: "Recommendation", value: legacy.recommendation },
+      ],
+    } as unknown as Opportunity;
+    expect(savedAuditAction(saved)).toEqual(legacy);
+  });
+
+  it("carries the fetched page into generated and fallback reports, never from model output", () => {
+    const ctx = {
+      id: "audit_1",
+      url: "https://old-shop.example",
+      normalizedUrl: "https://old-shop.example",
+      auditedAt: "2026-11-20T10:00:00.000Z",
+    };
+    const scannedPageUrl = "https://new-shop.example/vendors/roses";
+    const generated = normalizePublicAudit(
+      { scannedPageUrl: "https://attacker.example/page" },
+      { ...ctx, scannedPageUrl },
+    );
+    expect(generated).toMatchObject({ normalizedUrl: ctx.normalizedUrl, scannedPageUrl });
+    const fallback = deterministicFallbackAudit({}, { ...ctx, scannedPageUrl });
+    expect(fallback).toMatchObject({ normalizedUrl: ctx.normalizedUrl, scannedPageUrl });
+    // Absent or unclean input leaves the field off, so such reports display but cannot transfer.
+    for (const bad of [
+      undefined,
+      "https://new-shop.example/?token=secret",
+      "https://u:p@new-shop.example",
+    ]) {
+      const raw = { scannedPageUrl: "https://attacker.example" };
+      expect(normalizePublicAudit(raw, { ...ctx, scannedPageUrl: bad })).not.toHaveProperty(
+        "scannedPageUrl",
+      );
+      expect(deterministicFallbackAudit({}, { ...ctx, scannedPageUrl: bad })).not.toHaveProperty(
+        "scannedPageUrl",
+      );
+    }
   });
 });
 
@@ -312,7 +448,7 @@ describe("saveAuditAction", () => {
         title: "Edited title",
         summary: "Edited summary",
       }),
-    ).toEqual(action);
+    ).toEqual({ ...action, pageVerified: undefined });
     expect(savedAuditAction({ ...saved, source: "manual" })).toBeNull();
     await expect(saveAuditAction(tab1.deps, t, "a")).resolves.toMatchObject({
       status: "already-saved",

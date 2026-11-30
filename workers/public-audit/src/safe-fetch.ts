@@ -1,9 +1,12 @@
+import { normalizeAuditUrl } from "../../../src/lib/public-audit";
+
 export const MAX_REDIRECTS = 3;
 export const MAX_BYTES = 300_000;
 export const TIMEOUT_MS = 8_000;
 
 export type SafeFetchResult =
-  | { ok: true; contentType: string; body: string }
+  // finalUrl is the page that actually answered, after redirects: origin + path only (no query, fragment or credentials).
+  | { ok: true; contentType: string; body: string; finalUrl: string }
   | {
       ok: false;
       reason: "blocked" | "timeout" | "network" | "too_many_redirects" | "http_error" | "too_large";
@@ -165,7 +168,7 @@ export async function safeFetch(
       }
       const body = await readCapped(response, MAX_BYTES);
       if (body === undefined) return { ok: false, reason: "too_large" };
-      return { ok: true, contentType, body };
+      return { ok: true, contentType, body, finalUrl: normalizeAuditUrl(current) };
     }
     return { ok: false, reason: "too_many_redirects" };
   } catch (error) {

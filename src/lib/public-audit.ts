@@ -53,6 +53,12 @@ export interface PublicAiVisibilityAudit {
   summary: string;
   disclaimer: string;
   extractedSignals?: PublicAuditSignals;
+  /**
+   * Public address (origin + path only) of the page the Worker actually fetched after redirects.
+   * `url`/`normalizedUrl` remain what was requested. Absent on reports from older Workers or cache
+   * rows, which still display but cannot be treated as a verified scan of a specific page.
+   */
+  scannedPageUrl?: string;
 }
 
 export const PUBLIC_AUDIT_CATEGORY_KEYS: PublicAuditCategoryKey[] = [
@@ -126,7 +132,15 @@ function normalizeCategory(raw: unknown): PublicAuditCategoryScore {
 /** Normalize raw AI output into a complete audit. Overall is recomputed. */
 export function normalizePublicAudit(
   raw: unknown,
-  ctx: { id: string; url: string; normalizedUrl: string; auditedAt: string; extractedSignals?: PublicAuditSignals },
+  ctx: {
+    id: string;
+    url: string;
+    normalizedUrl: string;
+    auditedAt: string;
+    extractedSignals?: PublicAuditSignals;
+    /** From the successful fetch only — never from the model output. */
+    scannedPageUrl?: string;
+  },
 ): PublicAiVisibilityAudit {
   const r = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
   const rawCats = (r.categories && typeof r.categories === "object" ? r.categories : {}) as Record<string, unknown>;
@@ -160,6 +174,7 @@ export function normalizePublicAudit(
     summary: asString(r.summary).slice(0, 320),
     disclaimer: PUBLIC_AUDIT_DISCLAIMER,
     extractedSignals,
+    ...(isCleanPageUrl(ctx.scannedPageUrl) ? { scannedPageUrl: ctx.scannedPageUrl } : {}),
   };
 }
 
@@ -185,6 +200,11 @@ export function normalizeAuditUrl(rawUrl: string): string {
   } catch {
     return "";
   }
+}
+
+/** True only for an already-clean page address: http(s) origin plus path, with no credentials, query or fragment. */
+export function isCleanPageUrl(raw: unknown): raw is string {
+  return typeof raw === "string" && /^https?:\/\//i.test(raw) && normalizeAuditUrl(raw) === raw;
 }
 
 /** Extract title/meta/h1/headings + approximate boolean signals from homepage HTML. */
@@ -222,8 +242,9 @@ export function extractAuditSignals(html: string): { signals: PublicAuditSignals
 /** Conservative deterministic audit from signals — used when the AI call fails. */
 export function deterministicFallbackAudit(
   signals: PublicAuditSignals,
-  ctx: { id: string; url: string; normalizedUrl: string; auditedAt: string },
+  ctx: { id: string; url: string; normalizedUrl: string; auditedAt: string; scannedPageUrl?: string },
 ): PublicAiVisibilityAudit {
+  const { scannedPageUrl, ...identity } = ctx;
   const has = (b?: boolean) => (b ? 1 : 0);
   const headingCount = signals.headings?.length ?? 0;
   const base = (...parts: number[]) => clamp(parts.reduce((a, b) => a + b, 0));
@@ -248,7 +269,7 @@ export function deterministicFallbackAudit(
   const overall = clamp(PUBLIC_AUDIT_CATEGORY_KEYS.reduce((s, k) => s + categories[k].score * PUBLIC_AUDIT_WEIGHTS[k], 0));
 
   return {
-    ...ctx,
+    ...identity,
     overall,
     status: publicAuditStatus(overall),
     categories,
@@ -271,5 +292,6 @@ export function deterministicFallbackAudit(
     summary: "We read your homepage but couldn’t complete the full AI analysis, so this is an approximate readiness estimate based on the page structure.",
     disclaimer: PUBLIC_AUDIT_DISCLAIMER,
     extractedSignals: signals,
+    ...(isCleanPageUrl(scannedPageUrl) ? { scannedPageUrl } : {}),
   };
 }
