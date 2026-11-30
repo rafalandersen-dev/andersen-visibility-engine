@@ -10,6 +10,14 @@ import {
   type PublicAiVisibilityAudit,
   type PublicAuditStatus,
 } from "@/lib/public-audit";
+import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
+import { auditHandoffText } from "@/i18n/public-audit-handoff";
+import {
+  auditSetupPath,
+  createHandoff,
+  selectFirstAction,
+  browserHandoffStorage,
+} from "@/lib/public-audit-handoff";
 import { Gauge, Loader2, Search, AlertTriangle, ArrowRight } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -77,6 +85,7 @@ function PublicAuditPage() {
     setLoading(true);
     setError(null);
     setResult(null);
+    setTransferFailed(false);
     try {
       const audit = await runPublicAudit({
         url: trimmed,
@@ -95,23 +104,17 @@ function PublicAuditPage() {
     }
   }
 
+  const [transferFailed, setTransferFailed] = useState(false);
+  const firstAction = result ? selectFirstAction(result) : null;
+
   function startProject() {
-    if (result) {
-      try {
-        sessionStorage.setItem(
-          "milo_free_audit",
-          JSON.stringify({
-            url: result.normalizedUrl,
-            businessName: result.extractedSignals?.detectedBusinessName ?? "",
-            at: result.auditedAt,
-          }),
-        );
-      } catch {
-        /* ignore */
-      }
+    const ref = firstAction ? createHandoff(browserHandoffStorage(), firstAction) : null;
+    if (firstAction && !ref) {
+      setTransferFailed(true);
+      return;
     }
-    const website = encodeURIComponent(result?.normalizedUrl ?? url.trim());
-    navigate({ to: `/auth?source=free-audit&website=${website}` as never });
+    // Prefill the page that was actually scanned whenever it is known, so the project can match it.
+    navigate({ to: auditSetupPath(result, url.trim(), ref) as never });
   }
 
   return (
@@ -245,6 +248,42 @@ function PublicAuditPage() {
               <p className="text-sm text-foreground/85 max-w-2xl">{result.summary}</p>
             ) : null}
 
+            {/* First action: one observation and its fix, saved only after sign-in and review. */}
+            {firstAction ? (
+              <div className="space-y-3">
+                <AuditFirstActionCard
+                  action={firstAction}
+                  language={String(lang)}
+                  id="audit-result"
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    className="h-auto max-w-full whitespace-normal py-2.5 text-left"
+                    onClick={startProject}
+                  >
+                    {auditHandoffText(String(lang), "auditHandoff.cta")}{" "}
+                    <ArrowRight className="h-4 w-4" />
+                  </Button>
+                  <p className="text-xs text-muted-foreground">
+                    {auditHandoffText(String(lang), "auditHandoff.ctaHint")}
+                  </p>
+                </div>
+                {transferFailed && (
+                  <div role="alert" className="space-y-2 text-sm">
+                    <p>{auditHandoffText(lang, "auditHandoff.blocked")}</p>
+                    <Button
+                      variant="outline"
+                      onClick={() =>
+                        navigate({ to: auditSetupPath(result, url.trim(), null) as never })
+                      }
+                    >
+                      {t("publicAudit.cta")}
+                    </Button>
+                  </div>
+                )}
+              </div>
+            ) : null}
+
             {/* Category breakdown */}
             <div>
               <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-2">
@@ -345,26 +384,39 @@ function PublicAuditPage() {
             ) : null}
 
             {/* CTA */}
-            <div className="rounded-lg border border-gold/40 bg-gold/5 p-6 text-center">
-              <h2 className="font-display text-xl">{t("publicAudit.ctaTitle")}</h2>
-              <p className="mt-1 text-sm text-muted-foreground max-w-xl mx-auto">
-                {t("publicAudit.ctaBody")}
-              </p>
-              <div className="mt-4 flex flex-wrap justify-center gap-2">
-                <Button onClick={startProject}>
-                  {t("publicAudit.cta")} <ArrowRight className="h-4 w-4" />
-                </Button>
-                <Button
-                  variant="outline"
-                  onClick={() => {
-                    setResult(null);
-                    setUrl("");
-                  }}
-                >
-                  {t("publicAudit.ctaSecondary")}
-                </Button>
+            {!firstAction && (
+              <div className="rounded-lg border border-gold/40 bg-gold/5 p-6 text-center">
+                <h2 className="font-display text-xl">{t("publicAudit.ctaTitle")}</h2>
+                <p className="mt-1 text-sm text-muted-foreground max-w-xl mx-auto">
+                  {t("publicAudit.ctaBody")}
+                </p>
+                <div className="mt-4 flex flex-wrap justify-center gap-2">
+                  <Button onClick={startProject}>
+                    {t("publicAudit.cta")} <ArrowRight className="h-4 w-4" />
+                  </Button>
+                  <Button
+                    variant="outline"
+                    onClick={() => {
+                      setResult(null);
+                      setUrl("");
+                    }}
+                  >
+                    {t("publicAudit.ctaSecondary")}
+                  </Button>
+                </div>
               </div>
-            </div>
+            )}
+            {firstAction && (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setResult(null);
+                  setUrl("");
+                }}
+              >
+                {t("publicAudit.ctaSecondary")}
+              </Button>
+            )}
 
             <p className="text-xs text-muted-foreground">{result.disclaimer}</p>
           </div>

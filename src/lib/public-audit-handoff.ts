@@ -1,0 +1,546 @@
+/**
+ * Free homepage audit → first saved action.
+ *
+ * The public audit has no report-by-id endpoint, so the ONE observation + fix the owner may save travels in
+ * an unguessable, short-lived browser reference (localStorage, so an email-confirmation link opened in a new
+ * tab of the same browser still finds it). Only the reference (`?audit=`) appears in the validated internal
+ * auth redirect; the findings never do. Another browser or device has no entry and gets a rerun path.
+ *
+ * The public result stays in this browser until the signed-in owner asks to save it. Saving uses the
+ * existing opportunity model and the owner workspace; the action is never invented — it is the audit's own wording for its weakest scanned category.
+ */
+import {
+  PUBLIC_AUDIT_CATEGORY_KEYS,
+  PUBLIC_AUDIT_FALLBACK_EXPLANATION,
+  isCleanPageUrl,
+  type PublicAiVisibilityAudit,
+  type PublicAuditCategoryKey,
+} from "./public-audit";
+import type { Opportunity, Project } from "./types";
+import { isProjectSetupComplete } from "./onboarding";
+import { newOpportunityRecord } from "./opportunities";
+
+export const HANDOFF_TTL_MS = 2 * 60 * 60 * 1000;
+export const HANDOFF_ONBOARDING_PATH = "/app/onboarding";
+const KEY_PREFIX = "milo_audit_handoff:";
+const REF_RE = /^[a-f0-9]{32}$/;
+const MAX_TEXT = 1000;
+export const AUDIT_REQUEST_PREFIX = "free-audit:";
+// Saved tasks mark a verified final page in their evidence; records saved before this existed lack it.
+const PAGE_SOURCE_LABEL = "Page source";
+const PAGE_SOURCE_VERIFIED = "Verified final page";
+
+export interface AuditFirstAction {
+  category: PublicAuditCategoryKey;
+  /** The scan's own explanation for the category — what was seen on the page. */
+  observation: string;
+  /** The scan's own first suggestion for that category — what to change. */
+  recommendation: string;
+  /** The page the Worker actually fetched (after any redirect), not necessarily the address that was typed. */
+  url: string;
+  /** ISO timestamp the scan ran. */
+  observedAt: string;
+  businessName?: string;
+  /** Set only when `url` came from the Worker's scanned page field. Required to travel; absent on saved records that predate it. */
+  pageVerified?: true;
+}
+
+export type HandoffStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
+
+export type HandoffRead =
+  { status: "ok"; action: AuditFirstAction } | { status: "missing" | "expired" | "unavailable" };
+
+export function auditWebsiteParam(value: unknown): string | undefined {
+  if (typeof value !== "string") return;
+  const raw = value.trim();
+  if (
+    !raw ||
+    raw.length > 2048 ||
+    /[\s\\]/.test(raw) ||
+    raw.startsWith("/") ||
+    (/^[a-z][a-z\d+.-]*:/i.test(raw) &&
+      !/^https?:\/\//i.test(raw) &&
+      !/^[\w.-]+:\d+(?:\/|$)/.test(raw))
+  )
+    return;
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
+    return url.origin + (url.pathname === "/" ? "" : url.pathname);
+  } catch {
+    return;
+  }
+}
+
+export function siteHost(value: string | undefined): string {
+  const site = auditWebsiteParam(value);
+  return site ? new URL(site).host.replace(/^www\./, "") : "";
+}
+
+function validObservedAt(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
+    Number.isFinite(Date.parse(value)) &&
+    new Date(value.slice(0, 10) + "T00:00:00Z").toISOString().startsWith(value.slice(0, 10))
+  );
+}
+
+/**
+ * The weakest scanned category that carries both the scan's explanation and a suggestion. A category that is
+ * already strong, lacks real text, or only has the "not enough information" placeholder is never presented as
+ * an action. Returns null rather than inventing one — including when the report carries no verified scanned
+ * page (older Worker or cache row): the requested address is not evidence of which page was read.
+ */
+export function selectFirstAction(audit: PublicAiVisibilityAudit): AuditFirstAction | null {
+  const scanned = audit.scannedPageUrl;
+  if (!isCleanPageUrl(scanned) || !auditWebsiteParam(scanned) || !validObservedAt(audit.auditedAt))
+    return null;
+  const candidates = PUBLIC_AUDIT_CATEGORY_KEYS.map((key, order) => ({
+    key,
+    order,
+    category: audit.categories[key],
+  }))
+    .filter(({ category }) => {
+      const observation = category.explanation.trim();
+      const recommendation = (category.suggestions[0] ?? "").trim();
+      return (
+        category.status !== "strong" &&
+        observation !== "" &&
+        observation !== PUBLIC_AUDIT_FALLBACK_EXPLANATION &&
+        recommendation !== "" &&
+        observation.length <= MAX_TEXT &&
+        recommendation.length <= MAX_TEXT
+      );
+    })
+    .sort((a, b) => a.category.score - b.category.score || a.order - b.order);
+  const best = candidates[0];
+  if (!best) return null;
+  const businessName = audit.extractedSignals?.detectedBusinessName?.trim();
+  const action = {
+    category: best.key,
+    observation: best.category.explanation.trim(),
+    recommendation: best.category.suggestions[0].trim(),
+    url: scanned,
+    observedAt: audit.auditedAt,
+    ...(businessName ? { businessName } : {}),
+    pageVerified: true as const,
+  };
+  return isVerifiedAction(action) ? action : null;
+}
+
+/** Only an action whose page came from a verified scan may travel through the browser handoff. */
+function isVerifiedAction(value: unknown): value is AuditFirstAction {
+  return isAction(value) && (value as { pageVerified?: unknown }).pageVerified === true;
+}
+
+function isAction(value: unknown): value is AuditFirstAction {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Record<string, unknown>;
+  const text = (x: unknown): x is string =>
+    typeof x === "string" && x.trim() !== "" && x.length <= MAX_TEXT;
+  return (
+    PUBLIC_AUDIT_CATEGORY_KEYS.includes(v.category as PublicAuditCategoryKey) &&
+    text(v.observation) &&
+    text(v.recommendation) &&
+    typeof v.url === "string" &&
+    /^https?:\/\//i.test(v.url) &&
+    !!auditWebsiteParam(v.url) &&
+    !/[?#]/.test(v.url) &&
+    validObservedAt(v.observedAt) &&
+    v.observation !== PUBLIC_AUDIT_FALLBACK_EXPLANATION &&
+    (v.businessName === undefined || text(v.businessName))
+  );
+}
+
+/** localStorage, or null where the browser blocks it (reading the property itself can throw). */
+export function browserHandoffStorage(): HandoffStorage | null {
+  try {
+    return typeof window === "undefined" ? null : window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+export function auditRefFromParam(value: unknown): string | null {
+  return typeof value === "string" && REF_RE.test(value) ? value : null;
+}
+
+function defaultRandomHex(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function purgeExpired(storage: HandoffStorage, now: number) {
+  const stale: string[] = [];
+  for (let i = 0; i < storage.length; i += 1) {
+    const key = storage.key(i);
+    if (!key?.startsWith(KEY_PREFIX)) continue;
+    try {
+      const parsed = JSON.parse(storage.getItem(key) ?? "null") as {
+        expiresAt?: unknown;
+      } | null;
+      if (typeof parsed?.expiresAt !== "number" || parsed.expiresAt <= now) stale.push(key);
+    } catch {
+      stale.push(key);
+    }
+  }
+  for (const key of stale) storage.removeItem(key);
+}
+
+/**
+ * Store the action under a fresh reference. Returns the reference only once it reads back identically;
+ * null when storage is unavailable, full or blocked (the caller then sends the owner on without a save).
+ */
+export function createHandoff(
+  storage: HandoffStorage | null | undefined,
+  action: AuditFirstAction,
+  now = Date.now(),
+  randomHex: () => string = defaultRandomHex,
+): string | null {
+  if (!storage || !isVerifiedAction(action)) return null;
+  try {
+    purgeExpired(storage, now);
+    const ref = randomHex();
+    if (!REF_RE.test(ref)) return null;
+    const body = JSON.stringify({
+      v: 2,
+      action,
+      expiresAt: now + HANDOFF_TTL_MS,
+    });
+    storage.setItem(KEY_PREFIX + ref, body);
+    if (storage.getItem(KEY_PREFIX + ref) !== body) return null;
+    return ref;
+  } catch {
+    return null;
+  }
+}
+
+// v1 entries (written before the scanned page was verified) stay unreadable, so they can never claim it.
+type StoredHandoff = {
+  v: 2;
+  action: AuditFirstAction;
+  expiresAt: number;
+  ownerId?: string;
+};
+type StoredRead = { status: "ok"; entry: StoredHandoff } | Exclude<HandoffRead, { status: "ok" }>;
+
+function readEntry(
+  storage: HandoffStorage | null | undefined,
+  ref: string,
+  now: number,
+): StoredRead {
+  if (!storage || !auditRefFromParam(ref)) return { status: "unavailable" };
+  try {
+    const raw = storage.getItem(KEY_PREFIX + ref);
+    if (!raw) return { status: "missing" };
+    const entry = JSON.parse(raw) as StoredHandoff | null;
+    if (
+      !entry ||
+      entry.v !== 2 ||
+      !isVerifiedAction(entry.action) ||
+      !Number.isSafeInteger(entry.expiresAt) ||
+      entry.expiresAt > now + HANDOFF_TTL_MS ||
+      (entry.ownerId !== undefined && (typeof entry.ownerId !== "string" || !entry.ownerId.trim()))
+    ) {
+      return { status: "unavailable" };
+    }
+    if (entry.expiresAt <= now) {
+      storage.removeItem(KEY_PREFIX + ref);
+      return { status: "expired" };
+    }
+    return { status: "ok", entry };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+export function readHandoff(
+  storage: HandoffStorage | null | undefined,
+  ref: string,
+  ownerId: string,
+  now = Date.now(),
+): HandoffRead {
+  if (!ownerId) return { status: "unavailable" };
+  const read = readEntry(storage, ref, now);
+  if (read.status !== "ok") return read;
+  return read.entry.ownerId === ownerId
+    ? { status: "ok", action: read.entry.action }
+    : { status: "unavailable" };
+}
+
+/** First authenticated account claims this anonymous scan under a same-origin, cross-tab lock. */
+export async function claimHandoff(
+  storage: HandoffStorage | null | undefined,
+  ref: string,
+  ownerId: string,
+): Promise<HandoffRead> {
+  if (!storage || !auditRefFromParam(ref) || !ownerId) return { status: "unavailable" };
+  try {
+    return await navigator.locks.request(KEY_PREFIX + ref, () => {
+      const read = readEntry(storage, ref, Date.now());
+      if (read.status !== "ok") return read;
+      if (read.entry.ownerId === undefined) {
+        storage.setItem(KEY_PREFIX + ref, JSON.stringify({ ...read.entry, ownerId }));
+      }
+      return readHandoff(storage, ref, ownerId);
+    });
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+export function discardHandoff(
+  storage: HandoffStorage | null | undefined,
+  ref: string,
+  ownerId: string,
+): void {
+  try {
+    if (readHandoff(storage, ref, ownerId).status === "ok") storage?.removeItem(KEY_PREFIX + ref);
+  } catch {
+    /* The reference still expires. */
+  }
+}
+
+/** Paths contain only an opaque reference, or a public website prefill when no finding can travel. */
+export function auditAuthPath(website: string, ref: string | null): string {
+  const site = auditWebsiteParam(website);
+  const params = new URLSearchParams({ source: "free-audit" });
+  if (site) params.set("website", site);
+  const next = new URLSearchParams();
+  if (auditRefFromParam(ref)) next.set("audit", ref!);
+  else if (site) next.set("site", site);
+  if (next.size) params.set("redirect", `${HANDOFF_ONBOARDING_PATH}?${next}`);
+  return `/auth?${params}`;
+}
+
+/**
+ * Auth/onboarding path for continuing with a report. The verified final page is used whenever the Worker
+ * reported one — with or without a transferable finding or browser storage — and the submitted address
+ * only when it did not.
+ */
+export function auditSetupPath(
+  audit: Pick<PublicAiVisibilityAudit, "normalizedUrl" | "scannedPageUrl"> | null | undefined,
+  submittedUrl: string,
+  ref: string | null,
+): string {
+  const scanned = audit?.scannedPageUrl;
+  const site =
+    isCleanPageUrl(scanned) && auditWebsiteParam(scanned)
+      ? scanned
+      : (audit?.normalizedUrl ?? submittedUrl);
+  return auditAuthPath(site, ref);
+}
+
+export function auditProjectReady(project: Project): boolean {
+  // Only projects created before the setup flag existed use business name as the fallback.
+  return project.setupComplete !== false && isProjectSetupComplete(project);
+}
+
+/** A subdirectory project covers its own pages; sibling storefronts on the same host stay separate. */
+export function matchingProjects(projects: readonly Project[], url: string): Project[] {
+  const page = auditWebsiteParam(url);
+  if (!page) return [];
+  const pageHost = siteHost(page);
+  const pagePath = new URL(page).pathname;
+  return projects.filter((project) => {
+    const website = auditWebsiteParam(project.websiteUrl);
+    if (!website || siteHost(website) !== pageHost) return false;
+    const projectPath = new URL(website).pathname.replace(/\/+$/, "");
+    return (
+      projectPath === "" || pagePath === projectPath || pagePath.startsWith(projectPath + "/")
+    );
+  });
+}
+
+/** Stable per (project-independent) scan + category, so a repeat save finds the first one. */
+export function auditRequestId(action: AuditFirstAction): string {
+  return `${AUDIT_REQUEST_PREFIX}${action.category}:${action.observedAt}:${action.url}`;
+}
+
+export function isAuditOpportunity(o: Opportunity): boolean {
+  return o.source === "audit" && Boolean(o.requestId?.startsWith(AUDIT_REQUEST_PREFIX));
+}
+
+export function auditOpportunityFor(
+  opportunities: readonly Opportunity[],
+  projectId: string,
+  action: AuditFirstAction,
+): Opportunity | undefined {
+  const requestId = auditRequestId(action);
+  return opportunities.find((o) => o.projectId === projectId && o.requestId === requestId);
+}
+
+/** The saved record keeps the two parts apart: `summary` is the observation, `title` the fix. */
+export function buildAuditOpportunity(
+  action: AuditFirstAction,
+  project: Project,
+): Omit<Opportunity, "id" | "status"> {
+  return {
+    projectId: project.id,
+    title: action.recommendation,
+    summary: action.observation,
+    reasonDiscovered: action.observation,
+    businessValue: action.observation,
+    language: project.primaryLanguage,
+    contentType: "Landing Page",
+    searchIntent: "Navigational",
+    targetAudience: "",
+    recommendedCta: "",
+    priority: "Medium",
+    source: "audit",
+    primarySource: "site_audit",
+    creationMode: "manual",
+    requestId: auditRequestId(action),
+    sourceRefs: [
+      {
+        sourceType: "free_homepage_audit",
+        sourceRecordId: `${action.category}:${action.url}`,
+        capturedAt: action.observedAt,
+      },
+    ],
+    evidence: [
+      { label: "Page", value: action.url },
+      ...(action.pageVerified ? [{ label: PAGE_SOURCE_LABEL, value: PAGE_SOURCE_VERIFIED }] : []),
+      { label: "Observed", value: action.observedAt },
+      { label: "Category", value: action.category },
+      { label: "Observation", value: action.observation },
+      { label: "Recommendation", value: action.recommendation },
+    ],
+  };
+}
+
+/**
+ * Read evidence from the original saved record, independently of any later edits to the task title.
+ * `pageVerified` comes back only when the record was saved with the marker; earlier records lack it and
+ * must keep presenting `url` as the originally recorded address.
+ */
+export function savedAuditAction(o: Opportunity): AuditFirstAction | null {
+  if (!isAuditOpportunity(o)) return null;
+  const field = (label: string) => o.evidence?.find((item) => item.label === label)?.value;
+  const action = {
+    category: field("Category"),
+    observedAt: field("Observed"),
+    url: field("Page"),
+    observation: field("Observation") ?? o.summary,
+    recommendation: field("Recommendation") ?? o.title,
+    ...(field(PAGE_SOURCE_LABEL) === PAGE_SOURCE_VERIFIED ? { pageVerified: true as const } : {}),
+  };
+  return isAction(action) ? action : null;
+}
+
+export interface SaveDeps {
+  getState: () => {
+    hydrated?: boolean;
+    userId?: string | null;
+    rev: number;
+    projects: readonly Project[];
+    opportunities: readonly Opportunity[];
+  };
+  reloadWorkspaceForUser: (
+    ownerId: string,
+  ) => Promise<"applied" | "unsaved" | "unavailable" | "skipped">;
+  saveWorkspaceNow: () => Promise<void>;
+  insertAtRevision: (
+    ownerId: string,
+    rev: number,
+    position: number,
+    item: Opportunity,
+  ) => Promise<"inserted" | "conflict">;
+}
+
+export type SaveResult = {
+  status: "saved" | "already-saved";
+  opportunityId: string;
+};
+export class AuditSaveError extends Error {
+  constructor(readonly reason: "project_mismatch" | "not_ready" | "not_persisted" | "unavailable") {
+    super(reason);
+    this.name = "AuditSaveError";
+  }
+}
+
+export async function saveAuditAction(
+  deps: SaveDeps,
+  handoff: {
+    storage: HandoffStorage | null | undefined;
+    ref: string;
+    ownerId: string;
+  },
+  projectId: string,
+): Promise<SaveResult> {
+  const { storage, ref, ownerId } = handoff;
+  const ensureOwner = () => {
+    const state = deps.getState();
+    if (!ownerId || !state.hydrated || state.userId !== ownerId)
+      throw new AuditSaveError("not_ready");
+    return state;
+  };
+  ensureOwner();
+  const read = readHandoff(storage, ref, ownerId);
+  if (read.status !== "ok") throw new AuditSaveError("unavailable");
+  const { action } = read;
+  // A stable entity ID lets independent tabs upsert a single opportunity even if both read an empty plan.
+  const key = JSON.stringify([projectId, auditRequestId(action)]);
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+  const id =
+    "fa-" + Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  // Reload refuses to replace a dirty snapshot, including changes made while its read was in flight.
+  const refresh = async () => {
+    ensureOwner();
+    let result = await deps.reloadWorkspaceForUser(ownerId);
+    if (result === "unsaved") {
+      ensureOwner();
+      try {
+        await deps.saveWorkspaceNow();
+      } catch {
+        throw new AuditSaveError("not_persisted");
+      }
+      ensureOwner();
+      result = await deps.reloadWorkspaceForUser(ownerId);
+    }
+    const state = ensureOwner();
+    if (result !== "applied") throw new AuditSaveError("not_persisted");
+    return state;
+  };
+
+  const confirmedRecord = (opportunities: readonly Opportunity[]) => {
+    const record = auditOpportunityFor(opportunities, projectId, action);
+    if (record?.deletedAt || record?.status === "archived" || record?.status === "Discarded") {
+      throw new AuditSaveError("unavailable");
+    }
+    return record;
+  };
+  let state = await refresh();
+  for (let attempt = 0; attempt < 2; attempt++) {
+    ensureOwner();
+    if (readHandoff(storage, ref, ownerId).status !== "ok") throw new AuditSaveError("unavailable");
+    const project = state.projects.find((p) => p.id === projectId && auditProjectReady(p));
+    if (!project || !matchingProjects([project], action.url).length)
+      throw new AuditSaveError("project_mismatch");
+    const existing = confirmedRecord(state.opportunities);
+    if (existing) return { status: "already-saved", opportunityId: existing.id };
+    const record = newOpportunityRecord({
+      ...buildAuditOpportunity(action, project),
+      id,
+    });
+    let status: "inserted" | "conflict" | undefined;
+    try {
+      status = await deps.insertAtRevision(ownerId, state.rev, state.opportunities.length, record);
+    } catch {
+      // The write may have reached the database before the response was lost. Verify before retrying.
+    }
+    state = await refresh();
+    ensureOwner();
+    const confirmed = confirmedRecord(state.opportunities);
+    if (confirmed) {
+      return {
+        status: status === "conflict" ? "already-saved" : "saved",
+        opportunityId: confirmed.id,
+      };
+    }
+    if (status !== "conflict") break;
+  }
+  throw new AuditSaveError("not_persisted");
+}

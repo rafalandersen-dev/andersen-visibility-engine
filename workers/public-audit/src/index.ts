@@ -1,6 +1,7 @@
 import {
   deterministicFallbackAudit,
   extractAuditSignals,
+  isCleanPageUrl,
   normalizeAuditUrl,
   normalizePublicAudit,
   type PublicAiVisibilityAudit,
@@ -190,14 +191,24 @@ function firstRow(value: unknown): Record<string, unknown> | undefined {
 function asAudit(value: unknown): PublicAiVisibilityAudit | undefined {
   if (!value || typeof value !== "object") return undefined;
   const row = value as Record<string, unknown>;
-  return typeof row.id === "string" &&
-    typeof row.normalizedUrl === "string" &&
-    typeof row.auditedAt === "string" &&
-    typeof row.overall === "number" &&
-    row.categories &&
-    typeof row.categories === "object"
-    ? (value as PublicAiVisibilityAudit)
-    : undefined;
+  if (
+    !(
+      typeof row.id === "string" &&
+      typeof row.normalizedUrl === "string" &&
+      typeof row.auditedAt === "string" &&
+      typeof row.overall === "number" &&
+      row.categories &&
+      typeof row.categories === "object"
+    )
+  ) {
+    return undefined;
+  }
+  const audit = value as PublicAiVisibilityAudit;
+  // Older cache rows have no scanned page; a malformed one is dropped rather than trusted.
+  if (audit.scannedPageUrl === undefined || isCleanPageUrl(audit.scannedPageUrl)) return audit;
+  const copy = { ...audit };
+  delete copy.scannedPageUrl;
+  return copy;
 }
 
 function createSupabaseRpc(env: Env, fetchImpl: typeof fetch) {
@@ -452,12 +463,15 @@ export function createWorker(overrides: Partial<Dependencies> = {}) {
         const { signals, text } = extractAuditSignals(page.body);
         const id = `audit_${deps.randomId()}`;
         const auditedAt = now.toISOString();
+        // The requested address stays the cache/display identity; only this field names the fetched page.
+        const scannedPageUrl = typeof page.finalUrl === "string" ? page.finalUrl : undefined;
         const fallback = () =>
           deterministicFallbackAudit(signals, {
             id,
             url: normalizedUrl,
             normalizedUrl,
             auditedAt,
+            scannedPageUrl,
           });
 
         const aiClaim = await rpc("claim_public_audit_ai", {
@@ -510,6 +524,7 @@ export function createWorker(overrides: Partial<Dependencies> = {}) {
             normalizedUrl,
             auditedAt,
             extractedSignals: signals,
+            scannedPageUrl,
           });
           resultClass = "generated";
         } catch {
