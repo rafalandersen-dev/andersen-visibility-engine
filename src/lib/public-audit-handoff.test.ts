@@ -9,6 +9,8 @@ import {
   AuditSaveError,
   HANDOFF_TTL_MS,
   auditAuthPath,
+  auditRequestId,
+  auditSetupPath,
   auditWebsiteParam,
   auditProjectReady,
   claimHandoff,
@@ -169,7 +171,7 @@ describe("scanned page provenance", () => {
       "https://milo.example/?token=secret",
       "https://milo.example/page#section",
       "https://user:pass@milo.example/page",
-      "https://milo.example/page/",
+      "https://milo.example/",
       "https://MILO.example",
       "ftp://milo.example",
       "javascript:alert(1)",
@@ -195,7 +197,7 @@ describe("scanned page provenance", () => {
     expect(await claimHandoff(storage, REF, "u1")).toEqual({ status: "ok", action });
   });
 
-  it("still displays a record saved before the field existed", () => {
+  it("still displays a record saved before the field existed, without claiming a verified page", () => {
     const legacy = { ...action, pageVerified: undefined };
     const saved = {
       id: "old",
@@ -203,6 +205,7 @@ describe("scanned page provenance", () => {
       title: legacy.recommendation,
       summary: legacy.observation,
       source: "audit",
+      status: "prioritized",
       requestId: `free-audit:${legacy.category}:${legacy.observedAt}:${legacy.url}`,
       evidence: [
         { label: "Page", value: legacy.url },
@@ -212,7 +215,88 @@ describe("scanned page provenance", () => {
         { label: "Recommendation", value: legacy.recommendation },
       ],
     } as unknown as Opportunity;
-    expect(savedAuditAction(saved)).toEqual(legacy);
+    const restored = savedAuditAction(saved);
+    expect(restored).toEqual(legacy);
+    expect(restored).not.toHaveProperty("pageVerified");
+    // The date, wording and address of an older or confirmed task survive unchanged.
+    expect(restored).toMatchObject({
+      observedAt: action.observedAt,
+      observation: action.observation,
+      recommendation: action.recommendation,
+      url: action.url,
+    });
+  });
+
+  it("keeps the exact slash and the verified marker in the saved task, and restores both after reload", async () => {
+    const weak = {
+      trustSignals: { score: 20, explanation: action.observation, suggestions: [action.recommendation] },
+    };
+    const picked = selectFirstAction(
+      audit(weak, {
+        normalizedUrl: "https://shared.example/shop",
+        scannedPageUrl: "https://shared.example/vendors/roses/",
+      }),
+    )!;
+    expect(picked).toMatchObject({ url: "https://shared.example/vendors/roses/", pageVerified: true });
+    const sibling = selectFirstAction(
+      audit(weak, { scannedPageUrl: "https://shared.example/vendors/roses" }),
+    )!;
+    expect(sibling.url).toBe("https://shared.example/vendors/roses");
+
+    const storage = memoryStorage();
+    const ref = createHandoff(storage, picked)!;
+    await claimHandoff(storage, ref, "u1");
+    const { deps, server } = setup("shared.example/vendors/roses");
+    const saved = await saveAuditAction(deps, { storage, ref, ownerId: "u1" }, "a");
+    const row = structuredClone(server.rows.get(saved.opportunityId)!);
+    const value = (label: string) => row.evidence?.find((e) => e.label === label)?.value;
+    expect(value("Page")).toBe("https://shared.example/vendors/roses/");
+    expect(value("Page source")).toBeDefined();
+    expect(JSON.stringify(row.evidence)).not.toMatch(/[?#]/);
+    expect(row.requestId).toContain(":https://shared.example/vendors/roses/");
+    expect(row.requestId).not.toBe(auditRequestId(sibling));
+    expect(savedAuditAction(row)).toEqual(picked);
+  });
+
+  it("sets up the project from the verified final page on every path, and from the submitted address only without one", () => {
+    const weak = {
+      trustSignals: { score: 20, explanation: action.observation, suggestions: [action.recommendation] },
+    };
+    const redirected = audit(weak, {
+      url: "old-shop.example",
+      normalizedUrl: "https://old-shop.example",
+      scannedPageUrl: "https://new-shop.example/welcome/",
+    });
+    const param = (path: string, name: string) =>
+      new URL(path, "https://milogrowth.com").searchParams.get(name);
+    const next = (path: string) =>
+      redirectFromAuthUrl(`https://milogrowth.com${path}`) ?? "";
+    // Ordinary: a finding travels by reference and the project prefill is the scanned page.
+    const ref = createHandoff(memoryStorage(), selectFirstAction(redirected)!)!;
+    const ordinary = auditSetupPath(redirected, "old-shop.example", ref);
+    expect(param(ordinary, "website")).toBe("https://new-shop.example/welcome/");
+    expect(next(ordinary)).toBe(`/app/onboarding?audit=${ref}`);
+    // Blocked browser storage: no reference, still the scanned page rather than the typed address.
+    const blocked = auditSetupPath(redirected, "old-shop.example", null);
+    expect(param(blocked, "website")).toBe("https://new-shop.example/welcome/");
+    expect(next(blocked)).toBe("/app/onboarding?site=https%3A%2F%2Fnew-shop.example%2Fwelcome%2F");
+    // A valid response without any suggestion keeps the same verified address.
+    const noSuggestion = audit({}, {
+      normalizedUrl: "https://old-shop.example",
+      scannedPageUrl: "https://new-shop.example/welcome/",
+    });
+    expect(selectFirstAction(noSuggestion)).toBeNull();
+    expect(auditSetupPath(noSuggestion, "old-shop.example", null)).toBe(blocked);
+    // No verified (or a tampered) address: fall back to the submitted normalized URL, then the typed text.
+    for (const scannedPageUrl of [undefined, "https://new-shop.example/?token=secret"]) {
+      const unverified = audit(weak, { ...redirected, scannedPageUrl });
+      expect(param(auditSetupPath(unverified, "typed.example", null), "website")).toBe(
+        "https://old-shop.example",
+      );
+    }
+    expect(param(auditSetupPath(null, "typed.example/path?x=1", null), "website")).toBe(
+      "https://typed.example/path",
+    );
   });
 
   it("carries the fetched page into generated and fallback reports, never from model output", () => {
@@ -448,7 +532,7 @@ describe("saveAuditAction", () => {
         title: "Edited title",
         summary: "Edited summary",
       }),
-    ).toEqual({ ...action, pageVerified: undefined });
+    ).toEqual(action);
     expect(savedAuditAction({ ...saved, source: "manual" })).toBeNull();
     await expect(saveAuditAction(tab1.deps, t, "a")).resolves.toMatchObject({
       status: "already-saved",

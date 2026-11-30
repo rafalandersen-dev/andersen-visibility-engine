@@ -75,7 +75,7 @@ export function AuditFirstActionCard({
       </div>
       <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-1 text-xs text-muted-foreground">
         <div className="flex min-w-0 max-w-full flex-wrap gap-x-1.5">
-          <dt>{t("auditHandoff.page")}:</dt>
+          <dt>{t(action.pageVerified ? "auditHandoff.page" : "auditHandoff.pageRecorded")}:</dt>
           <dd className="min-w-0 break-all text-foreground/85">{action.url}</dd>
         </div>
         <div className="flex gap-1.5">
@@ -85,7 +85,9 @@ export function AuditFirstActionCard({
           </dd>
         </div>
       </dl>
-      <p className="mt-3 text-xs text-muted-foreground">{t("auditHandoff.scope")}</p>
+      <p className="mt-3 text-xs text-muted-foreground">
+        {t(action.pageVerified ? "auditHandoff.scope" : "auditHandoff.scopeRecorded")}
+      </p>
     </section>
   );
 }

@@ -18,8 +18,11 @@ const en = {
   "auditHandoff.recommendation": "Suggested change",
   "auditHandoff.page": "Page scanned",
   "auditHandoff.date": "Scanned on",
+  "auditHandoff.pageRecorded": "Address on record",
   "auditHandoff.scope":
     "Based on the page shown above. Search rankings and traffic require separate measurements.",
+  "auditHandoff.scopeRecorded":
+    "Saved before the scanned page was confirmed, so this is the address originally recorded, not a verified page. Search rankings and traffic require separate measurements.",
   "auditHandoff.cta": "Save this action",
   "auditHandoff.ctaHint":
     "You sign in or create an account first, then review it before anything is saved.",
@@ -65,8 +68,11 @@ const pl: Copy = {
   "auditHandoff.recommendation": "Proponowana zmiana",
   "auditHandoff.page": "Skanowana strona",
   "auditHandoff.date": "Data skanu",
+  "auditHandoff.pageRecorded": "Zapisany adres",
   "auditHandoff.scope":
     "Wynik dotyczy strony pod podanym adresem. Pozycje w wyszukiwarce i ruch wymagają osobnych pomiarów.",
+  "auditHandoff.scopeRecorded":
+    "Zapisane, zanim potwierdzono skanowaną stronę, więc to adres pierwotnie zapisany, a nie zweryfikowana strona. Pozycje w wyszukiwarce i ruch wymagają osobnych pomiarów.",
   "auditHandoff.cta": "Zachowaj to zalecenie",
   "auditHandoff.ctaHint":
     "Najpierw logujesz się lub zakładasz konto, a przed zapisem sam je sprawdzasz.",
@@ -112,8 +118,11 @@ const sv: Copy = {
   "auditHandoff.recommendation": "Föreslagen ändring",
   "auditHandoff.page": "Skannad sida",
   "auditHandoff.date": "Skannad den",
+  "auditHandoff.pageRecorded": "Registrerad adress",
   "auditHandoff.scope":
     "Resultatet gäller sidan ovan. Sökplaceringar och trafik kräver separata mätningar.",
+  "auditHandoff.scopeRecorded":
+    "Sparades innan den skannade sidan bekräftades, så det här är den ursprungligen registrerade adressen, inte en verifierad sida. Sökplaceringar och trafik kräver separata mätningar.",
   "auditHandoff.cta": "Spara den här första åtgärden i mitt projekt",
   "auditHandoff.ctaHint":
     "Du loggar först in eller skapar ett konto och granskar den innan något sparas.",
@@ -157,8 +166,11 @@ const da: Copy = {
   "auditHandoff.recommendation": "Foreslået ændring",
   "auditHandoff.page": "Scannet side",
   "auditHandoff.date": "Scannet den",
+  "auditHandoff.pageRecorded": "Registreret adresse",
   "auditHandoff.scope":
     "Resultatet gælder siden ovenfor. Placeringer i søgninger og trafik kræver særskilte målinger.",
+  "auditHandoff.scopeRecorded":
+    "Gemt, før den scannede side blev bekræftet, så dette er den oprindeligt registrerede adresse, ikke en verificeret side. Placeringer i søgninger og trafik kræver særskilte målinger.",
   "auditHandoff.cta": "Gem denne første handling i mit projekt",
   "auditHandoff.ctaHint":
     "Du logger først ind eller opretter en konto og gennemgår den, før noget gemmes.",

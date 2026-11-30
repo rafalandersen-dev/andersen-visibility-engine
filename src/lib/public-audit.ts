@@ -190,13 +190,17 @@ function stripTags(html: string): string {
     .trim();
 }
 
+/**
+ * Origin plus the exact path, without credentials, query or fragment. A trailing slash on a non-root path is
+ * kept because `/shop` and `/shop/` can serve different pages; a bare root has no slash. Project matching handles equivalent directory prefixes separately.
+ */
 export function normalizeAuditUrl(rawUrl: string): string {
   let url = (rawUrl || "").trim();
   if (!url) return "";
   if (!/^https?:\/\//i.test(url)) url = `https://${url}`;
   try {
     const u = new URL(url);
-    return u.origin + (u.pathname === "/" ? "" : u.pathname.replace(/\/+$/, ""));
+    return u.origin + (u.pathname === "/" ? "" : u.pathname);
   } catch {
     return "";
   }

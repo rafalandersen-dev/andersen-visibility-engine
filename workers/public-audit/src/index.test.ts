@@ -352,6 +352,19 @@ describe("limits, cache and spend ordering", () => {
     expect(cached?.params.p_result).toEqual(audit);
   });
 
+  it("keeps distinct storefront paths separate during lookup and fetching", async () => {
+    const keys = [];
+    for (const path of ["/shop", "/shop/"]) {
+      const { worker, calls, safeFetchImpl } = setup();
+      const url = "https://example.com" + path;
+      const response = await worker.fetch(request({ url, language: "English", botProof: "proof" }), env);
+      expect(response.status).toBe(200);
+      expect(safeFetchImpl).toHaveBeenCalledWith(url, expect.any(Function));
+      keys.push(calls.find((call) => call.name === "get_public_audit_cache")?.params.p_cache_key);
+    }
+    expect(new Set(keys).size).toBe(2);
+  });
+
   it("falls back conservatively when the AI provider fails", async () => {
     const { worker, fetchImpl } = setup();
     vi.mocked(fetchImpl).mockImplementation(async (input, init) => {

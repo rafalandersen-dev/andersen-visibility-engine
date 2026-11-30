@@ -14,6 +14,14 @@ describe("audit handoff copy", () => {
       }
     }
   });
+  it("labels an unverified recorded address differently from a scanned page in every language", () => {
+    for (const lang of Object.keys(auditHandoffCopy)) {
+      const text = (key: Parameters<typeof auditHandoffText>[1]) => auditHandoffText(lang, key);
+      expect(text("auditHandoff.pageRecorded"), lang).not.toBe(text("auditHandoff.page"));
+      expect(text("auditHandoff.scopeRecorded"), lang).not.toBe(text("auditHandoff.scope"));
+      expect(text("auditHandoff.pageRecorded"), lang).not.toMatch(/scann|skan/i);
+    }
+  });
   it("interpolates and falls back to English for unsupported languages", () => {
     expect(auditHandoffText("sv", "auditHandoff.saved", { project: "Acme" })).toBe("Sparad i Acme.");
     expect(auditHandoffText("xx", "auditHandoff.notNow")).toBe("Not now");

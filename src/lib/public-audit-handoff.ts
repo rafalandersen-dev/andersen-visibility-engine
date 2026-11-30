@@ -26,6 +26,9 @@ const KEY_PREFIX = "milo_audit_handoff:";
 const REF_RE = /^[a-f0-9]{32}$/;
 const MAX_TEXT = 1000;
 export const AUDIT_REQUEST_PREFIX = "free-audit:";
+// Saved tasks mark a verified final page in their evidence; records saved before this existed lack it.
+const PAGE_SOURCE_LABEL = "Page source";
+const PAGE_SOURCE_VERIFIED = "Verified final page";
 
 export interface AuditFirstAction {
   category: PublicAuditCategoryKey;
@@ -63,7 +66,7 @@ export function auditWebsiteParam(value: unknown): string | undefined {
   try {
     const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
     if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) return;
-    return url.origin + url.pathname.replace(/\/+$/, "");
+    return url.origin + (url.pathname === "/" ? "" : url.pathname);
   } catch {
     return;
   }
@@ -312,6 +315,24 @@ export function auditAuthPath(website: string, ref: string | null): string {
   return `/auth?${params}`;
 }
 
+/**
+ * Auth/onboarding path for continuing with a report. The verified final page is used whenever the Worker
+ * reported one — with or without a transferable finding or browser storage — and the submitted address
+ * only when it did not.
+ */
+export function auditSetupPath(
+  audit: Pick<PublicAiVisibilityAudit, "normalizedUrl" | "scannedPageUrl"> | null | undefined,
+  submittedUrl: string,
+  ref: string | null,
+): string {
+  const scanned = audit?.scannedPageUrl;
+  const site =
+    isCleanPageUrl(scanned) && auditWebsiteParam(scanned)
+      ? scanned
+      : (audit?.normalizedUrl ?? submittedUrl);
+  return auditAuthPath(site, ref);
+}
+
 export function auditProjectReady(project: Project): boolean {
   // Only projects created before the setup flag existed use business name as the fallback.
   return project.setupComplete !== false && isProjectSetupComplete(project);
@@ -326,9 +347,9 @@ export function matchingProjects(projects: readonly Project[], url: string): Pro
   return projects.filter((project) => {
     const website = auditWebsiteParam(project.websiteUrl);
     if (!website || siteHost(website) !== pageHost) return false;
-    const projectPath = new URL(website).pathname;
+    const projectPath = new URL(website).pathname.replace(/\/+$/, "");
     return (
-      projectPath === "/" || pagePath === projectPath || pagePath.startsWith(projectPath + "/")
+      projectPath === "" || pagePath === projectPath || pagePath.startsWith(projectPath + "/")
     );
   });
 }
@@ -381,6 +402,7 @@ export function buildAuditOpportunity(
     ],
     evidence: [
       { label: "Page", value: action.url },
+      ...(action.pageVerified ? [{ label: PAGE_SOURCE_LABEL, value: PAGE_SOURCE_VERIFIED }] : []),
       { label: "Observed", value: action.observedAt },
       { label: "Category", value: action.category },
       { label: "Observation", value: action.observation },
@@ -389,7 +411,11 @@ export function buildAuditOpportunity(
   };
 }
 
-/** Read evidence from the original saved record, independently of any later edits to the task title. */
+/**
+ * Read evidence from the original saved record, independently of any later edits to the task title.
+ * `pageVerified` comes back only when the record was saved with the marker; earlier records lack it and
+ * must keep presenting `url` as the originally recorded address.
+ */
 export function savedAuditAction(o: Opportunity): AuditFirstAction | null {
   if (!isAuditOpportunity(o)) return null;
   const field = (label: string) => o.evidence?.find((item) => item.label === label)?.value;
@@ -399,6 +425,7 @@ export function savedAuditAction(o: Opportunity): AuditFirstAction | null {
     url: field("Page"),
     observation: field("Observation") ?? o.summary,
     recommendation: field("Recommendation") ?? o.title,
+    ...(field(PAGE_SOURCE_LABEL) === PAGE_SOURCE_VERIFIED ? { pageVerified: true as const } : {}),
   };
   return isAction(action) ? action : null;
 }

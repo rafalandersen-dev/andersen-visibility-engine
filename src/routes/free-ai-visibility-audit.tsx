@@ -13,7 +13,7 @@ import {
 import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
 import { auditHandoffText } from "@/i18n/public-audit-handoff";
 import {
-  auditAuthPath,
+  auditSetupPath,
   createHandoff,
   selectFirstAction,
   browserHandoffStorage,
@@ -113,9 +113,8 @@ function PublicAuditPage() {
       setTransferFailed(true);
       return;
     }
-    // With a finding, prefill the page that was actually scanned so the project it creates can match it.
-    const site = ref && firstAction ? firstAction.url : (result?.normalizedUrl ?? url.trim());
-    navigate({ to: auditAuthPath(site, ref) as never });
+    // Prefill the page that was actually scanned whenever it is known, so the project can match it.
+    navigate({ to: auditSetupPath(result, url.trim(), ref) as never });
   }
 
   return (
@@ -275,7 +274,7 @@ function PublicAuditPage() {
                     <Button
                       variant="outline"
                       onClick={() =>
-                        navigate({ to: auditAuthPath(result.normalizedUrl, null) as never })
+                        navigate({ to: auditSetupPath(result, url.trim(), null) as never })
                       }
                     >
                       {t("publicAudit.cta")}
