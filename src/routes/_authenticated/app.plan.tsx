@@ -1,3 +1,5 @@
+import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
+import { isAuditOpportunity, savedAuditAction } from "@/lib/public-audit-handoff";
 import { TechnicalEvidencePanel } from "@/components/TechnicalEvidencePanel";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -1686,7 +1688,7 @@ function OpportunityCard({
       </span>
       <span className="flex flex-wrap items-center gap-1.5 text-xs uppercase text-[#6a7683]">
         <StageChip stage={opportunity.pipeline} detail={opportunity.pipelineDetail} />
-        {t(`planScreen.intent.${opportunity.searchIntent}`)}
+        {!isAuditOpportunity(opportunity) && t(`planScreen.intent.${opportunity.searchIntent}`)}
       </span>
       <div className="mt-0.5 flex flex-wrap items-center justify-between gap-2">
         <span className="text-xs text-[#5f6771]">
@@ -1791,10 +1793,16 @@ function ListView({
                     {opportunity.title} <SampleBadge id={opportunity.id} />
                   </strong>
                   <span className="mt-1 block text-xs text-muted-foreground">
-                    {opportunitySourceLabel(opportunity, t)} ·{" "}
-                    {opportunity.businessImpact
-                      ? t(`common.${opportunity.businessImpact}`)
-                      : t(`common.${opportunity.priority.toLowerCase()}`)}
+                    {opportunitySourceLabel(opportunity, t)}
+                    {!isAuditOpportunity(opportunity) && (
+                      <>
+                        {" "}
+                        ·{" "}
+                        {opportunity.businessImpact
+                          ? t(`common.${opportunity.businessImpact}`)
+                          : t(`common.${opportunity.priority.toLowerCase()}`)}
+                      </>
+                    )}
                   </span>
                 </span>
               </span>
@@ -2316,6 +2324,7 @@ function OpportunityDrawer({
   const t = useT();
   const navigate = useNavigate();
   const locale = useAppLanguage();
+  const homepageAction = savedAuditAction(opportunity);
   const [scheduleOpen, setScheduleOpen] = useState(false);
   const [date, setDate] = useState(
     opportunity.dueAt?.slice(0, 10) ?? format(addDays(new Date(), 1), "yyyy-MM-dd"),
@@ -2499,6 +2508,16 @@ function OpportunityDrawer({
           </Button>
         </div>
       ) : null}
+      {homepageAction && (
+        <div className="mt-4">
+          <AuditFirstActionCard
+            action={homepageAction}
+            language={locale}
+            id="saved-audit-evidence"
+            compact
+          />
+        </div>
+      )}
       <TechnicalEvidencePanel opportunity={opportunity} />
       <details className="mt-5 border-t border-border pt-4">
         <summary className="cursor-pointer text-sm font-medium">
@@ -2510,25 +2529,31 @@ function OpportunityDrawer({
             label={t("plan.detail.reason")}
             value={opportunity.reasonDiscovered ?? opportunity.businessValue}
           />
-          <Detail
-            label={t("plan.detail.intent")}
-            value={t(`planScreen.intent.${opportunity.searchIntent}`)}
-          />
-          <Detail
-            label={t("plan.detail.impact")}
-            value={t(
-              `planScreen.priority.${capitalize(opportunity.businessImpact ?? opportunity.priority)}`,
-            )}
-          />
+          {!homepageAction && (
+            <>
+              <Detail
+                label={t("plan.detail.intent")}
+                value={t(`planScreen.intent.${opportunity.searchIntent}`)}
+              />
+              <Detail
+                label={t("plan.detail.impact")}
+                value={t(
+                  `planScreen.priority.${capitalize(opportunity.businessImpact ?? opportunity.priority)}`,
+                )}
+              />
+            </>
+          )}
           <Detail
             label={t("plan.detail.owner")}
             value={opportunity.ownerName ?? t("plan.detail.unassigned")}
             icon={<UserCircle size={14} />}
           />
-          <Detail
-            label={t("plan.detail.keyword")}
-            value={opportunity.targetQuery ?? opportunity.title.toLocaleLowerCase()}
-          />
+          {(!homepageAction || opportunity.targetQuery) && (
+            <Detail
+              label={t("plan.detail.keyword")}
+              value={opportunity.targetQuery ?? opportunity.title.toLocaleLowerCase()}
+            />
+          )}
           <Detail
             label={t("plan.date")}
             value={

@@ -35,7 +35,15 @@ import {
   isProjectSetupComplete,
   pickSampleOpportunity,
 } from "@/lib/onboarding";
-import { translate } from "@/i18n";
+import { AuditHandoffReview } from "@/components/PublicAuditHandoff";
+import { auditHandoffText } from "@/i18n/public-audit-handoff";
+import {
+  auditRefFromParam,
+  auditWebsiteParam,
+  matchingProjects,
+  type AuditFirstAction,
+} from "@/lib/public-audit-handoff";
+import { translate, useAppLanguage } from "@/i18n";
 import { scanWebsiteFn } from "@/lib/ai.functions";
 import {
   generateSeoOpportunities,
@@ -52,6 +60,12 @@ import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/app/onboarding")({
+  validateSearch: (search): { audit?: string; site?: string; market?: string; plan?: string } => ({
+    audit: auditRefFromParam(search.audit) ?? undefined,
+    site: auditWebsiteParam(search.site),
+    ...(typeof search.plan === "string" ? { plan: search.plan } : {}),
+    ...(typeof search.market === "string" ? { market: search.market } : {}),
+  }),
   head: () => ({ meta: [{ title: "Get started — Milo Growth" }] }),
   component: OnboardingWizard,
 });
@@ -117,13 +131,66 @@ function hostFromUrl(url: string): string {
 
 function OnboardingWizard() {
   const { user } = useAuth();
-  return user ? <OwnedOnboardingWizard key={user.id} ownerId={user.id} /> : null;
+  const { audit, site } = Route.useSearch();
+  if (!user) return null;
+  if (audit) return <AuditOnboarding key={user.id + audit} ownerId={user.id} auditRef={audit} />;
+  return (
+    <OwnedOnboardingWizard key={user.id + (site ?? "")} ownerId={user.id} initialSite={site} />
+  );
 }
 
-function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
+function AuditOnboarding({ ownerId, auditRef }: { ownerId: string; auditRef: string }) {
+  const language = useAppLanguage();
+  const navigate = useNavigate();
+  const [setup, setSetup] = useState<{ action: AuditFirstAction; projectId?: string } | null>(null);
+  if (setup)
+    return (
+      <OwnedOnboardingWizard
+        ownerId={ownerId}
+        audit={{ ref: auditRef, ...setup, onReady: () => setSetup(null) }}
+      />
+    );
+  return (
+    <main className="min-h-screen bg-background px-5 py-9 text-foreground sm:px-8 sm:py-16">
+      <div className="mx-auto max-w-2xl">
+        <AuditHandoffReview
+          auditRef={auditRef}
+          ownerId={ownerId}
+          language={language}
+          onSetupProject={(action, projectId) => setSetup({ action, projectId })}
+          onClose={() => void navigate({ to: "/app/today" })}
+        />
+      </div>
+    </main>
+  );
+}
+
+type WizardAudit = {
+  projectId?: string;
+  ref: string;
+  action: AuditFirstAction;
+  onReady: () => void;
+};
+
+function OwnedOnboardingWizard({
+  ownerId,
+  initialSite,
+  audit,
+}: {
+  ownerId: string;
+  initialSite?: string;
+  audit?: WizardAudit;
+}) {
   const navigate = useNavigate();
   const { isOwner, user } = useAuth();
-  const draftKey = `${DRAFT_KEY}:${ownerId}`;
+  const uiLanguage = useAppLanguage();
+  const entryWebsite = audit?.action.url ?? initialSite;
+  const draftScope = audit
+    ? `:audit:${audit.ref}:${audit.projectId ?? "new"}`
+    : initialSite
+      ? `:site:${initialSite}`
+      : "";
+  const draftKey = `${DRAFT_KEY}:${ownerId}${draftScope}`;
   const alive = useRef(true);
   const baseline = useRef<Partial<Project> | undefined>(undefined);
   const [restoredDraft, setRestoredDraft] = useState(false);
@@ -134,13 +201,18 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
       alive.current = false;
     };
   }, []);
-  const pendingProjectId = useRef("");
+  const pendingProjectId = useRef(audit?.projectId ?? "");
   const [reviewProjectId, setReviewProjectId] = useState("");
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [setupPath, setSetupPath] = useState<"website" | "document" | "skip">("website");
   const [intakeProjectId, setIntakeProjectId] = useState("");
   const [step, setStep] = useState(1);
-  const [w, setW] = useState<WizardData>(initialData);
+  const [w, setW] = useState<WizardData>(() => ({
+    ...initialData(),
+    ...(audit ? { appLanguage: uiLanguage } : {}),
+    websiteUrl: audit?.action.url ?? initialSite ?? "",
+    businessName: audit?.action.businessName ?? "",
+  }));
   // Translate using the language picked in the wizard so the UI updates live as
   // the user changes "App language" in step 1 (no project exists in the store yet).
   const t = (key: string, vars?: Record<string, string | number>) =>
@@ -185,7 +257,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
     }
     try {
       const auditRaw = sessionStorage.getItem("milo_free_audit");
-      if (auditRaw && !restored) {
+      if (auditRaw && !restored && !audit && !initialSite) {
         const audit = JSON.parse(auditRaw) as { url?: string; businessName?: string };
         if (audit.url || audit.businessName) {
           setW((p) => ({
@@ -195,7 +267,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           }));
         }
       }
-      sessionStorage.removeItem("milo_free_audit");
+      if (!audit && !initialSite && !restored) sessionStorage.removeItem("milo_free_audit");
     } catch {
       /* ignore */
     }
@@ -308,7 +380,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
   async function handleContinue() {
     if (step === 2) {
       // Best-effort scan on leaving the website step (non-blocking on failure).
-      if (setupPath === "website" && w.websiteUrl.trim() && !w.scan) await runScan();
+      if (!audit && setupPath === "website" && w.websiteUrl.trim() && !w.scan) await runScan();
       setStep(3);
       return;
     }
@@ -380,7 +452,18 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
       (p) => p.id === (pendingProjectId.current || state.activeProjectId),
     );
     if (
+      audit?.projectId &&
+      (!existing ||
+        existing.id !== audit.projectId ||
+        !matchingProjects([existing], audit.action.url).length)
+    ) {
+      throw new Error("onboarding_project_changed");
+    }
+    if (
       existing &&
+      (!entryWebsite ||
+        (matchingProjects([existing], entryWebsite).length > 0 &&
+          matchingProjects([existing], payload.websiteUrl).length > 0)) &&
       (pendingProjectId.current === existing.id ||
         existing.setupComplete === false ||
         !isProjectSetupComplete(existing))
@@ -430,7 +513,7 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
           onboardingCompletedAt: new Date().toISOString(),
         });
         await saveWorkspaceNow();
-      } else projectId = await persistSetupProject(reviewed);
+      } else projectId = await persistSetupProject(reviewed || Boolean(audit));
       if (!alive.current) return;
       const existingServices = getState().services.filter((s) => s.projectId === projectId);
       const serviceKeys = new Set(
@@ -472,6 +555,15 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
     }
 
     if (!alive.current) return;
+    if (audit) {
+      try {
+        sessionStorage.removeItem(draftKey);
+      } catch {
+        /* The project was saved. */
+      }
+      audit.onReady();
+      return;
+    }
     if (!reviewed) {
       setReviewProjectId(projectId);
       generatingRef.current = false;
@@ -694,50 +786,57 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
 
             {step === 2 && (
               <div className="space-y-4">
-                <p className="text-sm text-muted-foreground"> {t("knowledge.ui.startingPoint")} </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant={setupPath === "website" ? "default" : "outline"}
-                    disabled={scanning || knowledgeBusy}
-                    onClick={() => setSetupPath("website")}
-                  >
-                    {" "}
-                    {t("knowledge.ui.buildWebsite")}{" "}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={setupPath === "document" ? "default" : "outline"}
-                    disabled={scanning || knowledgeBusy}
-                    onClick={async () => {
-                      setSetupPath("document");
-                      setScanning(true);
-                      try {
-                        setIntakeProjectId(await persistSetupProject(false));
-                      } catch {
-                        toast.error(t("onboarding.toast.saveError"));
-                      } finally {
-                        setScanning(false);
-                      }
-                    }}
-                  >
-                    {" "}
-                    {t("knowledge.ui.upload")}{" "}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    disabled={scanning || knowledgeBusy}
-                    onClick={() => {
-                      setSetupPath("skip");
-                      setStep(3);
-                    }}
-                  >
-                    {" "}
-                    {t("knowledge.ui.skip")}{" "}
-                  </Button>
-                </div>
-                {setupPath === "document" && intakeProjectId && user ? (
+                {!audit && (
+                  <>
+                    <p className="text-sm text-muted-foreground">
+                      {" "}
+                      {t("knowledge.ui.startingPoint")}{" "}
+                    </p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant={setupPath === "website" ? "default" : "outline"}
+                        disabled={scanning || knowledgeBusy}
+                        onClick={() => setSetupPath("website")}
+                      >
+                        {" "}
+                        {t("knowledge.ui.buildWebsite")}{" "}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={setupPath === "document" ? "default" : "outline"}
+                        disabled={scanning || knowledgeBusy}
+                        onClick={async () => {
+                          setSetupPath("document");
+                          setScanning(true);
+                          try {
+                            setIntakeProjectId(await persistSetupProject(false));
+                          } catch {
+                            toast.error(t("onboarding.toast.saveError"));
+                          } finally {
+                            setScanning(false);
+                          }
+                        }}
+                      >
+                        {" "}
+                        {t("knowledge.ui.upload")}{" "}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        disabled={scanning || knowledgeBusy}
+                        onClick={() => {
+                          setSetupPath("skip");
+                          setStep(3);
+                        }}
+                      >
+                        {" "}
+                        {t("knowledge.ui.skip")}{" "}
+                      </Button>
+                    </div>
+                  </>
+                )}
+                {!audit && setupPath === "document" && intakeProjectId && user ? (
                   <ProjectKnowledgePanel
                     key={`${user.id}:${intakeProjectId}`}
                     ownerId={user.id}
@@ -750,11 +849,16 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
                   <Field label={t("onboarding.websiteUrl")}>
                     <Input
                       value={w.websiteUrl}
+                      readOnly={Boolean(audit)}
                       onChange={(e) => set("websiteUrl", e.target.value)}
                       placeholder="https://yourbusiness.com"
                       disabled={scanning}
                     />
-                    <Helper>{t("onboarding.websiteHint")}</Helper>
+                    <Helper>
+                      {audit
+                        ? auditHandoffText(w.appLanguage, "auditHandoff.pendingSetup")
+                        : t("onboarding.websiteHint")}
+                    </Helper>
                     {scanning ? (
                       <div className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
                         <Loader2 className="h-4 w-4 animate-spin" /> {t("onboarding.reading")}
@@ -966,7 +1070,11 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
 
             {step === 7 && (
               <div className="space-y-4">
-                <p className="text-sm text-muted-foreground">{t("onboarding.summaryIntro")}</p>
+                <p className="text-sm text-muted-foreground">
+                  {audit
+                    ? auditHandoffText(w.appLanguage, "auditHandoff.pendingSetup")
+                    : t("onboarding.summaryIntro")}
+                </p>
                 <div className="rounded-lg border border-border bg-card p-5 space-y-2 text-sm">
                   <Summary
                     k={t("onboarding.summary.market")}
@@ -1019,7 +1127,9 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
                 onClick={() => void handleGenerate()}
                 disabled={!canContinue || generating || scanning || knowledgeBusy}
               >
-                {t("knowledge.ui.reviewKnowledge")}
+                {audit
+                  ? auditHandoffText(w.appLanguage, "auditHandoff.finishSetup")
+                  : t("knowledge.ui.reviewKnowledge")}
               </Button>
             )}
             {step < 7 ? (
@@ -1037,7 +1147,11 @@ function OwnedOnboardingWizard({ ownerId }: { ownerId: string }) {
                 ) : (
                   <Sparkles className="h-4 w-4" />
                 )}
-                {generating ? t("onboarding.generating") : t("onboarding.generate")}
+                {generating
+                  ? genStatus
+                  : audit
+                    ? auditHandoffText(w.appLanguage, "auditHandoff.finishSetup")
+                    : t("onboarding.generate")}
               </Button>
             )}
           </div>

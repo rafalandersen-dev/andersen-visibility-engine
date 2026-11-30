@@ -799,6 +799,48 @@ export function useStore<T>(selector: (s: State) => T): T {
   );
 }
 
+/** The audit imports one entity against the revision it actually read. A conflict must re-read before writing. */
+export const auditSaveDeps = {
+  getState,
+  reloadWorkspaceForUser,
+  saveWorkspaceNow,
+  async insertAtRevision(
+    ownerId: string,
+    rev: number,
+    position: number,
+    item: Opportunity,
+  ): Promise<"inserted" | "conflict"> {
+    const { error } = await supabase.rpc(
+      "apply_workspace_entity_batch" as never,
+      {
+        p_user_id: ownerId,
+        p_expected_rev: rev,
+        p_upserts: [{ collection: "opportunities", entity_id: item.id, ord: position, data: item }],
+        p_deletes: [],
+        p_meta: {},
+      } as never,
+    );
+    if (error?.code === "40001") return "conflict";
+    if (error) throw error;
+    return "inserted";
+  },
+};
+
+const NO_CONFIRMED_OPPORTUNITIES: readonly Opportunity[] = [];
+function getConfirmedOpportunities(): readonly Opportunity[] {
+  return state.hydrated && state.userId && Array.isArray(lastSavedDoc?.opportunities)
+    ? (lastSavedDoc.opportunities as Opportunity[])
+    : NO_CONFIRMED_OPPORTUNITIES;
+}
+
+export function useConfirmedOpportunities(): readonly Opportunity[] {
+  return useSyncExternalStore(
+    subscribeWorkspaceSaveStatus,
+    getConfirmedOpportunities,
+    () => NO_CONFIRMED_OPPORTUNITIES,
+  );
+}
+
 /** Reactive global workspace persistence status for the shell (SSR: not ready). */
 export function useWorkspaceSaveStatus(): WorkspaceSaveStatus {
   return useSyncExternalStore(

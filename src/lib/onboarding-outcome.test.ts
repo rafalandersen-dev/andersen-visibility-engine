@@ -29,6 +29,7 @@ const executable = ts.transpileModule(handler, {
 
 function fixture(
   options: {
+    auditEntry?: boolean;
     planFails?: boolean;
     calendarFails?: boolean;
     auditFails?: boolean;
@@ -40,6 +41,7 @@ function fixture(
     ? [{ id: "old-opportunity", projectId: "test-project" }]
     : [];
   const deps = {
+    audit: options.auditEntry ? { onReady: vi.fn() } : undefined,
     generatingRef: { current: false },
     alive: { current: true },
     setGenerating: vi.fn(),
@@ -94,6 +96,17 @@ function fixture(
 }
 
 describe("real onboarding completion outcome", () => {
+  it("returns the audit customer to review after acknowledged setup without starting billable work", async () => {
+    const f = fixture({ auditEntry: true });
+    f.deps.persistSetupProject.mockResolvedValue("test-project");
+    await f.run(false);
+    expect(f.deps.persistSetupProject).toHaveBeenCalledWith(true);
+    expect(f.deps.saveWorkspaceNow).toHaveBeenCalled();
+    expect(f.deps.audit?.onReady).toHaveBeenCalledOnce();
+    expect(f.deps.generateSeoOpportunities).not.toHaveBeenCalled();
+    expect(f.deps.runSiteAudit).not.toHaveBeenCalled();
+    expect(f.deps.generateContentForOpportunity).not.toHaveBeenCalled();
+  });
   it("keeps saved setup when an unfunded plan fails and reports the partial outcome after navigation", async () => {
     const f = fixture({ planFails: true, oldOpportunity: true });
     await f.run(true);

@@ -101,10 +101,13 @@ function asArr(v: unknown, max: number): string[] {
   return v.map((x) => (typeof x === "string" ? x.trim() : String(x ?? "").trim())).filter(Boolean).slice(0, max);
 }
 
+/** Placeholder used when a category came back without text; it is not an observation. */
+export const PUBLIC_AUDIT_FALLBACK_EXPLANATION = "Not enough information to evaluate this fully.";
+
 const FALLBACK_CAT: PublicAuditCategoryScore = {
   score: 50,
   status: "okay",
-  explanation: "Not enough information to evaluate this fully.",
+  explanation: PUBLIC_AUDIT_FALLBACK_EXPLANATION,
   suggestions: [],
 };
 

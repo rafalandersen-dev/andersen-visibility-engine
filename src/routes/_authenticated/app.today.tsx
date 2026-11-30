@@ -15,6 +15,7 @@ import {
 } from "@/lib/content-languages";
 import { upcomingPublishRisks } from "@/lib/calendar-schedule";
 import { PublishRiskBanner } from "@/components/PublishRiskBanner";
+import { SavedAuditActions } from "@/components/PublicAuditHandoff";
 import { StageChip } from "@/components/StageChip";
 import {
   ArrowRight,
@@ -148,6 +149,7 @@ function Dashboard() {
       }
     >
       <div className="milo-cockpit">
+        <SavedAuditActions language={locale} />
         <PublishRiskBanner
           className="mb-5"
           risks={risks}
