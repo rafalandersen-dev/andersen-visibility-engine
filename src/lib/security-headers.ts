@@ -31,6 +31,12 @@ const BASELINE_HEADERS: ReadonlyArray<readonly [string, string]> = [
   ["permissions-policy", "camera=(), microphone=(), geolocation=()"],
 ];
 
+// Fixed, verified origins — deliberately constants, never derived from the
+// request or environment.
+const MILO_BACKEND_HOST = "c--da2e8d6e-1f46-419b-8329-9f854530a416-prod.lovable.cloud";
+const MILO_BACKEND_ORIGINS = [`https://${MILO_BACKEND_HOST}`, `wss://${MILO_BACKEND_HOST}`];
+const TURNSTILE_ORIGIN = "https://challenges.cloudflare.com";
+
 /**
  * Content-Security-Policy, applied to HTML documents only (API JSON and the
  * analytics script gain nothing from a CSP and it bloats every response).
@@ -53,6 +59,14 @@ const BASELINE_HEADERS: ReadonlyArray<readonly [string, string]> = [
  *   avatar hosts; enumerating them is not possible.
  * - connect-src *.supabase.co (https+wss): Lovable Cloud DB/auth/storage/edge
  *   functions; wildcard so a project change doesn't break prod.
+ * - connect-src Milo production Lovable backend (https+wss, exact host): the
+ *   published browser auth SDK talks to this fixed backend, which is not under
+ *   *.supabase.co, so owner sign-in on /auth was blocked. Exact host only — no
+ *   tenant-wide *.lovable.cloud wildcard, and never derived from request/env.
+ * - script-src + frame-src https://challenges.cloudflare.com: the public audit
+ *   page loads Cloudflare Turnstile's api.js and renders its widget in frames.
+ *   Exact host only; not added to connect-src (the widget's own frame makes
+ *   its network calls).
  * - frame-ancestors 'none': no legitimate embedding (pairs with XFO DENY).
  */
 export const CONTENT_SECURITY_POLICY = [
@@ -61,12 +75,12 @@ export const CONTENT_SECURITY_POLICY = [
   "object-src 'none'",
   "form-action 'self'",
   "frame-ancestors 'none'",
-  "script-src 'self' 'unsafe-inline' https://cdn.paddle.com",
+  `script-src 'self' 'unsafe-inline' https://cdn.paddle.com ${TURNSTILE_ORIGIN}`,
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
-  "connect-src 'self' https://*.supabase.co wss://*.supabase.co https://*.paddle.com",
-  "frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com",
+  `connect-src 'self' https://*.supabase.co wss://*.supabase.co ${MILO_BACKEND_ORIGINS.join(" ")} https://*.paddle.com`,
+  `frame-src 'self' https://buy.paddle.com https://sandbox-buy.paddle.com ${TURNSTILE_ORIGIN}`,
   "worker-src 'self' blob:",
 ].join("; ");
 
