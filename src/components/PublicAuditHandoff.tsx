@@ -1,6 +1,8 @@
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { SeoFixPrompt } from "@/components/SeoFixPrompt";
+import { auditFixPrompt } from "@/lib/seo-fix-prompt";
 import { auditHandoffText, type AuditHandoffKey } from "@/i18n/public-audit-handoff";
 import {
   AuditSaveError,
@@ -88,6 +90,7 @@ export function AuditFirstActionCard({
       <p className="mt-3 text-xs text-muted-foreground">
         {t(action.pageVerified ? "auditHandoff.scope" : "auditHandoff.scopeRecorded")}
       </p>
+      <SeoFixPrompt prompt={auditFixPrompt(action, language)} language={language} />
     </section>
   );
 }

@@ -5,6 +5,9 @@ import { useT } from "@/i18n";
 import type { Opportunity } from "@/lib/types";
 import { readTechnicalFindingFn } from "@/lib/technical-findings.functions";
 import { technicalFindingCodes } from "@/lib/technical-findings";
+import { technicalFixPrompt } from "@/lib/seo-fix-prompt";
+import { seoFixLanguageFromT } from "@/i18n/seo-fix-prompt";
+import { SeoFixPrompt } from "./SeoFixPrompt";
 const snapshot = z.object({
   code: z.enum(technicalFindingCodes),
   runId: z.string().uuid(),
@@ -45,6 +48,7 @@ export function TechnicalEvidencePanel({ opportunity }: { opportunity: Opportuni
 }
 function Evidence({ userId, opportunity }: { userId: string; opportunity: Opportunity }) {
   const t = useT();
+  const language = seoFixLanguageFromT(t);
   const reference = opportunity.technicalEvidence!;
   const query = useQuery({
     queryKey: ["technical-evidence", userId, opportunity.projectId, reference.id],
@@ -138,6 +142,10 @@ function Evidence({ userId, opportunity }: { userId: string; opportunity: Opport
             ))}
           </ul>
           <p>{t("crawl.savedEvidenceHelp")}</p>
+          <SeoFixPrompt
+            prompt={technicalFixPrompt(evidence.code, evidence.page.observation, language)}
+            language={language}
+          />
         </div>
       )}
     </details>
