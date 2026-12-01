@@ -59,6 +59,19 @@ describe("Worker outbound fetch", () => {
     });
   });
 
+  it.each([204, 205, 206, 226, 200])(
+    "requires a complete page representation for the audit (%i)",
+    async (status) => {
+      const headers = new Headers({ "content-type": "text/html" });
+      if (status === 200) headers.set("content-range", "bytes 0-19/120");
+      const fetchImpl = vi.fn(async () => new Response(null, { status, headers })) as typeof fetch;
+      await expect(safeFetch("https://example.com", fetchImpl)).resolves.toEqual({
+        ok: false,
+        reason: "http_error",
+      });
+    },
+  );
+
   it("does not forward user cookies, authorization or platform secrets", async () => {
     const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
       const headers = new Headers(init?.headers);
@@ -71,6 +84,7 @@ describe("Worker outbound fetch", () => {
     }) as typeof fetch;
     await expect(safeFetch("https://example.com", fetchImpl)).resolves.toEqual({
       ok: true,
+      status: 200,
       contentType: "text/html",
       body: "<h1>Safe</h1>",
       finalUrl: "https://example.com",
@@ -86,7 +100,8 @@ describe("Worker outbound fetch", () => {
         if (!page) throw new Error(`unexpected fetch ${String(input)}`);
         return typeof page === "function" ? page() : page;
       }) as typeof fetch;
-    const redirect = (location: string) => new Response(null, { status: 302, headers: { location } });
+    const redirect = (location: string) =>
+      new Response(null, { status: 302, headers: { location } });
 
     it("reports the new domain after a cross-domain redirect, without query, fragment or credentials", async () => {
       const fetchImpl = site({

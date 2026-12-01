@@ -4,8 +4,11 @@ import {
   isCleanPageUrl,
   normalizeAuditUrl,
   normalizePublicAudit,
+  observedPageGaps,
+  type ObservedPageGap,
   type PublicAiVisibilityAudit,
 } from "../../../src/lib/public-audit";
+import { inspectTechnicalPage } from "../../../src/lib/technical-page";
 import { safeFetch } from "./safe-fetch";
 import { stagingHarnessResponse, type StagingHarnessEnv } from "./staging-harness";
 
@@ -191,16 +194,14 @@ function firstRow(value: unknown): Record<string, unknown> | undefined {
 function asAudit(value: unknown): PublicAiVisibilityAudit | undefined {
   if (!value || typeof value !== "object") return undefined;
   const row = value as Record<string, unknown>;
-  if (
-    !(
-      typeof row.id === "string" &&
-      typeof row.normalizedUrl === "string" &&
-      typeof row.auditedAt === "string" &&
-      typeof row.overall === "number" &&
-      row.categories &&
-      typeof row.categories === "object"
-    )
-  ) {
+  if (!(
+    typeof row.id === "string" &&
+    typeof row.normalizedUrl === "string" &&
+    typeof row.auditedAt === "string" &&
+    typeof row.overall === "number" &&
+    row.categories &&
+    typeof row.categories === "object"
+  )) {
     return undefined;
   }
   const audit = value as PublicAiVisibilityAudit;
@@ -273,6 +274,41 @@ async function verifyTurnstile(
     }
   } catch {
     throw new PublicError(403, "bot_check_failed", "Please complete the bot check and try again.");
+  }
+}
+
+const HTML_CONTENT_TYPE = /^(?:text\/html|application\/xhtml\+xml)\s*(?:;|$)/i;
+
+/**
+ * Title, meta description and H1 gaps, only when the response is known to be a complete HTML page at a clean final
+ * address. A missing or non-2xx status, partial content (206), another content type or an incomplete read is
+ * unknown and yields no gaps, so the fallback audit reports nothing it did not observe.
+ */
+export function observePageGaps(
+  page: { body: string; finalUrl?: unknown; status?: unknown; contentType?: unknown },
+  visibleText: string,
+  observedAt: string,
+): ObservedPageGap[] {
+  const { body, finalUrl, status, contentType } = page;
+  if (
+    !isCleanPageUrl(finalUrl) ||
+    typeof status !== "number" ||
+    typeof contentType !== "string" ||
+    !HTML_CONTENT_TYPE.test(contentType.trim())
+  ) {
+    return [];
+  }
+  try {
+    const observation = inspectTechnicalPage({
+      url: finalUrl,
+      status,
+      observedAt,
+      html: body,
+      headers: { "content-type": contentType.trim() },
+    });
+    return observedPageGaps(observation, visibleText);
+  } catch {
+    return [];
   }
 }
 
@@ -472,6 +508,8 @@ export function createWorker(overrides: Partial<Dependencies> = {}) {
             normalizedUrl,
             auditedAt,
             scannedPageUrl,
+            language: input.language,
+            observedGaps: observePageGaps(page, text, auditedAt),
           });
 
         const aiClaim = await rpc("claim_public_audit_ai", {
