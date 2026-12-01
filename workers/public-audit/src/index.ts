@@ -472,6 +472,7 @@ export function createWorker(overrides: Partial<Dependencies> = {}) {
             normalizedUrl,
             auditedAt,
             scannedPageUrl,
+            language: input.language,
           });
 
         const aiClaim = await rpc("claim_public_audit_ai", {
