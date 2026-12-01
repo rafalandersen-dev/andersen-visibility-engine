@@ -7,6 +7,8 @@
  * claims live rankings or AI-tool visibility.
  */
 
+import type { TechnicalPageObservation } from "./technical-page";
+
 export type PublicAuditStatus = "strong" | "okay" | "needsWork";
 
 export type PublicAuditCategoryKey =
@@ -211,102 +213,59 @@ export function isCleanPageUrl(raw: unknown): raw is string {
   return typeof raw === "string" && /^https?:\/\//i.test(raw) && normalizeAuditUrl(raw) === raw;
 }
 
-/** HTML characters inspected. An absence in a longer page is unknown, never a finding. */
-const SCAN_CHARS = 500_000;
-/** Real comments and inert elements, matched left to right so one cannot hide inside another. */
-const INERT =
-  /<!--(?:-?>|[\s\S]*?(?:-->|$))|<(script|style|template|noscript|textarea)\b[^>]*>[\s\S]*?(?:<\/\1\s*>|$)/gi;
-const ATTRIBUTE = /([^\s"'<>\/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
-const ENTITIES = new Map([["amp", "&"], ["quot", '"'], ["apos", "'"], ["lt", "<"], ["gt", ">"], ["nbsp", " "]]);
-
-function decodeEntities(text: string): string {
-  return text
-    .replace(/&(?:#(x[\da-f]+|\d+)|([a-z]+));/gi, (entity, num?: string, name?: string) => {
-      if (name) return ENTITIES.get(name.toLowerCase()) ?? entity;
-      const code = /^x/i.test(num!) ? parseInt(num!.slice(1), 16) : parseInt(num!, 10);
-      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
-    })
-    .replace(/\s+/g, " ")
-    .trim();
-}
-
-/** Texts found; `uncertain` when an empty one may still show content (image), `broken` when the markup cannot be trusted. */
-interface Found {
-  texts: string[];
-  uncertain: boolean;
-  broken: boolean;
-}
-
-/** Text of each `<tag>` element. */
-function elementTexts(source: string, tag: string): Found {
-  const re = new RegExp(`<${tag}\\b[^>]*>([\\s\\S]*?)(?:</${tag}\\s*>|$)`, "gi");
-  const closed = new RegExp(`</${tag}\\s*>$`, "i");
-  const found: Found = { texts: [], uncertain: false, broken: false };
-  for (let m = re.exec(source); m; m = re.exec(source)) {
-    if (!closed.test(m[0])) return { ...found, broken: true };
-    const text = stripTags(m[1]);
-    if (!text && /<(?:img|svg|picture|canvas|input|object|iframe|video)\b/i.test(m[1])) found.uncertain = true;
-    found.texts.push(text);
-  }
-  return found;
-}
-
-/** Content of every `<meta name="description">`, whatever the quoting or attribute order. */
-function metaDescriptions(source: string): Found {
-  const texts: string[] = [];
-  let tags = 0;
-  for (const m of source.matchAll(/<meta\b((?:[^>"']|"[^"]*"|'[^']*')*)>/gi)) {
-    tags++;
-    const attrs = new Map<string, string>();
-    for (const a of m[1].matchAll(ATTRIBUTE)) {
-      const name = a[1].toLowerCase();
-      if (!attrs.has(name)) attrs.set(name, a[2] ?? a[3] ?? a[4] ?? "");
-    }
-    if (attrs.get("name")?.trim().toLowerCase() === "description") texts.push(decodeEntities(attrs.get("content") ?? ""));
-  }
-  return { texts, uncertain: false, broken: (source.match(/<meta\b/gi)?.length ?? 0) !== tags };
-}
-
 /**
- * Extract title/meta/h1/headings + approximate boolean signals from homepage HTML. A field is "" only when
- * the whole page was read and no element has text; `undefined` means unknown (over budget, unclosed markup).
+ * Approximate title/meta/h1/headings and boolean signals for scoring and the AI prompt. This is not a parser:
+ * a missing field is "" here, so it must never be reported as a finding. Findings come from `observedPageGaps`.
  */
 export function extractAuditSignals(html: string): { signals: PublicAuditSignals; text: string } {
-  let incomplete = html.length > SCAN_CHARS;
-  const cleaned = html.slice(0, SCAN_CHARS).replace(INERT, (m, tag?: string) => {
-    if (tag ? !new RegExp(`</${tag}\\s*>$`, "i").test(m) : !m.endsWith("-->")) incomplete = true;
-    return " ";
-  });
-  const fullText = stripTags(cleaned);
-  const found = { title: elementTexts(cleaned, "title"), meta: metaDescriptions(cleaned), h1: elementTexts(cleaned, "h1") };
-  if (Object.values(found).some((f) => f.broken)) incomplete = true;
-  const pick = ({ texts, uncertain }: Found, readable = true) =>
-    texts.find(Boolean) ?? (readable && !incomplete && !uncertain ? "" : undefined);
-  const title = pick(found.title)?.slice(0, 200);
-  const metaDescription = pick(found.meta)?.slice(0, 320);
-  // A page with no visible text is probably built in the browser, so a missing H1 there is not a finding.
-  const visible = stripTags(cleaned.replace(/<(head|title)\b[\s\S]*?<\/\1\s*>/gi, " "));
-  const h1 = pick(found.h1, visible.length > 0)?.slice(0, 200);
+  const source = html.slice(0, 500_000);
+  const first = (re: RegExp) => stripTags(source.match(re)?.[1] ?? "");
+  const title = first(/<title[^>]*>([\s\S]*?)<\/title>/i).slice(0, 200);
+  const metaTag = source.match(/<meta\b(?=[^>]*\bname\s*=\s*["']?description\b)[^>]*>/i)?.[0] ?? "";
+  const metaDescription = (metaTag.match(/\bcontent\s*=\s*(?:"([^"]*)"|'([^']*)')/i)?.slice(1).find((v) => v !== undefined) ?? "").replace(/\s+/g, " ").trim().slice(0, 320);
+  const h1 = first(/<h1[^>]*>([\s\S]*?)<\/h1>/i).slice(0, 200);
 
   const headings: string[] = [];
   const hRe = /<h[23][^>]*>([\s\S]*?)<\/h[23]>/gi;
   let m: RegExpExecArray | null;
-  while ((m = hRe.exec(cleaned)) && headings.length < 14) {
+  while ((m = hRe.exec(source)) && headings.length < 14) {
     const h = stripTags(m[1]).slice(0, 120);
     if (h) headings.push(h);
   }
 
+  // Text outside head, scripts and styles; an empty result means the page is probably built in the browser.
+  const fullText = stripTags(source.replace(/<(head|script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " "));
   const hay = `${headings.join(" ")} ${fullText}`.toLowerCase();
-  const seen = (found: boolean) => (found || !incomplete ? found : undefined);
 
-  const hasFaqSignals = seen(/\bfaq\b|frequently asked|vanliga frågor|ofte stillede|często zadawane/.test(hay) || headings.some((h) => h.trim().endsWith("?")));
-  const hasContactSignals = seen(/contact|kontakt|book|boka|appointment|email|e-mail|phone|telefon|call us|address|adress/.test(hay));
-  const hasTrustSignals = seen(/review|testimonial|rated|rating|certified|accredit|award|years of experience|trusted|guarantee|recension|omdöme|anmeldelse|opinie|certyfik/.test(hay));
+  const hasFaqSignals = /\bfaq\b|frequently asked|vanliga frågor|ofte stillede|często zadawane/.test(hay) || headings.some((h) => h.trim().endsWith("?"));
+  const hasContactSignals = /contact|kontakt|book|boka|appointment|email|e-mail|phone|telefon|call us|address|adress/.test(hay);
+  const hasTrustSignals = /review|testimonial|rated|rating|certified|accredit|award|years of experience|trusted|guarantee|recension|omdöme|anmeldelse|opinie|certyfik/.test(hay);
 
   return {
     signals: { title, metaDescription, h1, headings, hasFaqSignals, hasContactSignals, hasTrustSignals },
     text: fullText.slice(0, 3500),
   };
+}
+
+/** The title, meta description and H1 gaps that can be reported, strongest first (same order as their score weight). */
+export const OBSERVED_PAGE_GAPS = ["title", "metaDescription", "h1"] as const;
+export type ObservedPageGap = (typeof OBSERVED_PAGE_GAPS)[number];
+
+/**
+ * Gaps in a page that a standards-based parser (`inspectTechnicalPage`) read completely. Anything unknown stays
+ * out: an incomplete read reports none, and an H1 that exists without text (it may hold an image) or a page with no
+ * visible text (probably built in the browser) is not an H1 gap. `visibleText` is the `text` from `extractAuditSignals`.
+ */
+export function observedPageGaps(
+  observation: Pick<TechnicalPageObservation, "complete" | "title" | "descriptions" | "headings">,
+  visibleText: string,
+): ObservedPageGap[] {
+  if (!observation.complete) return [];
+  const gaps: ObservedPageGap[] = [];
+  if (!observation.title.trim()) gaps.push("title");
+  if (!observation.descriptions.some((description) => description.trim())) gaps.push("metaDescription");
+  if (observation.headings.length === 0 && visibleText.trim()) gaps.push("h1");
+  return gaps;
 }
 
 type FallbackLanguage = "en" | "pl" | "sv" | "da";
@@ -322,40 +281,50 @@ function fallbackLanguage(raw: unknown): FallbackLanguage {
 }
 
 /** Observation and suggested change for one empty extracted field; both say to check the rendered page first. */
-const FIELD_GAPS: Record<"title" | "metaDescription" | "h1", Record<FallbackLanguage, readonly [string, string]>> = {
+const FIELD_GAPS: Record<ObservedPageGap, Record<FallbackLanguage, readonly [string, string]>> = {
   title: {
-    en: ["The page HTML we read has no title text.", "Check the title on the rendered page. If it really is missing, add a specific title that names the business and its main service."],
-    pl: ["W przeczytanym kodzie HTML tej strony nie ma tekstu tytułu.", "Sprawdź tytuł na wyrenderowanej stronie. Jeśli rzeczywiście go brakuje, dodaj konkretny tytuł z nazwą firmy i główną usługą."],
-    sv: ["HTML-koden vi läste för sidan innehåller ingen titeltext.", "Kontrollera titeln på den renderade sidan. Om den verkligen saknas, lägg till en specifik titel som nämner verksamheten och huvudtjänsten."],
-    da: ["Den HTML-kode, vi læste for siden, indeholder ingen titeltekst.", "Kontrollér titlen på den gengivne side. Hvis den virkelig mangler, så tilføj en specifik titel, der nævner virksomheden og hovedydelsen."],
+    en: ["The page HTML we read has no title text.", "Check the title on the rendered page. If it really is missing, add a title that tells visitors and search engines what this page is about."],
+    pl: ["W przeczytanym kodzie HTML tej strony nie ma tekstu tytułu.", "Sprawdź tytuł na wyrenderowanej stronie. Jeśli rzeczywiście go brakuje, dodaj tytuł, który mówi odwiedzającym i wyszukiwarkom, o czym jest ta strona."],
+    sv: ["HTML-koden vi läste för sidan innehåller ingen titeltext.", "Kontrollera titeln på den renderade sidan. Om den verkligen saknas, lägg till en titel som berättar för besökare och sökmotorer vad sidan handlar om."],
+    da: ["Den HTML-kode, vi læste for siden, indeholder ingen titeltekst.", "Kontrollér titlen på den gengivne side. Hvis den virkelig mangler, så tilføj en titel, der fortæller besøgende og søgemaskiner, hvad siden handler om."],
   },
   metaDescription: {
-    en: ["The page HTML we read has no meta description text.", "Check the meta description on the rendered page. If it really is missing, add a concise one (under 160 characters) that says what the page offers."],
-    pl: ["W przeczytanym kodzie HTML tej strony nie ma tekstu meta opisu.", "Sprawdź meta opis na wyrenderowanej stronie. Jeśli rzeczywiście go brakuje, dodaj zwięzły opis (do 160 znaków), który mówi, co oferuje strona."],
-    sv: ["HTML-koden vi läste för sidan innehåller ingen metabeskrivning.", "Kontrollera metabeskrivningen på den renderade sidan. Om den verkligen saknas, lägg till en kortfattad (under 160 tecken) som säger vad sidan erbjuder."],
-    da: ["Den HTML-kode, vi læste for siden, indeholder ingen metabeskrivelse.", "Kontrollér metabeskrivelsen på den gengivne side. Hvis den virkelig mangler, så tilføj en kortfattet (under 160 tegn), der siger, hvad siden tilbyder."],
+    en: ["The page HTML we read has no meta description text.", "Check the meta description on the rendered page. If it really is missing, add a short description that summarizes what this page is for."],
+    pl: ["W przeczytanym kodzie HTML tej strony nie ma tekstu meta opisu.", "Sprawdź meta opis na wyrenderowanej stronie. Jeśli rzeczywiście go brakuje, dodaj krótki opis, który podsumowuje, do czego służy ta strona."],
+    sv: ["HTML-koden vi läste för sidan innehåller ingen metabeskrivning.", "Kontrollera metabeskrivningen på den renderade sidan. Om den verkligen saknas, lägg till en kort beskrivning som sammanfattar vad sidan är till för."],
+    da: ["Den HTML-kode, vi læste for siden, indeholder ingen metabeskrivelse.", "Kontrollér metabeskrivelsen på den gengivne side. Hvis den virkelig mangler, så tilføj en kort beskrivelse, der opsummerer, hvad siden er til for."],
   },
   h1: {
-    en: ["The page HTML we read has no H1 heading text.", "Check the rendered page for a main heading. If it really is missing, add one H1 that names the business and its main service."],
-    pl: ["W przeczytanym kodzie HTML tej strony nie ma tekstu nagłówka H1.", "Sprawdź na wyrenderowanej stronie, czy jest nagłówek główny. Jeśli rzeczywiście go brakuje, dodaj jeden nagłówek H1 z nazwą firmy i główną usługą."],
-    sv: ["HTML-koden vi läste för sidan innehåller ingen H1-rubrik med text.", "Kontrollera om den renderade sidan har en huvudrubrik. Om den verkligen saknas, lägg till en H1 som nämner verksamheten och huvudtjänsten."],
-    da: ["Den HTML-kode, vi læste for siden, indeholder ingen H1-overskrift med tekst.", "Kontrollér, om den gengivne side har en hovedoverskrift. Hvis den virkelig mangler, så tilføj én H1, der nævner virksomheden og hovedydelsen."],
+    en: ["The page HTML we read has no H1 heading text.", "Check the rendered page for a main heading. If it really is missing, add one H1 that says what this page is about."],
+    pl: ["W przeczytanym kodzie HTML tej strony nie ma tekstu nagłówka H1.", "Sprawdź na wyrenderowanej stronie, czy jest nagłówek główny. Jeśli rzeczywiście go brakuje, dodaj jeden nagłówek H1, który mówi, o czym jest ta strona."],
+    sv: ["HTML-koden vi läste för sidan innehåller ingen H1-rubrik med text.", "Kontrollera om den renderade sidan har en huvudrubrik. Om den verkligen saknas, lägg till en H1 som säger vad sidan handlar om."],
+    da: ["Den HTML-kode, vi læste for siden, indeholder ingen H1-overskrift med tekst.", "Kontrollér, om den gengivne side har en hovedoverskrift. Hvis den virkelig mangler, så tilføj én H1, der siger, hvad siden handler om."],
   },
 };
 
 /**
- * Conservative deterministic audit from signals — used when the AI call fails. Only an empty extracted field
- * (`""`, never `undefined`) on a verified scanned page becomes a page-level observation and suggested change.
+ * Conservative deterministic audit from signals — used when the AI call fails. Scores come from the approximate
+ * signals. Findings come only from `observedGaps` (see `observedPageGaps`) and only for a verified scanned page; each
+ * one is an observation plus a suggested change, and topIssues, quickWins and recommendedActions all list those same
+ * pairs, strongest first. Without observed gaps they are empty.
  */
 export function deterministicFallbackAudit(
   signals: PublicAuditSignals,
-  ctx: { id: string; url: string; normalizedUrl: string; auditedAt: string; scannedPageUrl?: string; language?: string },
+  ctx: {
+    id: string;
+    url: string;
+    normalizedUrl: string;
+    auditedAt: string;
+    scannedPageUrl?: string;
+    language?: string;
+    observedGaps?: readonly ObservedPageGap[];
+  },
 ): PublicAiVisibilityAudit {
-  const { scannedPageUrl, language, ...identity } = ctx;
-  const gapField = isCleanPageUrl(scannedPageUrl)
-    ? (["title", "metaDescription", "h1"] as const).find((field) => signals[field] === "")
-    : undefined;
-  const [gapObservation, gapRecommendation] = gapField ? FIELD_GAPS[gapField][fallbackLanguage(language)] : [];
+  const { scannedPageUrl, language, observedGaps, ...identity } = ctx;
+  const gaps = isCleanPageUrl(scannedPageUrl)
+    ? OBSERVED_PAGE_GAPS.filter((gap) => observedGaps?.includes(gap)).map((gap) => FIELD_GAPS[gap][fallbackLanguage(language)])
+    : [];
+  const [gapObservation, gapRecommendation] = gaps[0] ?? [];
   const has = (b?: boolean) => (b ? 1 : 0);
   const headingCount = signals.headings?.length ?? 0;
   const base = (...parts: number[]) => clamp(parts.reduce((a, b) => a + b, 0));
@@ -375,7 +344,7 @@ export function deterministicFallbackAudit(
     trustSignals: cat(base(signals.hasTrustSignals ? 50 : 15), "Based on visible reviews, credentials or guarantees."),
     searchStructure: {
       ...cat(base(signals.title ? 25 : 0, signals.metaDescription ? 25 : 0, signals.h1 ? 20 : 0), gapObservation ?? "Based on title, meta description and heading structure."),
-      suggestions: gapRecommendation ? [gapRecommendation] : [],
+      suggestions: gaps.map(([, recommendation]) => recommendation),
     },
     contentDepth: cat(base(Math.min(60, headingCount * 8)), "Based on the amount of structured content on the homepage."),
     technicalBasics: cat(base(signals.title ? 35 : 0, signals.metaDescription ? 35 : 0), "Based on basic on-page elements being present."),
@@ -387,24 +356,9 @@ export function deterministicFallbackAudit(
     overall,
     status: publicAuditStatus(overall),
     categories,
-    // Only a measured empty field or absence is reported; unknown (undefined) says nothing.
-    topIssues: [
-      signals.metaDescription === "" ? "No meta description found." : "",
-      signals.h1 === "" ? "No clear H1 heading found." : "",
-      signals.hasFaqSignals === false ? "No FAQ-style content detected." : "",
-      signals.hasTrustSignals === false ? "No visible trust signals detected." : "",
-    ].filter(Boolean).slice(0, 5),
-    quickWins: [
-      signals.title === "" ? "Add a specific title that names your business and main service." : "",
-      signals.h1 === "" ? "Add a clear H1 that names your business and main service." : "",
-      signals.metaDescription === "" ? "Write a concise meta description (under 160 characters)." : "",
-      signals.hasFaqSignals === false ? "Add an FAQ section answering common customer questions." : "",
-    ].filter(Boolean).slice(0, 5),
-    recommendedActions: [
-      "Clarify who you are, what you offer and where you operate.",
-      "Add trust signals such as reviews, credentials or guarantees.",
-      "Create focused pages and FAQs that answer real customer questions.",
-    ].slice(0, 5),
+    topIssues: gaps.map(([observation]) => observation),
+    quickWins: gaps.map(([, recommendation]) => recommendation),
+    recommendedActions: gaps.map(([, recommendation]) => recommendation),
     summary: "We read your homepage but couldn’t complete the full AI analysis, so this is an approximate readiness estimate based on the page structure.",
     disclaimer: PUBLIC_AUDIT_DISCLAIMER,
     extractedSignals: signals,

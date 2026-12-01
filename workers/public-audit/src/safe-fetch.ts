@@ -6,7 +6,7 @@ export const TIMEOUT_MS = 8_000;
 
 export type SafeFetchResult =
   // finalUrl is the page that actually answered, after redirects: origin + path only (no query, fragment or credentials).
-  | { ok: true; contentType: string; body: string; finalUrl: string }
+  | { ok: true; status: number; contentType: string; body: string; finalUrl: string }
   | {
       ok: false;
       reason: "blocked" | "timeout" | "network" | "too_many_redirects" | "http_error" | "too_large";
@@ -161,14 +161,26 @@ export async function safeFetch(
         current = new URL(location, current).toString();
         continue;
       }
-      if (!response.ok) return { ok: false, reason: "http_error" };
+      if (
+        !response.ok ||
+        [204, 205, 206, 226].includes(response.status) ||
+        response.headers.has("content-range")
+      ) {
+        return { ok: false, reason: "http_error" };
+      }
       const contentType = response.headers.get("content-type") ?? "";
       if (!/^(text\/html|application\/xhtml\+xml)\b/i.test(contentType)) {
         return { ok: false, reason: "blocked" };
       }
       const body = await readCapped(response, MAX_BYTES);
       if (body === undefined) return { ok: false, reason: "too_large" };
-      return { ok: true, contentType, body, finalUrl: normalizeAuditUrl(current) };
+      return {
+        ok: true,
+        status: response.status,
+        contentType,
+        body,
+        finalUrl: normalizeAuditUrl(current),
+      };
     }
     return { ok: false, reason: "too_many_redirects" };
   } catch (error) {
