@@ -77,7 +77,7 @@ export function siteHost(value: string | undefined): string {
   return site ? new URL(site).host.replace(/^www\./, "") : "";
 }
 
-function validObservedAt(value: unknown): value is string {
+export function validObservedAt(value: unknown): value is string {
   return (
     typeof value === "string" &&
     /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(value) &&
@@ -130,7 +130,7 @@ export function selectFirstAction(audit: PublicAiVisibilityAudit): AuditFirstAct
 }
 
 /** Only an action whose page came from a verified scan may travel through the browser handoff. */
-function isVerifiedAction(value: unknown): value is AuditFirstAction {
+export function isVerifiedAction(value: unknown): value is AuditFirstAction {
   return isAction(value) && (value as { pageVerified?: unknown }).pageVerified === true;
 }
 
