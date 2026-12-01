@@ -113,11 +113,11 @@ describe("fallback audit to first action", () => {
       expect(prompt).toContain("rendered page");
       expect(audit.topIssues).toEqual([explanation]);
       expect(audit.quickWins).toEqual(suggestions);
-      expect(audit.recommendedActions).toEqual(suggestions);
+      expect(audit.recommendedActions).toEqual([]);
     });
   }
 
-  it("lists every observed gap in the same order in all three lists, strongest first", () => {
+  it("lists every observed gap in the same order in topIssues and quickWins, strongest first", () => {
     const { gaps, audit, first, prompt } = run(page("", "<p>Welcome.</p>"), "English");
     const { explanation, suggestions } = audit.categories.searchStructure;
     expect(gaps).toEqual(["title", "metaDescription", "h1"]);
@@ -125,7 +125,7 @@ describe("fallback audit to first action", () => {
     expect(audit.topIssues[0]).toBe(explanation);
     expect(new Set(audit.topIssues).size).toBe(3);
     expect(audit.quickWins).toEqual(suggestions);
-    expect(audit.recommendedActions).toEqual(suggestions);
+    expect(audit.recommendedActions).toEqual([]);
     expect(first).toMatchObject({ category: "searchStructure", url: PAGE, pageVerified: true });
     expect(prompt).toContain(audit.topIssues[0]);
     expect(prompt).toContain(suggestions[0]);
@@ -233,7 +233,8 @@ describe("fallback audit to first action", () => {
       for (const language of [name, name.toLowerCase(), code, `${code}-XX`]) {
         const { audit, prompt } = run(html, language);
         expect(prompt, language).toContain(text);
-        for (const list of listsOf(audit)) expect(list, language).toHaveLength(1);
+        for (const list of [audit.topIssues, audit.quickWins]) expect(list, language).toHaveLength(1);
+        expect(audit.recommendedActions, language).toEqual([]);
         expect(audit.topIssues[0], language).toBe(audit.categories.searchStructure.explanation);
         lists.add(JSON.stringify(listsOf(audit)));
       }
@@ -243,6 +244,23 @@ describe("fallback audit to first action", () => {
     expect(JSON.stringify(listsOf(run(html, "klingon").audit))).toBe(english);
     expect(JSON.stringify(listsOf(run(html).audit))).toBe(english);
     expect(run(html, "pl-PL").prompt).toBe(run(html, "Polish").prompt);
+  });
+
+  it("summarizes the scanned page as an approximate estimate in the requested language", () => {
+    const html = page("<title>Acme</title>");
+    const summaries = new Map<string, string>();
+    for (const [language, code] of [["English", "en"], ["Polish", "pl"], ["Swedish", "sv"], ["Danish", "da"]]) {
+      for (const variant of [language, `${code}-XX`]) {
+        const { summary } = run(html, variant).audit;
+        expect(summary, variant).not.toMatch(/homepage|your/i);
+        expect(summaries.get(code) ?? summary, variant).toBe(summary);
+        summaries.set(code, summary);
+      }
+    }
+    expect(summaries.get("en")).toContain("approximate");
+    expect(new Set(summaries.values()).size).toBe(4);
+    expect(run(html, "klingon").audit.summary).toBe(summaries.get("en"));
+    expect(run(html, "Polish", null).audit.summary).toBe(summaries.get("pl"));
   });
 
   it("keeps the score and report shape the same whatever the findings or language", () => {

@@ -218,7 +218,9 @@ export function isCleanPageUrl(raw: unknown): raw is string {
  * a missing field is "" here, so it must never be reported as a finding. Findings come from `observedPageGaps`.
  */
 export function extractAuditSignals(html: string): { signals: PublicAuditSignals; text: string } {
-  const source = html.slice(0, 500_000);
+  const source = html.slice(0, 500_000)
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, " ")
+    .replace(/<(script|style|noscript|template)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, " ");
   const first = (re: RegExp) => stripTags(source.match(re)?.[1] ?? "");
   const title = first(/<title[^>]*>([\s\S]*?)<\/title>/i).slice(0, 200);
   const metaTag = source.match(/<meta\b(?=[^>]*\bname\s*=\s*["']?description\b)[^>]*>/i)?.[0] ?? "";
@@ -234,8 +236,8 @@ export function extractAuditSignals(html: string): { signals: PublicAuditSignals
   }
 
   // Text outside head, scripts and styles; an empty result means the page is probably built in the browser.
-  const fullText = stripTags(source.replace(/<(head|script|style|noscript|template)\b[\s\S]*?<\/\1\s*>/gi, " "));
-  const hay = `${headings.join(" ")} ${fullText}`.toLowerCase();
+  const text = stripTags(source.replace(/<head\b[^>]*>[\s\S]*?<\/head\s*>/gi, " ")).slice(0, 3500);
+  const hay = `${headings.join(" ")} ${text}`.toLowerCase();
 
   const hasFaqSignals = /\bfaq\b|frequently asked|vanliga frågor|ofte stillede|często zadawane/.test(hay) || headings.some((h) => h.trim().endsWith("?"));
   const hasContactSignals = /contact|kontakt|book|boka|appointment|email|e-mail|phone|telefon|call us|address|adress/.test(hay);
@@ -243,7 +245,7 @@ export function extractAuditSignals(html: string): { signals: PublicAuditSignals
 
   return {
     signals: { title, metaDescription, h1, headings, hasFaqSignals, hasContactSignals, hasTrustSignals },
-    text: fullText.slice(0, 3500),
+    text,
   };
 }
 
@@ -302,11 +304,19 @@ const FIELD_GAPS: Record<ObservedPageGap, Record<FallbackLanguage, readonly [str
   },
 };
 
+const FALLBACK_SUMMARY: Record<FallbackLanguage, string> = {
+  en: "A full AI analysis isn’t available, so this is an approximate readiness estimate for the scanned page, based on the HTML Milo could read.",
+  pl: "Pełna analiza AI jest niedostępna, więc to przybliżona ocena gotowości zeskanowanej strony, oparta na kodzie HTML, który Milo mógł odczytać.",
+  sv: "En fullständig AI-analys är inte tillgänglig, så detta är en ungefärlig bedömning av den skannade sidans beredskap, baserad på den HTML som Milo kunde läsa.",
+  da: "En fuld AI-analyse er ikke tilgængelig, så dette er et omtrentligt overslag over den scannede sides beredskab, baseret på den HTML, som Milo kunne læse.",
+};
+
 /**
  * Conservative deterministic audit from signals — used when the AI call fails. Scores come from the approximate
  * signals. Findings come only from `observedGaps` (see `observedPageGaps`) and only for a verified scanned page; each
- * one is an observation plus a suggested change, and topIssues, quickWins and recommendedActions all list those same
- * pairs, strongest first. Without observed gaps they are empty.
+ * one is an observation plus a suggested change; topIssues and quickWins list those same pairs, strongest first, and
+ * searchStructure carries them too. recommendedActions stays empty: this fallback has no independent broader advice,
+ * and the results page shows it next to quickWins. Without observed gaps the lists are empty.
  */
 export function deterministicFallbackAudit(
   signals: PublicAuditSignals,
@@ -321,11 +331,11 @@ export function deterministicFallbackAudit(
   },
 ): PublicAiVisibilityAudit {
   const { scannedPageUrl, language, observedGaps, ...identity } = ctx;
+  const lang = fallbackLanguage(language);
   const gaps = isCleanPageUrl(scannedPageUrl)
-    ? OBSERVED_PAGE_GAPS.filter((gap) => observedGaps?.includes(gap)).map((gap) => FIELD_GAPS[gap][fallbackLanguage(language)])
+    ? OBSERVED_PAGE_GAPS.filter((gap) => observedGaps?.includes(gap)).map((gap) => FIELD_GAPS[gap][lang])
     : [];
-  const [gapObservation, gapRecommendation] = gaps[0] ?? [];
-  const has = (b?: boolean) => (b ? 1 : 0);
+  const [gapObservation] = gaps[0] ?? [];
   const headingCount = signals.headings?.length ?? 0;
   const base = (...parts: number[]) => clamp(parts.reduce((a, b) => a + b, 0));
 
@@ -358,8 +368,8 @@ export function deterministicFallbackAudit(
     categories,
     topIssues: gaps.map(([observation]) => observation),
     quickWins: gaps.map(([, recommendation]) => recommendation),
-    recommendedActions: gaps.map(([, recommendation]) => recommendation),
-    summary: "We read your homepage but couldn’t complete the full AI analysis, so this is an approximate readiness estimate based on the page structure.",
+    recommendedActions: [],
+    summary: FALLBACK_SUMMARY[lang],
     disclaimer: PUBLIC_AUDIT_DISCLAIMER,
     extractedSignals: signals,
     ...(isCleanPageUrl(scannedPageUrl) ? { scannedPageUrl } : {}),
