@@ -21,7 +21,11 @@ import {
 } from "./technical-findings";
 
 /** Findings that need a "was this intended?" check before any change. */
-const INVESTIGATE: readonly TechnicalFindingCode[] = ["http_error", "multiple_canonicals", "noindex"];
+const INVESTIGATE: readonly TechnicalFindingCode[] = [
+  "http_error",
+  "multiple_canonicals",
+  "noindex",
+];
 const NOINDEX = /(?:^|[\s,:])(?:noindex|none)(?:$|[\s,])/i;
 
 /** The observation as the crawl or a saved evidence snapshot records it; optional where a snapshot omits it. */
@@ -42,14 +46,18 @@ export interface TechnicalPromptObservation {
 
 /**
  * Origin plus path of a public http(s) page: no credentials, query or fragment. Global IP literals (v4 and v6)
- * and dotted hostnames pass; local, private, internal and single-label hosts do not.
+ * and dotted hostnames pass; local, private, internal and single-label hosts do not. One canonical form
+ * (`auditWebsiteParam`) for every host, so a bare root has no trailing slash.
  */
 function publicPageUrl(raw: unknown): string | null {
   if (typeof raw !== "string" || !/^https?:\/\//i.test(raw) || !isSafePublicUrl(raw)) return null;
-  const u = new URL(raw.trim());
-  if (hostCategory(u.hostname) === "global") return `${u.protocol}//${u.host}${u.pathname}`;
-  if (!u.hostname.includes(".") || /\.(?:local|localhost|internal|lan)\.?$/i.test(u.hostname)) return null;
-  return auditWebsiteParam(raw);
+  const host = new URL(raw.trim()).hostname;
+  if (
+    hostCategory(host) !== "global" &&
+    (!host.includes(".") || /\.(?:local|localhost|internal|lan)\.?$/i.test(host))
+  )
+    return null;
+  return auditWebsiteParam(raw) ?? null;
 }
 
 /** Quoted audit wording stays verbatim, minus non-public links, query, fragment or credentials and email addresses. */
@@ -88,7 +96,11 @@ function assemble(
 
 /** Null unless the action carries a verified scanned page; recorded-only (legacy) addresses never qualify. */
 export function auditFixPrompt(action: AuditFirstAction, language?: string): string | null {
-  if (!isVerifiedAction(action) || !isCleanPageUrl(action.url) || publicPageUrl(action.url) !== action.url)
+  if (
+    !isVerifiedAction(action) ||
+    !isCleanPageUrl(action.url) ||
+    publicPageUrl(action.url) !== action.url
+  )
     return null;
   const lang = seoFixLanguage(language);
   const c = seoFixCopy[lang];

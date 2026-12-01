@@ -81,9 +81,7 @@ export function TechnicalFindingActions({
             </Button>
           )}
           <SeoFixPrompt
-            prompt={
-              page.observation ? technicalFixPrompt(code, page.observation, language) : null
-            }
+            prompt={page.observation ? technicalFixPrompt(code, page.observation, language) : null}
             language={language}
           />
         </div>
