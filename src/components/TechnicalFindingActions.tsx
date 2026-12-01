@@ -1,9 +1,8 @@
 import { useRef, useState } from "react";
 import { Link } from "@tanstack/react-router";
-import { useT } from "@/i18n";
+import { useAppLanguage, useT } from "@/i18n";
 import { Button } from "./ui/button";
 import { SeoFixPrompt } from "./SeoFixPrompt";
-import { seoFixLanguageFromT } from "@/i18n/seo-fix-prompt";
 import { technicalFixPrompt } from "@/lib/seo-fix-prompt";
 import { technicalFindings, type TechnicalFindingCode } from "@/lib/technical-findings";
 import type { CrawlPage } from "@/lib/technical-crawl";
@@ -31,7 +30,7 @@ export function TechnicalFindingActions({
   const [removed, setRemoved] = useState(false);
   const [created, setCreated] = useState<Partial<Record<TechnicalFindingCode, string>>>({});
   const findings = technicalFindings(page);
-  const language = seoFixLanguageFromT(t);
+  const language = useAppLanguage();
   async function capture(code: TechnicalFindingCode) {
     if (lock.current) return;
     lock.current = true;

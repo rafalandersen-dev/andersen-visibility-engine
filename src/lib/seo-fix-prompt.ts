@@ -5,7 +5,9 @@
  * deploying anything. It never claims a ranking or a live measurement.
  */
 import { seoFixCopy, seoFixLanguage, type SeoFixLanguage } from "../i18n/seo-fix-prompt";
+import { translate } from "../i18n/translate";
 import { isCleanPageUrl } from "./public-audit";
+import { hostCategory, isSafePublicUrl } from "./safe-fetch";
 import {
   auditWebsiteParam,
   isVerifiedAction,
@@ -38,29 +40,27 @@ export interface TechnicalPromptObservation {
   structuredData?: readonly { state: string; complete: boolean }[];
 }
 
-/** Origin plus path of a public http(s) page: no credentials, query or fragment, and no local or private host. */
+/**
+ * Origin plus path of a public http(s) page: no credentials, query or fragment. Global IP literals (v4 and v6)
+ * and dotted hostnames pass; local, private, internal and single-label hosts do not.
+ */
 function publicPageUrl(raw: unknown): string | null {
-  if (typeof raw !== "string" || !/^https?:\/\//i.test(raw)) return null;
-  const clean = auditWebsiteParam(raw);
-  if (!clean) return null;
-  const host = new URL(clean).hostname;
-  if (
-    !host.includes(".") ||
-    host.includes(":") ||
-    /^[\d.]+$/.test(host) ||
-    /\.(?:local|localhost|internal|lan)$/.test(host)
-  )
-    return null;
-  return clean;
+  if (typeof raw !== "string" || !/^https?:\/\//i.test(raw) || !isSafePublicUrl(raw)) return null;
+  const u = new URL(raw.trim());
+  if (hostCategory(u.hostname) === "global") return `${u.protocol}//${u.host}${u.pathname}`;
+  if (!u.hostname.includes(".") || /\.(?:local|localhost|internal|lan)\.?$/i.test(u.hostname)) return null;
+  return auditWebsiteParam(raw);
 }
 
-/** Quoted audit wording stays verbatim, minus links carrying a query, fragment or credentials and email addresses. */
+/** Quoted audit wording stays verbatim, minus non-public links, query, fragment or credentials and email addresses. */
 function quote(text: string): string {
   return JSON.stringify(
     text
-      .replace(/https?:\/\/[^\s"'<>]+/gi, (link) =>
-        /[?#@]/.test(link) ? (auditWebsiteParam(link) ?? "[link]") : link,
-      )
+      .replace(/https?:\/\/[^\s"'<>]+/gi, (link) => {
+        const core = link.replace(/[.,;:!?)]+$/, "");
+        const clean = publicPageUrl(core);
+        return (clean ? (/[?#@]/.test(core) ? clean : core) : "[link]") + link.slice(core.length);
+      })
       .replace(/[^\s@<>"']+@[^\s@<>"']+\.[^\s@<>"']+/g, "[email]"),
   );
 }
@@ -92,12 +92,14 @@ export function auditFixPrompt(action: AuditFirstAction, language?: string): str
     return null;
   const lang = seoFixLanguage(language);
   const c = seoFixCopy[lang];
+  const areaKey = `publicAudit.cat.${action.category}`;
+  const area = translate(lang, areaKey);
   return assemble(
     lang,
     [
       `${c.page}: ${action.url}`,
       `${c.observedAt}: ${action.observedAt}`,
-      `${c.area}: ${action.category}`,
+      ...(area && area !== areaKey ? [`${c.area}: ${area}`] : []),
       `${c.observed} ${c.quoted}: ${quote(action.observation)}`,
       `${c.suggested} ${c.quoted}: ${quote(action.recommendation)}`,
     ],
@@ -161,12 +163,14 @@ export function technicalFixPrompt(
   if (code === "multiple_h1") facts.push(`${c.facts.h1}: ${count(o.headingCount, o.headings)}`);
   if (code === "multiple_canonicals")
     facts.push(`${c.facts.canonical}: ${count(o.canonicalCount, o.canonicals)}`);
-  if (code === "invalid_jsonld") facts.push(`${c.facts.invalidJson}: ${invalidBlocks(o)}`);
+  // A saved receipt may project a single item, so these two report a lower bound, never a page total.
+  if (code === "invalid_jsonld")
+    facts.push(`${c.facts.invalidJson}: ${c.facts.atLeast} ${invalidBlocks(o)}`);
   if (code === "noindex") {
     const hits = noindexDirectives(o);
     const sources = [...new Set(hits.map((r) => r.source).filter((s) => /^[\w.-]{1,32}$/.test(s)))];
     facts.push(
-      `${c.facts.robots}: ${hits.length}${sources.length ? ` (${c.facts.source}: ${sources.join(", ")})` : ""}`,
+      `${c.facts.robots}: ${c.facts.atLeast} ${hits.length}${sources.length ? ` (${c.facts.source}: ${sources.join(", ")})` : ""}`,
     );
   }
   return assemble(
@@ -174,8 +178,7 @@ export function technicalFixPrompt(
     [
       `${c.page}: ${url}`,
       `${c.observedAt}: ${o.observedAt}`,
-      `${c.finding}: ${code}`,
-      `${c.suggested}: ${technicalFindingLabels[lang][code]}`,
+      `${c.finding}: ${technicalFindingLabels[lang][code]}`,
       `${c.evidence}: ${facts.join("; ")}`,
     ],
     c.verifyTechnical[code],

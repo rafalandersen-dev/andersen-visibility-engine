@@ -1,10 +1,6 @@
 import { describe, expect, it } from "vitest";
-import {
-  seoFixCopy,
-  seoFixLanguage,
-  seoFixLanguageFromT,
-  seoFixLanguages,
-} from "../i18n/seo-fix-prompt";
+import { seoFixCopy, seoFixLanguage, seoFixLanguages } from "../i18n/seo-fix-prompt";
+import { translate } from "../i18n/translate";
 import { PUBLIC_AUDIT_CATEGORY_KEYS } from "./public-audit";
 import type { AuditFirstAction } from "./public-audit-handoff";
 import { auditFixPrompt, technicalFixPrompt, type TechnicalPromptObservation } from "./seo-fix-prompt";
@@ -60,8 +56,45 @@ describe("audit fix prompt", () => {
     expect(prompt).toContain('"Write a specific title."');
     expect(prompt).toContain(seoFixCopy.en.verifyAudit.searchStructure);
     expect(prompt).toContain("not a live ranking");
-    expect(prompt).toContain("Do not deploy, publish or commit");
+    expect(prompt).toContain("Do not publish, deploy or commit anything live");
+    expect(prompt).toContain("website builder with access to my project");
+    expect(prompt).toContain("exact change to paste");
     expect(prompt).not.toContain("noindex");
+  });
+
+  it("shows the translated audit area, never the raw category code", () => {
+    for (const lang of seoFixLanguages) {
+      const prompt = auditFixPrompt(action, lang)!;
+      const label = translate(lang, "publicAudit.cat.searchStructure");
+      expect(label, lang).not.toBe("publicAudit.cat.searchStructure");
+      expect(prompt).toContain(`${seoFixCopy[lang].area}: ${label}`);
+      expect(prompt).not.toContain("searchStructure");
+    }
+  });
+
+  it("keeps clean public IP addresses, including IPv6, and refuses private ones", () => {
+    expect(auditFixPrompt({ ...action, url: "https://93.184.216.34/shop" }, "en")).toContain(
+      "Page: https://93.184.216.34/shop\n",
+    );
+    expect(auditFixPrompt({ ...action, url: "https://[2606:2800:220:1::1]/shop" }, "en")).toContain(
+      "Page: https://[2606:2800:220:1::1]/shop\n",
+    );
+    for (const url of ["https://[::1]/shop", "https://[fd00::1]/shop", "https://10.0.0.1/shop", "https://127.0.0.1/shop"])
+      expect(auditFixPrompt({ ...action, url }, "en"), url).toBeNull();
+  });
+
+  it("drops links to private hosts from quoted wording", () => {
+    const prompt = auditFixPrompt(
+      {
+        ...action,
+        observation:
+          "See http://localhost:3000/a, https://intranet/x, https://10.0.0.5/y and https://[2606:2800:220:1::1]/z?q=1 (https://example.com/ok).",
+      },
+      "en",
+    )!;
+    expect(prompt).toContain(
+      '"See [link], [link], [link] and https://[2606:2800:220:1::1]/z (https://example.com/ok)."',
+    );
   });
 
   it("has a different verification for every audit category", () => {
@@ -125,8 +158,8 @@ describe("technical fix prompt", () => {
       for (const lang of seoFixLanguages) {
         const prompt = technicalFixPrompt(code, obs(code), lang)!;
         expect(prompt, `${code}:${lang}`).toContain(`Page: https://example.com/shop\n`.replace("Page", seoFixCopy[lang].page));
-        expect(prompt).toContain(`${seoFixCopy[lang].finding}: ${code}`);
-        expect(prompt).toContain(technicalFindingLabels[lang][code]);
+        expect(prompt).toContain(`${seoFixCopy[lang].finding}: ${technicalFindingLabels[lang][code]}`);
+        if (code.includes("_")) expect(prompt).not.toContain(code);
         expect(prompt).toContain(seoFixCopy[lang].verifyTechnical[code]);
         expect(prompt).toContain("2026-11-30T10:00:00.000Z");
         expect(prompt).not.toMatch(/utm=|session=abc|#top/);
@@ -143,11 +176,26 @@ describe("technical fix prompt", () => {
       "Canonical declarations found: 2",
     );
     expect(technicalFixPrompt("noindex", obs("noindex"), "en")).toContain(
-      "containing noindex or none: 1 (source: header)",
+      "containing noindex or none: at least 1 (source: header)",
     );
     expect(technicalFixPrompt("invalid_jsonld", obs("invalid_jsonld"), "en")).toContain(
-      "Structured-data blocks with invalid JSON: 1",
+      "Structured-data blocks with invalid JSON: at least 1",
     );
+  });
+
+  it("keeps a clean public IPv6 page and refuses private or single-label hosts", () => {
+    expect(
+      technicalFixPrompt("http_error", obs("http_error", { url: "https://[2606:2800:220:1::1]/a?x=1#y" }), "en"),
+    ).toContain("Page: https://[2606:2800:220:1::1]/a\n");
+    for (const url of [
+      "https://[::1]/a",
+      "https://[fe80::1]/a",
+      "https://172.16.0.1/a",
+      "https://intranet/a",
+      "https://printer.local/a",
+      "https://example.com:8443/a",
+    ])
+      expect(technicalFixPrompt("http_error", obs("http_error", { url }), "en"), url).toBeNull();
   });
 
   it("accepts a saved evidence snapshot that holds only counts", () => {
@@ -240,14 +288,21 @@ describe("fix prompt copy", () => {
         expect(seoFixCopy[lang].verifyTechnical[code]).not.toBe(seoFixCopy.en.verifyTechnical[code]);
   });
 
-  it("normalises the language and recovers it from translated finding labels", () => {
+  it("normalises the language", () => {
     expect(seoFixLanguage("DA-dk")).toBe("da");
     expect(seoFixLanguage(undefined)).toBe("en");
     expect(seoFixLanguage("constructor")).toBe("en");
-    for (const lang of seoFixLanguages)
-      expect(
-        seoFixLanguageFromT((key) => technicalFindingLabels[lang][key.replace("crawl.finding_", "") as TechnicalFindingCode]),
-      ).toBe(lang);
-    expect(seoFixLanguageFromT((key) => key)).toBe("en");
+  });
+
+  it("lets a website builder prepare a reviewable draft or an exact change in every language", () => {
+    for (const lang of seoFixLanguages) {
+      const c = seoFixCopy[lang];
+      if (lang !== "en") {
+        expect(c.task, lang).not.toBe(seoFixCopy.en.task);
+        expect(c.rules.at(-1), lang).not.toBe(seoFixCopy.en.rules.at(-1));
+      }
+      expect(c.task.length, lang).toBeGreaterThan(200);
+      expect(c.facts.atLeast.trim(), lang).not.toBe("");
+    }
   });
 });
