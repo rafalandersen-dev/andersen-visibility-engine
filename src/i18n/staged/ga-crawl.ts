@@ -90,6 +90,12 @@ export const gaCrawl: Readonly<Record<string, string>> = {
   "crawl.select": "Roghnaigh seiceáil",
   "crawl.preparing": "Á hullmhú",
   "crawl.running": "Ar siúl / is féidir leanúint ar aghaidh",
+  "crawl.viewResult": "Féach ar an toradh",
+  "crawl.noPagesInspected": "Níor scrúdaíodh aon leathanach",
+  "crawl.noPagesRobotsHelp":
+    "Níor éirigh le Milo na rialacha in robots.txt a léamh. Bain triail eile as an iniúchadh níos déanaí.",
+  "crawl.transportHelp":
+    "Ní mór seirbhís óstála Milo a chumrú chun nasc slán a dhéanamh le do shuíomh. Déan teagmháil le tacaíocht Milo chun an t-iniúchadh a chumasú.",
   "crawl.completed": "Próiseáil críochnaithe",
   "crawl.cancelled": "Cealaithe",
   "crawl.failed": "Theip uirthi",

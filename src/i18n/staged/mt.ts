@@ -213,7 +213,7 @@ export const MT_STAGED_BATCHES = [
     copy: { ...mtCrawl, ...mtGoogleIndex, ...mtPerformance },
     namespaces: ["crawl", "gindex", "perf"],
     sourceRevision: "ff9b085",
-    sourceHash: "106a19b8ceaf725528ddc9d4de7317d823108425584418d93729346f29c135e6",
+    sourceHash: "831bbcf19632677d04149662a688ea6a5b10945498468ca2130cbaaed74a9c9f",
   },
   {
     name: "measurements",

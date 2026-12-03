@@ -1,3 +1,4 @@
+import { uninspectedRobotsReason } from "./technical-crawl-client";
 import { technicalFindings } from "./technical-findings";
 import { parseTechnicalCrawlState } from "./technical-crawl-state";
 import { TechnicalCrawlAdmissionError } from "./technical-crawl-admission";
@@ -279,4 +280,33 @@ it("persists partial robots refusal as unknown without fetching pages", async ()
   });
   await advanceTechnicalCrawl(saved, fetch, now);
   expect(fetch).not.toHaveBeenCalled();
+});
+
+describe("saved inspections without observed pages", () => {
+  it.each(["network", "transport_unsupported"] as const)(
+    "keeps the recorded reason %s across a saved-state read",
+    async (reason) => {
+      const fetch = vi.fn();
+      const initial = start("", { robots: { state: "unknown", reason } });
+      expect(uninspectedRobotsReason(initial)).toBeUndefined();
+      const finished = await advanceTechnicalCrawl(initial, fetch, now);
+      const saved = parseTechnicalCrawlState(finished, initial.origin);
+      expect(saved.status).toBe("completed");
+      expect(saved.pages).toMatchObject([{ state: "robots_unknown" }]);
+      expect(uninspectedRobotsReason(saved)).toBe(reason);
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+  it("keeps a completed inspection with observed HTML separate", async () => {
+    const initial = start();
+    const finished = await advanceTechnicalCrawl(
+      initial,
+      async (url) => response(url, "<title>Bakery</title>"),
+      now,
+    );
+    const saved = parseTechnicalCrawlState(finished, initial.origin);
+    expect(saved.status).toBe("completed");
+    expect(saved.pages[0].observation?.title).toBe("Bakery");
+    expect(uninspectedRobotsReason(saved)).toBeUndefined();
+  });
 });

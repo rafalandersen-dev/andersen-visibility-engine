@@ -88,6 +88,12 @@ export const bgTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Избери проверка",
   "crawl.preparing": "Подготовка",
   "crawl.running": "В изпълнение / може да се възобнови",
+  "crawl.viewResult": "Виж резултата",
+  "crawl.noPagesInspected": "Няма проверени страници",
+  "crawl.noPagesRobotsHelp":
+    "Milo не успя да прочете правилата в robots.txt. Опитайте отново по-късно.",
+  "crawl.transportHelp":
+    "Хостингът на Milo трябва да бъде настроен за защитена връзка с вашия сайт. Свържете се с поддръжката на Milo, за да активира проверката.",
   "crawl.completed": "Обработката е завършена",
   "crawl.cancelled": "Отменено",
   "crawl.failed": "Неуспешно",

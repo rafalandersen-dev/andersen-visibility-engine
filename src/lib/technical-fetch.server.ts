@@ -10,12 +10,17 @@ export async function fetchTechnicalRobots(
   origin: string,
   admit: CrawlConnectionAdmission,
 ): Promise<RobotsEvidence> {
+  let unsupportedTransport = false;
   const response = await fetchPinnedResource(origin + "/robots.txt", {
     purpose: "robots",
     origin,
     admit,
+    onUnsupportedRobotsTransport: () => {
+      unsupportedTransport = true;
+    },
   });
-  if (!response) return robotsEvidence(null);
+  if (!response)
+    return { state: "unknown", reason: unsupportedTransport ? "transport_unsupported" : "network" };
   if (response.status >= 200 && response.status < 300 && !response.contentAccepted)
     return { state: "unknown", reason: "content_type" };
   if (Object.keys(response.headers).some((key) => key.toLowerCase() === "content-range"))

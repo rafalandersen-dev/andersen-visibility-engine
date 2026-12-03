@@ -35,6 +35,7 @@ const robots = z.discriminatedUnion("state", [
       state: z.literal("unknown"),
       reason: z.enum([
         "network",
+        "transport_unsupported",
         "server",
         "rate_limited",
         "redirect",

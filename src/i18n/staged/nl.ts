@@ -138,7 +138,7 @@ export const NL_STAGED_BATCHES = [
     copy: nlTechnical,
     namespaces: ["crawl", "gindex", "perf"],
     sourceRevision: "3c79c3b",
-    sourceHash: "106a19b8ceaf725528ddc9d4de7317d823108425584418d93729346f29c135e6",
+    sourceHash: "831bbcf19632677d04149662a688ea6a5b10945498468ca2130cbaaed74a9c9f",
   },
   {
     name: "knowledge",

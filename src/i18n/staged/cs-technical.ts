@@ -88,6 +88,12 @@ export const csTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Vybrat kontrolu",
   "crawl.preparing": "Příprava",
   "crawl.running": "Probíhá / lze pokračovat",
+  "crawl.viewResult": "Zobrazit výsledek",
+  "crawl.noPagesInspected": "Nebyly zkontrolovány žádné stránky",
+  "crawl.noPagesRobotsHelp":
+    "Milo nemohlo přečíst pravidla v souboru robots.txt. Zkuste kontrolu zopakovat později.",
+  "crawl.transportHelp":
+    "Pro zabezpečené připojení k vašemu webu je nutné upravit hosting Milo. Obraťte se na podporu Milo, aby kontrolu zprovoznila.",
   "crawl.completed": "Zpracování dokončeno",
   "crawl.cancelled": "Zrušeno",
   "crawl.failed": "Neúspěšné",

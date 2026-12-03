@@ -88,6 +88,12 @@ export const mtCrawl: Readonly<Record<string, string>> = {
   "crawl.select": "Agħżel verifika",
   "crawl.preparing": "Qed titħejja",
   "crawl.running": "Għaddejja / tista’ titkompla",
+  "crawl.viewResult": "Ara r-riżultat",
+  "crawl.noPagesInspected": "Ma ġiet eżaminata l-ebda paġna",
+  "crawl.noPagesRobotsHelp":
+    "Milo ma setax jaqra r-regoli fil-fajl robots.txt. Erġa’ pprova l-ispezzjoni aktar tard.",
+  "crawl.transportHelp":
+    "L-ambjent tal-hosting ta’ Milo jeħtieġ konfigurazzjoni biex jagħmel konnessjoni protetta mas-sit tiegħek. Ikkuntattja lill-appoġġ ta’ Milo biex tiġi attivata l-ispezzjoni.",
   "crawl.completed": "L-ipproċessar tlesta",
   "crawl.cancelled": "Ikkanċellata",
   "crawl.failed": "Falliet",

@@ -87,6 +87,12 @@ export const itTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Seleziona un’ispezione",
   "crawl.preparing": "Preparazione in corso",
   "crawl.running": "In corso / riprendibile",
+  "crawl.viewResult": "Vedi risultato",
+  "crawl.noPagesInspected": "Nessuna pagina ispezionata",
+  "crawl.noPagesRobotsHelp":
+    "Milo non è riuscito a leggere le regole del file robots.txt. Riprova più tardi.",
+  "crawl.transportHelp":
+    "Per stabilire una connessione protetta con il tuo sito occorre configurare l’hosting di Milo. Contatta l’assistenza Milo per attivare l’ispezione.",
   "crawl.completed": "Elaborazione completata",
   "crawl.cancelled": "Annullata",
   "crawl.failed": "Non riuscita",

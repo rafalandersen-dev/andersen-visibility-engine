@@ -88,6 +88,12 @@ export const fiTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Valitse tarkastus",
   "crawl.preparing": "Valmistellaan",
   "crawl.running": "Käynnissä / jatkettavissa",
+  "crawl.viewResult": "Näytä tulos",
+  "crawl.noPagesInspected": "Yhtään sivua ei tarkastettu",
+  "crawl.noPagesRobotsHelp":
+    "Milo ei voinut lukea robots.txt-tiedoston sääntöjä. Yritä tarkastusta myöhemmin uudelleen.",
+  "crawl.transportHelp":
+    "Milon palvelinympäristö on määritettävä tukemaan suojattua yhteyttä sivustoosi. Pyydä Milon tukea ottamaan tarkastus käyttöön.",
   "crawl.completed": "Käsittely valmis",
   "crawl.cancelled": "Peruutettu",
   "crawl.failed": "Epäonnistui",

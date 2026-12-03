@@ -90,6 +90,12 @@ export const esTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Selecciona una inspección",
   "crawl.preparing": "Preparando",
   "crawl.running": "En curso / reanudable",
+  "crawl.viewResult": "Ver resultado",
+  "crawl.noPagesInspected": "No se ha inspeccionado ninguna página",
+  "crawl.noPagesRobotsHelp":
+    "Milo no pudo leer las reglas de robots.txt. Vuelve a intentar la inspección más tarde.",
+  "crawl.transportHelp":
+    "El alojamiento de Milo necesita una configuración que permita una conexión segura con tu sitio. Contacta con el equipo de soporte de Milo para habilitar la inspección.",
   "crawl.completed": "Procesamiento completado",
   "crawl.cancelled": "Cancelada",
   "crawl.failed": "Fallida",

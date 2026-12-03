@@ -89,6 +89,12 @@ export const slTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Izberi pregled",
   "crawl.preparing": "Priprava",
   "crawl.running": "V teku / mogoče nadaljevati",
+  "crawl.viewResult": "Prikaži rezultat",
+  "crawl.noPagesInspected": "Nobena stran ni bila pregledana",
+  "crawl.noPagesRobotsHelp":
+    "Milo ni mogel prebrati pravil v datoteki robots.txt. Pregled ponovite pozneje.",
+  "crawl.transportHelp":
+    "Za varno povezavo z vašim spletnim mestom je treba nastaviti gostovanje za Milo. Za omogočitev pregleda se obrnite na podporo Milo.",
   "crawl.completed": "Obdelava dokončana",
   "crawl.cancelled": "Preklicano",
   "crawl.failed": "Neuspešno",

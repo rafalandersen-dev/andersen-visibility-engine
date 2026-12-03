@@ -89,6 +89,12 @@ export const ptTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Selecionar uma inspeção",
   "crawl.preparing": "A preparar",
   "crawl.running": "Em curso / pode ser retomada",
+  "crawl.viewResult": "Ver resultado",
+  "crawl.noPagesInspected": "Nenhuma página inspecionada",
+  "crawl.noPagesRobotsHelp":
+    "O Milo não conseguiu ler as regras do ficheiro robots.txt. Tente novamente mais tarde.",
+  "crawl.transportHelp":
+    "É necessário configurar o alojamento do Milo para estabelecer uma ligação segura ao seu site. Contacte o suporte do Milo para ativar a inspeção.",
   "crawl.completed": "Processamento concluído",
   "crawl.cancelled": "Cancelada",
   "crawl.failed": "Falhada",

@@ -2,7 +2,7 @@ import { sitemapFilesForPage } from "@/lib/technical-sitemap-membership";
 import { CrawlOwnershipPanel } from "./CrawlOwnershipPanel";
 import { useCrawlOwnership } from "@/lib/use-crawl-ownership";
 import { TechnicalFindingActions } from "./TechnicalFindingActions";
-import { processTechnicalCrawl } from "@/lib/technical-crawl-client";
+import { processTechnicalCrawl, uninspectedRobotsReason } from "@/lib/technical-crawl-client";
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
@@ -109,6 +109,7 @@ function ProjectCrawl({ owner, projectId }: { owner: string; projectId: string }
   }
   const saved = !result.isError ? result.data : null;
   const state = saved?.state;
+  const noPagesReason = saved?.status === "completed" ? uninspectedRobotsReason(state) : undefined;
   const active = saved && ["preparing", "running"].includes(saved.status);
   const existing = history.data?.some((item) => ["preparing", "running"].includes(item.status));
   return (
@@ -189,7 +190,9 @@ function ProjectCrawl({ owner, projectId }: { owner: string; projectId: string }
           <option value="">{t("crawl.select")}</option>
           {(history.data ?? []).map((item) => (
             <option key={item.run_id} value={item.run_id}>
-              {item.created_at} · {t(`crawl.${item.status}`)} · {item.origin}
+              {item.created_at} ·{" "}
+              {t(item.status === "completed" ? "crawl.viewResult" : `crawl.${item.status}`)} ·{" "}
+              {item.origin}
             </option>
           ))}
         </select>
@@ -197,14 +200,24 @@ function ProjectCrawl({ owner, projectId }: { owner: string; projectId: string }
       {saved && (
         <div className="space-y-3">
           <p className="break-all">
-            {saved.origin} · {t(`crawl.${saved.status}`)}
+            {saved.origin} · {t(noPagesReason ? "crawl.noPagesInspected" : `crawl.${saved.status}`)}
           </p>
           <p className="text-sm">
             {t("crawl.updated")}: {saved.updatedAt}
           </p>
           {state && (
             <>
-              <p>{t("crawl.counts", { done: state.pages.length, queued: state.queue.length })}</p>
+              {noPagesReason ? (
+                <p>
+                  {t(
+                    noPagesReason === "transport_unsupported"
+                      ? "crawl.transportHelp"
+                      : "crawl.noPagesRobotsHelp",
+                  )}
+                </p>
+              ) : (
+                <p>{t("crawl.counts", { done: state.pages.length, queued: state.queue.length })}</p>
+              )}
               <p className="text-sm">
                 {t("crawl.robots")}: {t(`crawl.robots_${state.robots.state}`)}
               </p>
