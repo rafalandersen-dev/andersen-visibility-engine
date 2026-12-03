@@ -90,6 +90,12 @@ export const elTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Επιλογή εξέτασης",
   "crawl.preparing": "Προετοιμασία",
   "crawl.running": "Σε εξέλιξη / με δυνατότητα συνέχισης",
+  "crawl.viewResult": "Προβολή αποτελέσματος",
+  "crawl.noPagesInspected": "Δεν ελέγχθηκε καμία σελίδα",
+  "crawl.noPagesRobotsHelp":
+    "Το Milo δεν μπόρεσε να διαβάσει τους κανόνες του robots.txt. Δοκιμάστε ξανά αργότερα.",
+  "crawl.transportHelp":
+    "Για ασφαλή σύνδεση με τον ιστότοπό σας χρειάζεται ρύθμιση της υποδομής φιλοξενίας του Milo. Επικοινωνήστε με την υποστήριξη του Milo για να ενεργοποιηθεί ο έλεγχος.",
   "crawl.completed": "Η επεξεργασία ολοκληρώθηκε",
   "crawl.cancelled": "Ακυρώθηκε",
   "crawl.failed": "Απέτυχε",

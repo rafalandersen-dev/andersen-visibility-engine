@@ -284,6 +284,7 @@ export async function fetchPinnedResource(
     origin?: string;
     authorize?: (url: string) => boolean;
     admit?: CrawlConnectionAdmission;
+    onUnsupportedRobotsTransport?: () => void;
   },
 ): Promise<PinnedResource | null> {
   const maxBytes = options.purpose === "homepage" ? HOMEPAGE_MAX_BYTES : 512_000;
@@ -346,7 +347,17 @@ export async function fetchPinnedResource(
           controller.signal,
           accept,
           options.purpose === "sitemap" ? "gzip,identity" : "identity",
-        );
+        ).catch((error: unknown) => {
+          if (
+            options.purpose === "robots" &&
+            error instanceof Error &&
+            "code" in error &&
+            error.code === "ERR_OPTION_NOT_IMPLEMENTED" &&
+            /\b(?:maxHeaderSize|lookup)\b/.test(error.message)
+          )
+            options.onUnsupportedRobotsTransport?.();
+          throw error;
+        });
         const status = response.statusCode ?? 0;
         if ([301, 302, 303, 307, 308].includes(status)) {
           const location = response.headers.location;

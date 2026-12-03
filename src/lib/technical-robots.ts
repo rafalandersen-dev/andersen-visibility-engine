@@ -18,6 +18,7 @@ export type RobotsEvidence =
       state: "unknown";
       reason:
         | "network"
+        | "transport_unsupported"
         | "server"
         | "rate_limited"
         | "redirect"

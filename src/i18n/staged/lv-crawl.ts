@@ -87,6 +87,12 @@ export const lvCrawl: Readonly<Record<string, string>> = {
   "crawl.select": "Izvēlieties pārbaudi",
   "crawl.preparing": "Notiek sagatavošana",
   "crawl.running": "Notiek / var atsākt",
+  "crawl.viewResult": "Skatīt rezultātu",
+  "crawl.noPagesInspected": "Neviena lapa netika pārbaudīta",
+  "crawl.noPagesRobotsHelp":
+    "Milo neizdevās nolasīt faila robots.txt noteikumus. Vēlāk mēģiniet vēlreiz.",
+  "crawl.transportHelp":
+    "Lai droši izveidotu savienojumu ar jūsu vietni, ir jākonfigurē Milo servera vide. Sazinieties ar Milo atbalsta dienestu, lai iespējotu pārbaudi.",
   "crawl.completed": "Apstrāde pabeigta",
   "crawl.cancelled": "Atcelta",
   "crawl.failed": "Neizdevās",

@@ -90,6 +90,12 @@ export const deTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Prüfung auswählen",
   "crawl.preparing": "Wird vorbereitet",
   "crawl.running": "In Bearbeitung / fortsetzbar",
+  "crawl.viewResult": "Ergebnis ansehen",
+  "crawl.noPagesInspected": "Keine Seiten geprüft",
+  "crawl.noPagesRobotsHelp":
+    "Milo konnte die Regeln in der robots.txt nicht lesen. Versuche die Prüfung später erneut.",
+  "crawl.transportHelp":
+    "Für eine geschützte Verbindung zu deiner Website muss das Hosting von Milo angepasst werden. Wende dich an den Milo-Support, um die Prüfung zu ermöglichen.",
   "crawl.completed": "Verarbeitung abgeschlossen",
   "crawl.cancelled": "Abgebrochen",
   "crawl.failed": "Fehlgeschlagen",

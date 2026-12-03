@@ -89,6 +89,12 @@ export const nlTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Selecteer een inspectie",
   "crawl.preparing": "Voorbereiden",
   "crawl.running": "In uitvoering / hervatbaar",
+  "crawl.viewResult": "Resultaat bekijken",
+  "crawl.noPagesInspected": "Geen pagina’s geïnspecteerd",
+  "crawl.noPagesRobotsHelp":
+    "Milo kon de regels in robots.txt niet lezen. Probeer de inspectie later opnieuw.",
+  "crawl.transportHelp":
+    "De hosting van Milo moet worden ingesteld voor een beveiligde verbinding met je website. Neem contact op met Milo Support om de inspectie mogelijk te maken.",
   "crawl.completed": "Verwerking voltooid",
   "crawl.cancelled": "Geannuleerd",
   "crawl.failed": "Mislukt",

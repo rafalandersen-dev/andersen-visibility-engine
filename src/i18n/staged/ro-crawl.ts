@@ -87,6 +87,12 @@ export const roCrawl: Readonly<Record<string, string>> = {
   "crawl.select": "Selectați o inspecție",
   "crawl.preparing": "Se pregătește",
   "crawl.running": "În curs / poate fi reluată",
+  "crawl.viewResult": "Vezi rezultatul",
+  "crawl.noPagesInspected": "Nu a fost inspectată nicio pagină",
+  "crawl.noPagesRobotsHelp":
+    "Milo nu a putut citi regulile din fișierul robots.txt. Reîncearcă inspecția mai târziu.",
+  "crawl.transportHelp":
+    "Mediul de găzduire Milo trebuie configurat pentru o conexiune securizată cu site-ul tău. Contactează echipa de asistență Milo pentru a activa inspecția.",
   "crawl.completed": "Procesare finalizată",
   "crawl.cancelled": "Anulată",
   "crawl.failed": "Eșuată",

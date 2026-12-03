@@ -22,7 +22,7 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   workflow: "1e9eeb70de2eb0a03fdfd3224f3643010b33cd658e7a4274934edb7ffd3cc6ec",
   collaboration: "66e659da6d8b879af77aef68c0bba3717cb793240da5ae2364a93212f16bd83f",
   knowledge: "1e4b4ca8d390967bb9420df4148f75cd81ba4516ed137e06496ba213a3652c59",
-  technical: "106a19b8ceaf725528ddc9d4de7317d823108425584418d93729346f29c135e6",
+  technical: "831bbcf19632677d04149662a688ea6a5b10945498468ca2130cbaaed74a9c9f",
   measurements: "2080a1c30718c7f9c9a2c3f414305a52232950b304c200e271c0b6945f125cb8",
   // Shared with every staged locale; app-connection consent messages are reviewed English fallback
   // (./configuration-consent-fallback.ts), not a German review record.

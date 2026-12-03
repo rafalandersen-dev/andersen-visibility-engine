@@ -88,6 +88,12 @@ export const ltCrawl: Readonly<Record<string, string>> = {
   "crawl.select": "Pasirinkite patikrą",
   "crawl.preparing": "Rengiama",
   "crawl.running": "Vykdoma / galima tęsti",
+  "crawl.viewResult": "Peržiūrėti rezultatą",
+  "crawl.noPagesInspected": "Nepatikrintas nė vienas puslapis",
+  "crawl.noPagesRobotsHelp":
+    "„Milo“ nepavyko perskaityti failo robots.txt taisyklių. Vėliau bandykite dar kartą.",
+  "crawl.transportHelp":
+    "Norint saugiai prisijungti prie jūsų svetainės, reikia sukonfigūruoti „Milo“ serverį. Susisiekite su „Milo“ pagalbos komanda, kad ji įjungtų patikrą.",
   "crawl.completed": "Apdorojimas baigtas",
   "crawl.cancelled": "Atšaukta",
   "crawl.failed": "Nepavyko",

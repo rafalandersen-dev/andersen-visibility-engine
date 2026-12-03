@@ -1,4 +1,5 @@
 import { gzipSync } from "node:zlib";
+import { fetchTechnicalRobots } from "./technical-fetch.server";
 import { TechnicalCrawlAdmissionError } from "./technical-crawl-admission";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
@@ -70,6 +71,64 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllEnvs();
   vi.unstubAllGlobals();
+});
+
+describe("technical robots transport diagnosis", () => {
+  const origin = "https://example.test";
+  const admit = async () => Object.assign(async () => {}, { promote: async () => {} });
+
+  it.each([
+    [
+      "ERR_OPTION_NOT_IMPLEMENTED",
+      "options.maxHeaderSize is not implemented",
+      "transport_unsupported",
+    ],
+    ["ERR_OPTION_NOT_IMPLEMENTED", "options.lookup is not implemented", "transport_unsupported"],
+    ["ERR_OPTION_NOT_IMPLEMENTED", "other option unavailable", "network"],
+    ["ECONNRESET", "options.maxHeaderSize", "network"],
+  ])(
+    "returns only an observed protected transport refusal (%s, %s)",
+    async (code, message, reason) => {
+      mocks.request.mockImplementationOnce(() => {
+        throw Object.assign(new Error(message), { code });
+      });
+      await expect(fetchTechnicalRobots(origin, admit)).resolves.toEqual({
+        state: "unknown",
+        reason,
+      });
+      expect(mocks.request).toHaveBeenCalledOnce();
+      expect(mocks.request.mock.calls[0][1]).toMatchObject({
+        maxHeaderSize: 16384,
+        lookup: expect.any(Function),
+        rejectUnauthorized: true,
+      });
+    },
+  );
+
+  it("keeps an unavailable name lookup generic", async () => {
+    mocks.lookup.mockRejectedValue(
+      Object.assign(new Error("options.lookup is not implemented"), {
+        code: "ERR_OPTION_NOT_IMPLEMENTED",
+      }),
+    );
+    await expect(fetchTechnicalRobots(origin, admit)).resolves.toEqual({
+      state: "unknown",
+      reason: "network",
+    });
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+
+  it("reads a healthy site's returned rules", async () => {
+    mocks.request.mockImplementation(
+      reply(
+        response([Buffer.from("User-agent: *\nAllow: /")], 200, { "content-type": "text/plain" }),
+      ),
+    );
+    await expect(fetchTechnicalRobots(origin, admit)).resolves.toMatchObject({
+      state: "read",
+      document: { complete: true },
+    });
+  });
 });
 
 describe("Bun pinned transport", () => {

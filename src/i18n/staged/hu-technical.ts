@@ -88,6 +88,12 @@ export const huTechnical = {
   "crawl.select": "Vizsgálat kiválasztása",
   "crawl.preparing": "Előkészítés",
   "crawl.running": "Folyamatban / folytatható",
+  "crawl.viewResult": "Eredmény megtekintése",
+  "crawl.noPagesInspected": "Egyetlen oldal vizsgálata sem történt meg",
+  "crawl.noPagesRobotsHelp":
+    "A Milo nem tudta beolvasni a robots.txt szabályait. Próbálkozzon újra később.",
+  "crawl.transportHelp":
+    "A webhelyhez való biztonságos kapcsolódáshoz be kell állítani a Milo tárhelykörnyezetét. A vizsgálat engedélyezéséhez forduljon a Milo ügyfélszolgálatához.",
   "crawl.completed": "Feldolgozás befejezve",
   "crawl.cancelled": "Megszakítva",
   "crawl.failed": "Sikertelen",

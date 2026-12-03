@@ -87,6 +87,12 @@ export const etTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Vali kontroll",
   "crawl.preparing": "Ettevalmistamisel",
   "crawl.running": "Pooleli / jätkatav",
+  "crawl.viewResult": "Vaata tulemust",
+  "crawl.noPagesInspected": "Ühtegi lehte ei kontrollitud",
+  "crawl.noPagesRobotsHelp":
+    "Milo ei saanud lugeda faili robots.txt reegleid. Proovi kontrolli hiljem uuesti.",
+  "crawl.transportHelp":
+    "Turvalise ühenduse loomiseks sinu veebisaidiga tuleb seadistada Milo serverikeskkond. Kontrolli lubamiseks võta ühendust Milo toega.",
   "crawl.completed": "Töötlemine on lõpetatud",
   "crawl.cancelled": "Tühistatud",
   "crawl.failed": "Ebaõnnestunud",

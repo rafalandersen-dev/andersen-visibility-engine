@@ -88,6 +88,12 @@ export const skTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Vyberte kontrolu",
   "crawl.preparing": "Pripravuje sa",
   "crawl.running": "Prebieha / možno pokračovať",
+  "crawl.viewResult": "Zobraziť výsledok",
+  "crawl.noPagesInspected": "Neboli skontrolované žiadne stránky",
+  "crawl.noPagesRobotsHelp":
+    "Milo nedokázalo prečítať pravidlá v súbore robots.txt. Skúste kontrolu zopakovať neskôr.",
+  "crawl.transportHelp":
+    "Na zabezpečené pripojenie k vášmu webu je potrebné nastaviť hosting Milo. Obráťte sa na podporu Milo, aby kontrolu sprístupnila.",
   "crawl.completed": "Spracovanie dokončené",
   "crawl.cancelled": "Zrušené",
   "crawl.failed": "Zlyhalo",

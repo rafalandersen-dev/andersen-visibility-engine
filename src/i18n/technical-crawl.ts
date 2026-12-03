@@ -89,6 +89,12 @@ export const technicalCrawlCopy: Record<string, Record<string, string>> = {
     "crawl.preparing": "Preparing",
     "crawl.running": "In progress / resumable",
     "crawl.completed": "Processing completed",
+    "crawl.viewResult": "View result",
+    "crawl.noPagesInspected": "No pages inspected",
+    "crawl.noPagesRobotsHelp":
+      "Milo could not read the rules in robots.txt. Try the inspection again later.",
+    "crawl.transportHelp":
+      "Milo’s hosting needs to support a protected connection to your website. Contact Milo support to enable this inspection.",
     "crawl.cancelled": "Cancelled",
     "crawl.failed": "Failed",
     "crawl.held": "Held; start a new inspection after checking project settings",
@@ -214,6 +220,12 @@ export const technicalCrawlCopy: Record<string, Record<string, string>> = {
     "crawl.preparing": "Przygotowanie",
     "crawl.running": "W toku / można wznowić",
     "crawl.completed": "Przetwarzanie zakończone",
+    "crawl.viewResult": "Zobacz wynik",
+    "crawl.noPagesInspected": "Nie sprawdzono żadnej strony",
+    "crawl.noPagesRobotsHelp":
+      "Milo nie mogło odczytać reguł z pliku robots.txt. Spróbuj ponownie później.",
+    "crawl.transportHelp":
+      "Hosting Milo wymaga konfiguracji, aby można było bezpiecznie połączyć się z Twoją witryną. Skontaktuj się z pomocą Milo w sprawie tej inspekcji.",
     "crawl.cancelled": "Anulowano",
     "crawl.failed": "Niepowodzenie",
     "crawl.held": "Wstrzymano; sprawdź ustawienia projektu przed nową inspekcją",
@@ -339,6 +351,11 @@ export const technicalCrawlCopy: Record<string, Record<string, string>> = {
     "crawl.preparing": "Förbereder",
     "crawl.running": "Pågår / kan återupptas",
     "crawl.completed": "Bearbetning slutförd",
+    "crawl.viewResult": "Visa resultat",
+    "crawl.noPagesInspected": "Inga sidor granskades",
+    "crawl.noPagesRobotsHelp": "Milo kunde inte läsa reglerna i robots.txt. Försök igen senare.",
+    "crawl.transportHelp":
+      "Milos driftmiljö behöver konfigureras för en skyddad anslutning till din webbplats. Kontakta Milos support för att kunna köra granskningen.",
     "crawl.cancelled": "Avbruten",
     "crawl.failed": "Misslyckad",
     "crawl.held": "Pausad; kontrollera projektinställningarna före en ny granskning",
@@ -464,6 +481,11 @@ export const technicalCrawlCopy: Record<string, Record<string, string>> = {
     "crawl.preparing": "Forbereder",
     "crawl.running": "I gang / kan genoptages",
     "crawl.completed": "Behandling fuldført",
+    "crawl.viewResult": "Se resultat",
+    "crawl.noPagesInspected": "Ingen sider blev gennemgået",
+    "crawl.noPagesRobotsHelp": "Milo kunne ikke læse reglerne i robots.txt. Prøv igen senere.",
+    "crawl.transportHelp":
+      "Milos hosting skal konfigureres til en beskyttet forbindelse til dit websted. Kontakt Milos support for at få gennemgangen aktiveret.",
     "crawl.cancelled": "Annulleret",
     "crawl.failed": "Mislykket",
     "crawl.held": "Tilbageholdt; kontroller projektindstillinger før en ny gennemgang",

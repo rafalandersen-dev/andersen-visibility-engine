@@ -88,6 +88,12 @@ export const hrTechnical: Readonly<Record<string, string>> = {
   "crawl.select": "Odaberi pregled",
   "crawl.preparing": "Priprema",
   "crawl.running": "U tijeku / moguće nastaviti",
+  "crawl.viewResult": "Prikaži rezultat",
+  "crawl.noPagesInspected": "Nijedna stranica nije pregledana",
+  "crawl.noPagesRobotsHelp":
+    "Milo nije uspio pročitati pravila u datoteci robots.txt. Pokušajte ponovno kasnije.",
+  "crawl.transportHelp":
+    "Za zaštićenu vezu s vašim web-mjestom potrebno je podesiti Milovo poslužiteljsko okruženje. Obratite se podršci za Milo kako bi omogućila pregled.",
   "crawl.completed": "Obrada dovršena",
   "crawl.cancelled": "Otkazano",
   "crawl.failed": "Neuspjelo",

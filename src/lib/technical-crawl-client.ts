@@ -1,3 +1,14 @@
+import type { TechnicalCrawl } from "./technical-crawl";
+
+export function uninspectedRobotsReason(crawl: TechnicalCrawl | null | undefined) {
+  if (
+    crawl?.status === "completed" &&
+    crawl.robots.state === "unknown" &&
+    !crawl.pages.some((page) => page.observation)
+  )
+    return crawl.robots.reason;
+}
+
 /** Bounded processing for one explicit owner action. A page mount never calls this. */
 export async function processTechnicalCrawl<T extends { revision: number; status: string }>(
   step: () => Promise<T | null>,
