@@ -42,12 +42,22 @@ const CATEGORY_ORDER: AuditCategory[] = [
 
 function AuditPage() {
   const t = useT();
-  const navigate = useNavigate();
   const activeProjectId = useStore((s) => s.activeProjectId);
-  const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId));
-  const audit = useStore((s) => s.audits.find((a) => a.projectId === s.activeProjectId));
+  return (
+    <AppShell title={t("auditScreen.title")} description={t("auditScreen.subtitle")}>
+      <ProjectAudit key={activeProjectId} projectId={activeProjectId} />
+    </AppShell>
+  );
+}
 
-  const [websiteUrl, setWebsiteUrl] = useState(project?.websiteUrl ?? "");
+function ProjectAudit({ projectId }: { projectId: string }) {
+  const t = useT();
+  const navigate = useNavigate();
+  const project = useStore((s) => s.projects.find((p) => p.id === projectId));
+  const audit = useStore((s) => s.audits.find((a) => a.projectId === projectId));
+
+  const [editedWebsite, setEditedWebsite] = useState<string>();
+  const websiteUrl = editedWebsite ?? project?.websiteUrl ?? "";
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyFindingId, setBusyFindingId] = useState<string | null>(null);
@@ -74,11 +84,11 @@ function AuditPage() {
   );
 
   async function runAudit() {
-    if (!activeProjectId) return;
+    if (!project) return;
     setRunning(true);
     setError(null);
     try {
-      await runSiteAudit(activeProjectId, websiteUrl);
+      await runSiteAudit(projectId, websiteUrl);
       toast.success(t("auditScreen.complete"));
     } catch (e) {
       const msg = e instanceof Error ? e.message : t("auditScreen.failed");
@@ -92,7 +102,7 @@ function AuditPage() {
   async function convertOne(findingId: string) {
     setBusyFindingId(findingId);
     try {
-      await createOpportunityFromFinding(activeProjectId, findingId);
+      await createOpportunityFromFinding(projectId, findingId);
       toast.success(t("evidenceScreen.created"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("evidenceScreen.createFailed"));
@@ -104,7 +114,7 @@ function AuditPage() {
   async function convertTopFixes() {
     setBulkBusy(true);
     try {
-      const opps = await createOpportunitiesFromTopFixes(activeProjectId);
+      const opps = await createOpportunitiesFromTopFixes(projectId);
       toast.success(t("auditScreen.bulkCreated", { count: opps.length }));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("evidenceScreen.bulkFailed"));
@@ -116,23 +126,21 @@ function AuditPage() {
   // No project yet → guide to setup.
   if (!project) {
     return (
-      <AppShell title={t("auditScreen.title")} description={t("auditScreen.subtitle")}>
-        <div className="rounded-lg border border-dashed border-border p-12 text-center">
-          <Gauge className="mx-auto h-8 w-8 text-gold/70" strokeWidth={1.4} />
-          <div className="mt-3 font-display text-lg">{t("evidenceScreen.setupTitle")}</div>
-          <p className="mt-1 text-sm text-muted-foreground max-w-md mx-auto">
-            {t("auditScreen.setupHelp")}
-          </p>
-          <Button className="mt-4" onClick={() => navigate({ to: "/app/setup" })}>
-            {t("evidenceScreen.setup")}
-          </Button>
-        </div>
-      </AppShell>
+      <div className="rounded-lg border border-dashed border-border p-12 text-center">
+        <Gauge className="mx-auto h-8 w-8 text-gold/70" strokeWidth={1.4} />
+        <div className="mt-3 font-display text-lg">{t("evidenceScreen.setupTitle")}</div>
+        <p className="mt-1 text-sm text-muted-foreground max-w-md mx-auto">
+          {t("auditScreen.setupHelp")}
+        </p>
+        <Button className="mt-4" onClick={() => navigate({ to: "/app/setup" })}>
+          {t("evidenceScreen.setup")}
+        </Button>
+      </div>
     );
   }
 
   return (
-    <AppShell title={t("auditScreen.title")} description={t("auditScreen.subtitle")}>
+    <>
       <LocationCoveragePanel project={project} />
       <TechnicalCrawlPanel projectId={project.id} />
       <GoogleIndexPanel project={project} />
@@ -152,7 +160,7 @@ function AuditPage() {
               className="mt-1.5 max-w-xl"
               placeholder="https://yourbusiness.com"
               value={websiteUrl}
-              onChange={(e) => setWebsiteUrl(e.target.value)}
+              onChange={(e) => setEditedWebsite(e.target.value)}
               disabled={running}
             />
             <p className="mt-1.5 text-xs text-muted-foreground">
@@ -388,7 +396,7 @@ function AuditPage() {
           </div>
         </div>
       ) : null}
-    </AppShell>
+    </>
   );
 }
 
