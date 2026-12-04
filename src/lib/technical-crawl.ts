@@ -39,7 +39,7 @@ export type TechnicalCrawl = {
   )[];
 };
 export type TechnicalPageFetcher = (url: string) => Promise<
-  | { state: "failed" }
+  | { state: "failed" | "out_of_scope" }
   | { state: "policy_refused"; url: string }
   | {
       state: "response";
@@ -166,7 +166,8 @@ export async function advanceTechnicalCrawl(
   else {
     try {
       const response = await fetchPage(target.url);
-      if (response.state === "policy_refused") {
+      if (response.state === "out_of_scope") page.state = "out_of_scope";
+      else if (response.state === "policy_refused") {
         const blocked = scoped(response.url, next.origin);
         if (!blocked) page.state = "out_of_scope";
         else {

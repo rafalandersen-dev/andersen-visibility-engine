@@ -6,13 +6,19 @@ Source only. Codex/owner provisions. Nothing here creates a service, key or sett
 
 ```
 npm ci --ignore-scripts
-node node_modules/.bin/esbuild services/pinned-hop/main.ts --bundle \
+./node_modules/.bin/esbuild services/pinned-hop/main.ts --bundle \
   --platform=node --target=node22 --format=esm --outfile=dist-hop/pinned-hop.mjs
 node dist-hop/pinned-hop.mjs
 ```
 
 - **Health check:** `GET /healthz` is readiness only. It never fetches a destination, touches a lease or issues a nonce.
 - **Other routes:** `POST /v1/challenge` and `POST /v1/hop` (signed and single-use; see `src/lib/pinned-hop/protocol.ts`).
+
+## Signed-in inspection pilot
+
+Deploy this revision to the existing company Render service before publishing the app revision. The original signed homepage routes remain compatible during cutover. The separate `/v1/milo-inspection/challenge` and `/v1/milo-inspection/read` routes serve the finite public resources in `inspection-protocol.ts` on `https://milogrowth.com`. Render derives the URL, checks current DNS membership of the app-admitted IP, and uses the existing pinned TLS reader. The app keeps the ownership and admission database calls. A missing or unconfirmed service response produces no page evidence.
+
+The pilot uses the existing service URL and key. Keep the existing plan and environment. Verify the signed-in project from a cold start, including robots, sitemap, an observed HTML page and an excluded path if discovered. A successful health check only confirms service readiness.
 
 ## Environment variable NAMES (values live only in each host's secret store)
 

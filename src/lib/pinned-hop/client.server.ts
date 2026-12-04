@@ -20,6 +20,8 @@ import { resolveTechnicalAddresses } from "../technical-dns.server";
 import { PINNED_HOP_STARTUP_MS, waitForPinnedHopReadiness } from "./readiness.server";
 import {
   HOP_LABELS,
+  HopStop,
+  readLimited,
   HOP_MAX_INDEX,
   HOP_MAX_MS,
   HOP_MAX_REQUEST_BYTES,
@@ -63,11 +65,6 @@ const RESPONSE_MARGIN_MS = 750;
 const SIGNING_ALLOWANCE_MS = 250;
 const RETRYABLE = new Set<HopCode>(["transport_unavailable", "transport_busy", "timeout"]);
 
-class HopStop extends Error {
-  constructor(readonly code: HopCode) {
-    super(code);
-  }
-}
 const CORE_URL_CODES = new Set(["blocked_url", "blocked_host"]);
 function urlOrStop(raw: string) {
   try {
@@ -91,31 +88,6 @@ export function assertHomepageOnly(context: unknown) {
     throw new Error("technical_unsupported");
 }
 
-async function readLimited(response: Response, limit: number, signal: AbortSignal) {
-  const reader = response.body?.getReader();
-  if (!reader) return new Uint8Array();
-  const parts: Uint8Array[] = [];
-  let size = 0;
-  try {
-    while (true) {
-      signal.throwIfAborted();
-      const { value, done } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > limit) throw new HopStop("response_invalid");
-      parts.push(value);
-    }
-  } finally {
-    void reader.cancel().catch(() => {});
-  }
-  const out = new Uint8Array(size);
-  let offset = 0;
-  for (const part of parts) {
-    out.set(part, offset);
-    offset += part.byteLength;
-  }
-  return out;
-}
 function parseJson(bytes: Uint8Array): unknown {
   try {
     return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -340,11 +312,4 @@ export async function fetchHomepageViaPinnedHop(
   }
 }
 
-/** Default OFF: enabled only when BOTH variables are set and the endpoint is HTTPS. */
-export function pinnedHopConfigFromEnv(): PinnedHopConfig | null {
-  const env = typeof process === "undefined" ? undefined : process.env;
-  const endpoint = env?.MILO_PINNED_HOP_URL?.trim();
-  const key = env?.MILO_PINNED_HOP_KEY;
-  if (!endpoint || !key || !/^https:\/\//i.test(endpoint)) return null;
-  return { endpoint, key, startupBudgetMs: PINNED_HOP_STARTUP_MS };
-}
+export { pinnedHopConfigFromEnv } from "./readiness.server";

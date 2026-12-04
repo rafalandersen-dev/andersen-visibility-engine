@@ -9,13 +9,13 @@ const user = "00000000-0000-4000-8000-000000000001",
   lease = "00000000-0000-4000-8000-000000000003";
 const now = "2026-09-11T00:00:00.000Z",
   target = { projectId: "p", runId };
-function setup() {
+function setup(origin = "https://example.test") {
   let record = {
     user_id: user,
     project_id: "p",
     run_id: runId,
-    website_value: "https://example.test",
-    origin: "https://example.test",
+    website_value: origin,
+    origin,
     status: "preparing",
     revision: 1,
     state: {} as unknown,
@@ -158,4 +158,34 @@ describe("authenticated crawl controller core", () => {
     expect(fitted.coverageLimits).toContain("storage_limit");
     expect(parseTechnicalCrawlState(fitted, state.origin)).toEqual(fitted);
   });
+});
+
+it("waits for the owned pilot to wake before claiming any run or dispatch lease", async () => {
+  const d = setup("https://milogrowth.com");
+  vi.stubEnv("MILO_PINNED_HOP_URL", "https://milo-knowledge-transport.onrender.com");
+  vi.stubEnv("MILO_PINNED_HOP_KEY", crypto.randomUUID());
+  const health = vi.fn(async () => {
+    expect(d.rpc.mock.calls.map(([name]) => name)).toEqual(["read_technical_crawl"]);
+    return Response.json({ ok: true });
+  });
+  vi.stubGlobal("fetch", health);
+  try {
+    await stepTechnicalRun(user, target, d);
+    expect(health).toHaveBeenCalledOnce();
+    expect(health).toHaveBeenCalledWith(
+      "https://milo-knowledge-transport.onrender.com/healthz",
+      expect.objectContaining({ method: "GET", headers: { accept: "application/json" } }),
+    );
+    expect(d.robots).toHaveBeenCalledOnce();
+    const unready = setup("https://milogrowth.com");
+    health.mockImplementation(async () => new Response(null, { status: 404 }));
+    await expect(stepTechnicalRun(user, target, unready)).rejects.toThrow(
+      "technical_crawl_transport_unavailable",
+    );
+    expect(unready.rpc.mock.calls.map(([name]) => name)).toEqual(["read_technical_crawl"]);
+    expect(unready.robots).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });

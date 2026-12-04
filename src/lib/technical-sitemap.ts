@@ -290,7 +290,7 @@ export async function advanceTechnicalSitemaps(
       if (error instanceof TechnicalCrawlAdmissionError) throw error;
       if (error instanceof TechnicalPolicyRefusedError) {
         const blocked = scoped(error.url, origin);
-        if (!blocked) file.state = "out_of_scope";
+        if (!blocked || error.outsideScope) file.state = "out_of_scope";
         else {
           const decision = evaluateRobots(robots, "MiloGrowthAuditBot", blocked).decision;
           if (decision !== "allowed") {

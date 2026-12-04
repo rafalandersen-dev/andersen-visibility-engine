@@ -1,6 +1,6 @@
 /**
  * Node pinned-hop service (CC knowledge-transport candidate, default OFF, not
- * deployed). Serves exactly three routes:
+ * deployed initially). Existing homepage routes:
  *   GET  /healthz       readiness only — never fetches a destination, never
  *                       touches a lease, never issues a nonce.
  *   POST /v1/challenge  authenticated; issues one single-use nonce bound to this
@@ -8,11 +8,19 @@
  *   POST /v1/hop        authenticated; redeems that nonce exactly once, then
  *                       performs ONE pinned homepage hop to the caller-vetted
  *                       address with the existing core. No DNS, no redirects.
+ * The separate /v1/milo-inspection routes accept only fixed company resources
+ * and share the same bounded concurrency and single-use challenge capacity.
  * A concurrency slot is held until the hop promise settles, i.e. after the core
  * has destroyed the socket — client abort or network loss never frees it early.
  * The hop's lifetime is a service-local monotonic timer; no cross-clock deadline
  * is trusted. Logs carry fixed codes only.
  */
+import {
+  inspectionChallenge,
+  inspectionRequest,
+  type InspectionEvidence,
+} from "./inspection-protocol";
+import { readInspectionResource } from "./inspection-reader.server";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readPinnedHomepageHop, type PinnedHomepageHop } from "../homepage-fetch.server";
 import {
@@ -49,6 +57,7 @@ export type PinnedHopServiceOptions = {
     address: { address: string; family: number },
     signal: AbortSignal,
   ) => Promise<PinnedHomepageHop>;
+  inspection?: typeof readInspectionResource;
   random?: () => string;
   now?: () => number;
   log?: (event: HopLogEvent) => void;
@@ -107,13 +116,27 @@ export function createPinnedHopService(options: PinnedHopServiceOptions) {
     send(res, status, utf8(JSON.stringify({ code })));
   }
 
-  async function challenge(req: IncomingMessage, res: ServerResponse, started: number) {
+  async function challenge(
+    req: IncomingMessage,
+    res: ServerResponse,
+    started: number,
+    pilot = false,
+  ) {
     const body = await readBody(req, 1024);
-    if (!(await verifyHop(options.key, HOP_LABELS.challengeRequest, body, header(req)))) {
+    if (
+      !(await verifyHop(
+        options.key,
+        pilot ? HOP_LABELS.inspectionChallengeRequest : HOP_LABELS.challengeRequest,
+        body,
+        header(req),
+      ))
+    ) {
       refuse(res, 401, "auth_refused");
       return log({ route: "challenge", code: "auth_refused", ms: now() - started });
     }
-    const parsed = challengeRequestSchema.safeParse(parseJson(body));
+    const parsed = (pilot ? inspectionChallenge : challengeRequestSchema).safeParse(
+      parseJson(body),
+    );
     if (!parsed.success) {
       refuse(res, 400, "bad_request");
       return log({ route: "challenge", code: "bad_request", ms: now() - started });
@@ -124,19 +147,36 @@ export function createPinnedHopService(options: PinnedHopServiceOptions) {
       return log({ route: "challenge", code: "transport_busy", ms: now() - started });
     }
     const nonce = random();
-    pending.set(nonce, now() + ttl);
-    await sendSigned(res, 200, HOP_LABELS.challengeResponse, {
-      v: 1,
-      clientNonce: parsed.data.clientNonce,
-      incarnation,
-      nonce,
-    });
+    pending.set(pilot ? "inspection/" + nonce : nonce, now() + ttl);
+    await sendSigned(
+      res,
+      200,
+      pilot ? HOP_LABELS.inspectionChallengeResponse : HOP_LABELS.challengeResponse,
+      {
+        v: 1,
+        clientNonce: parsed.data.clientNonce,
+        incarnation,
+        nonce,
+      },
+    );
     log({ route: "challenge", code: "ok", ms: now() - started });
   }
 
-  async function performHop(req: IncomingMessage, res: ServerResponse, started: number) {
+  async function performHop(
+    req: IncomingMessage,
+    res: ServerResponse,
+    started: number,
+    pilot = false,
+  ) {
     const body = await readBody(req, HOP_MAX_REQUEST_BYTES);
-    if (!(await verifyHop(options.key, HOP_LABELS.hopRequest, body, header(req)))) {
+    if (
+      !(await verifyHop(
+        options.key,
+        pilot ? HOP_LABELS.inspectionRequest : HOP_LABELS.hopRequest,
+        body,
+        header(req),
+      ))
+    ) {
       refuse(res, 401, "auth_refused");
       return log({ route: "hop", code: "auth_refused", ms: now() - started });
     }
@@ -144,11 +184,15 @@ export function createPinnedHopService(options: PinnedHopServiceOptions) {
     const record = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
     // Admission/technical context is unsupported by this transport: refuse
     // before nonce redemption and before any outbound connection.
-    if (record && ("admission" in record || "admit" in record || record.purpose !== "homepage")) {
+    if (
+      !pilot &&
+      record &&
+      ("admission" in record || "admit" in record || record.purpose !== "homepage")
+    ) {
       refuse(res, 422, "technical_unsupported");
       return log({ route: "hop", code: "technical_unsupported", ms: now() - started });
     }
-    const parsed = hopRequestSchema.safeParse(raw);
+    const parsed = (pilot ? inspectionRequest : hopRequestSchema).safeParse(raw);
     if (!parsed.success) {
       refuse(res, 400, "bad_request");
       return log({ route: "hop", code: "bad_request", ms: now() - started });
@@ -161,13 +205,18 @@ export function createPinnedHopService(options: PinnedHopServiceOptions) {
       nonce: request.nonce,
     };
     // Atomic single-use redemption: get + delete in one synchronous step.
-    const expiry = request.incarnation === incarnation ? pending.get(request.nonce) : undefined;
-    pending.delete(request.nonce);
+    const nonceKey = pilot ? "inspection/" + request.nonce : request.nonce;
+    const expiry = request.incarnation === incarnation ? pending.get(nonceKey) : undefined;
+    pending.delete(nonceKey);
     if (expiry === undefined || expiry <= now()) {
       refuse(res, 409, "replay_refused");
       return log({ route: "hop", code: "replay_refused", hop: request.hop, ms: now() - started });
     }
     if (inFlight >= maxConcurrent) {
+      if ("resource" in request) {
+        refuse(res, 503, "transport_busy");
+        return log({ route: "hop", code: "transport_busy", ms: now() - started });
+      }
       await sendSigned(res, 503, HOP_LABELS.hopResponse, {
         ...bind,
         kind: "failed",
@@ -175,13 +224,49 @@ export function createPinnedHopService(options: PinnedHopServiceOptions) {
       });
       return log({ route: "hop", code: "transport_busy", hop: request.hop, ms: now() - started });
     }
+    let lifetime = request.maxMs;
+    if ("resource" in request) {
+      // The app's already-admitted ticket cannot gain a fresh lifetime by
+      // arriving late. The local monotonic timer can only shorten that ticket.
+      const remaining = request.expiresAt - Date.now();
+      if (remaining <= 0 || remaining > request.maxMs + 250) return refuse(res, 409, "timeout");
+      lifetime = Math.min(request.maxMs, remaining);
+    }
     inFlight++;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), request.maxMs);
+    const timer = setTimeout(() => controller.abort(), lifetime);
     const onClose = () => {
       if (!res.writableEnded) controller.abort();
     };
     res.on("close", onClose);
+    if ("resource" in request) {
+      let evidence: InspectionEvidence | null = null;
+      const stopAt = now() + lifetime;
+      try {
+        evidence = await (options.inspection ?? readInspectionResource)(
+          request.resource,
+          request.address,
+          request.family,
+          controller.signal,
+          request.expiresAt,
+        );
+        if (controller.signal.aborted || now() >= stopAt) evidence = null;
+      } catch {
+        // Only bounded evidence or a signed unobserved result leaves Render.
+      } finally {
+        clearTimeout(timer);
+        res.off("close", onClose);
+        inFlight--;
+      }
+      await sendSigned(res, 200, HOP_LABELS.inspectionResponse, {
+        v: 1,
+        requestId: request.requestId,
+        nonce: request.nonce,
+        resource: request.resource,
+        evidence,
+      });
+      return log({ route: "hop", code: evidence ? "ok" : "connect_failed", ms: now() - started });
+    }
     let envelope: HopResponse;
     try {
       const result = await hop(
@@ -226,6 +311,10 @@ export function createPinnedHopService(options: PinnedHopServiceOptions) {
         send(res, 200, utf8(JSON.stringify({ ok: true })));
         return log({ route: "health", code: "ok", ms: now() - started });
       }
+      if (req.method === "POST" && req.url === "/v1/milo-inspection/challenge")
+        return await challenge(req, res, started, true);
+      if (req.method === "POST" && req.url === "/v1/milo-inspection/read")
+        return await performHop(req, res, started, true);
       if (req.method === "POST" && path === "/v1/challenge")
         return await challenge(req, res, started);
       if (req.method === "POST" && path === "/v1/hop") return await performHop(req, res, started);

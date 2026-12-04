@@ -892,3 +892,121 @@ it.each(["node", "bun"])(
     expect(technicalFindings(next.pages[0])).toEqual(["http_error", "noindex"]);
   },
 );
+
+describe("fixed Milo inspection reader", () => {
+  const origin = "https://milogrowth.com";
+  const address = "93.184.216.34";
+  it("uses the same admitted address with independent DNS, the audit agent and normal TLS", async () => {
+    const { readInspectionResource } = await import("./pinned-hop/inspection-reader.server");
+    mocks.lookup.mockResolvedValue([
+      { address: "93.184.216.33", family: 4 },
+      { address, family: 4 },
+    ]);
+    mocks.request.mockImplementation(
+      reply(
+        response([Buffer.from("<title>Caf\xe9</title>", "latin1")], 200, {
+          "content-type": "text/html; charset=windows-1252",
+        }),
+      ),
+    );
+    const evidence = await readInspectionResource(
+      "/pricing",
+      address,
+      4,
+      new AbortController().signal,
+      Date.now() + 8_000,
+    );
+    expect(Buffer.from(evidence!.bodyB64, "base64").toString("utf8")).toBe("<title>Café</title>");
+    const [url, options] = mocks.request.mock.calls[0];
+    expect(url.href).toBe(origin + "/pricing");
+    expect(options.headers["User-Agent"]).toContain("MiloGrowthAuditBot");
+    expect(options.servername).toBe("milogrowth.com");
+    const result = vi.fn();
+    options.lookup("milogrowth.com", {}, result);
+    expect(result).toHaveBeenCalledWith(null, address, 4);
+  });
+  it("refuses an address absent from the independently vetted set before the socket", async () => {
+    const { readInspectionResource } = await import("./pinned-hop/inspection-reader.server");
+    expect(
+      await readInspectionResource(
+        "/",
+        "93.184.216.35",
+        4,
+        new AbortController().signal,
+        Date.now() + 8_000,
+      ),
+    ).toBeNull();
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+  it("rechecks the signed expiry after DNS and before opening a socket", async () => {
+    const { readInspectionResource } = await import("./pinned-hop/inspection-reader.server");
+    expect(
+      await readInspectionResource("/", address, 4, new AbortController().signal, Date.now() - 1),
+    ).toBeNull();
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+  it("observes no page through a redirect and fails closed on malformed policy bytes", async () => {
+    const { readInspectionResource } = await import("./pinned-hop/inspection-reader.server");
+    mocks.request.mockImplementationOnce(reply(response([], 302, { location: "/pricing" })));
+    expect(
+      await readInspectionResource(
+        "/",
+        address,
+        4,
+        new AbortController().signal,
+        Date.now() + 8_000,
+      ),
+    ).toBeNull();
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    mocks.request.mockImplementationOnce(
+      reply(response([Buffer.from([0xff])], 200, { "content-type": "text/plain" })),
+    );
+    expect(
+      await readInspectionResource(
+        "/robots.txt",
+        address,
+        4,
+        new AbortController().signal,
+        Date.now() + 8_000,
+      ),
+    ).toBeNull();
+  });
+  it("requires a promoted database slot before a remote read and retains it on a lost response", async () => {
+    const events: string[] = [];
+    const release = Object.assign(
+      async () => {
+        events.push("release");
+      },
+      {
+        promote: async (ip: string) => {
+          expect(ip).toBe(address);
+          events.push("promote");
+        },
+      },
+    );
+    const run = (lost: boolean) =>
+      fetchPinnedResource(origin + "/", {
+        purpose: "technical",
+        origin,
+        authorize: () => true,
+        admit: async () => {
+          events.push("reserve");
+          return release;
+        },
+        readAdmittedInspection: async (ip, _signal, _deadline, pending) => {
+          expect(ip).toBe(address);
+          events.push("remote");
+          pending(true);
+          if (lost) throw new Error("unobserved");
+          pending(false);
+          return null;
+        },
+      });
+    await run(false);
+    expect(events).toEqual(["reserve", "promote", "remote", "release"]);
+    events.length = 0;
+    await run(true);
+    expect(events).toEqual(["reserve", "promote", "remote"]);
+    expect(mocks.request).not.toHaveBeenCalled();
+  });
+});
