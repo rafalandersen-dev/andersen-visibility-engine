@@ -220,7 +220,7 @@ function Hero({ t }: { t: HomeTranslate }) {
         <div className="relative overflow-hidden rounded-lg border border-[#d8d2c7] bg-[#fffdf8] shadow-[0_20px_60px_rgba(26,31,34,.12)]">
           <img
             src="/images/milo-plan-workspace.png"
-            srcSet="/images/milo-plan-workspace-648.webp 648w, /images/milo-plan-workspace-840.webp 840w, /images/milo-plan-workspace-1484.webp 1484w"
+            srcSet="/images/milo-plan-workspace-648.webp 648w, /images/milo-plan-workspace-840.webp 840w, /images/milo-plan-workspace-1080.webp 1080w, /images/milo-plan-workspace-1484.webp 1484w"
             sizes="(min-width: 1340px) 804px, (min-width: 1024px) calc(100vw - 536px), (min-width: 768px) calc(100vw - 66px), calc(100vw - 42px)"
             alt={t("publicHome.workspaceAlt")}
             width={1484}
