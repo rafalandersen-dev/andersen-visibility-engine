@@ -1,4 +1,9 @@
 import { z } from "zod";
+import {
+  allowedFindingImage,
+  datedLabRun,
+  savedPageSpeedFindings,
+} from "./technical-performance-findings";
 import { inspectionUrl } from "./google-index";
 const measurement = z.number().finite().nonnegative().nullable();
 const stamp = z
@@ -35,7 +40,9 @@ const lab = z.object({
   returnedRequested: z.string().max(8192).nullable(),
   finalUrl: z.string().max(8192).nullable(),
   runtimeFailed: z.boolean(),
+  runtimeError: z.object({}).strict().nullish(),
   fetchTime: stamp.nullable(),
+  findings: savedPageSpeedFindings,
   performanceScore: z.number().finite().min(0).max(100).nullable(),
   metrics: z.object({ lcpMs: measurement, cls: measurement, totalBlockingTimeMs: measurement }),
 });
@@ -108,8 +115,25 @@ export function readPerformanceObservation(row: {
         value.assessment = "unknown";
     } else {
       if (row.scope !== "url") return null;
-      if (!value.finalUrl || new URL(value.finalUrl).origin !== new URL(row.url).origin)
+      if (
+        value.returnedRequested !== row.url ||
+        !value.finalUrl ||
+        inspectionUrl(value.finalUrl) !== value.finalUrl ||
+        new URL(value.finalUrl).origin !== new URL(row.url).origin
+      )
         value.identityMatches = false;
+      if (
+        !value.identityMatches ||
+        value.runtimeFailed ||
+        !datedLabRun(value.fetchTime, value.observedAt)
+      )
+        value.findings = [];
+      else if (value.finalUrl) {
+        for (const finding of value.findings) {
+          if (finding.image && !allowedFindingImage(finding.image.name, value.finalUrl))
+            delete finding.image;
+        }
+      }
       if (!value.identityMatches || value.runtimeFailed) {
         value.performanceScore = null;
         value.metrics = { lcpMs: null, cls: null, totalBlockingTimeMs: null };
@@ -119,4 +143,12 @@ export function readPerformanceObservation(row: {
   } catch {
     return null;
   }
+}
+
+/** Shared links omit query parameters, which can include private page state. */
+export function performancePageLabel(raw: string | null) {
+  const valid = inspectionUrl(raw);
+  if (!valid) return null;
+  const url = new URL(valid);
+  return url.origin + url.pathname;
 }
