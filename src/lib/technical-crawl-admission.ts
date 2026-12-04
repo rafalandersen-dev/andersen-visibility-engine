@@ -12,7 +12,10 @@ export type CrawlConnectionAdmission = (
 
 /** Known policy refusal before a connection; the destination is scoped by the caller. */
 export class TechnicalPolicyRefusedError extends Error {
-  constructor(readonly url: string) {
+  constructor(
+    readonly url: string,
+    readonly outsideScope = false,
+  ) {
     super("technical_policy_refused");
     this.name = "TechnicalPolicyRefusedError";
   }

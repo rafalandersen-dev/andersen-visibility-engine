@@ -81,7 +81,7 @@ export function pageUrl(raw: string, maximum = 4096): URL {
   return url;
 }
 
-async function addressFor(url: URL, signal: AbortSignal, admitted = false) {
+async function addressFor(url: URL, signal: AbortSignal, admitted = false, expected?: string) {
   const hostname = url.hostname.replace(/^\[|\]$/g, "");
   const family = isIP(hostname);
   const addresses = family
@@ -97,6 +97,11 @@ async function addressFor(url: URL, signal: AbortSignal, admitted = false) {
   )
     throw new Error("blocked_address");
   // One connection attempt. No DNS re-resolution or fallback to unvetted IPs.
+  if (expected !== undefined) {
+    const match = addresses.find((r) => r.address === expected);
+    if (!match) throw new Error("blocked_address");
+    return match;
+  }
   return addresses.find((r) => r.family === 4) ?? addresses[0];
 }
 
@@ -285,6 +290,15 @@ export async function fetchPinnedResource(
     authorize?: (url: string) => boolean;
     admit?: CrawlConnectionAdmission;
     onUnsupportedRobotsTransport?: () => void;
+    // Fixed-site service reads must match independently verified DNS, never follow
+    // redirects, and stop with the authenticated request's local lifetime.
+    pinnedInspection?: { address: string; signal: AbortSignal; expiresAt: number };
+    readAdmittedInspection?: (
+      address: string,
+      signal: AbortSignal,
+      deadline: number,
+      pending: (inFlight: boolean) => void,
+    ) => Promise<PinnedResource | null>;
   },
 ): Promise<PinnedResource | null> {
   const maxBytes = options.purpose === "homepage" ? HOMEPAGE_MAX_BYTES : 512_000;
@@ -295,6 +309,11 @@ export async function fetchPinnedResource(
         ? /^(?:text\/(?:plain|xml)|application\/(?:xml|gzip|x-gzip|[a-z0-9.-]+\+xml))(?:\s*;|$)/i
         : /^(text\/(html|plain)|application\/xhtml\+xml)(?:\s*;|$)/i;
   const controller = new AbortController();
+  const expires = performance.now() + HOMEPAGE_TIMEOUT_MS;
+  const external = options.pinnedInspection?.signal;
+  const abort = () => controller.abort();
+  external?.addEventListener("abort", abort, { once: true });
+  if (external?.aborted) abort();
   let response: PageResponse | undefined;
   let knownHttpError: PinnedResource | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -313,6 +332,7 @@ export async function fetchPinnedResource(
     let url = pageUrl(raw, urlLimit);
     for (let hop = 0; hop <= 3; hop++) {
       let release: (() => Promise<void>) | undefined;
+      let remotePending = false;
       try {
         if (options.purpose !== "homepage" && (!options.origin || url.origin !== options.origin)) {
           if (["technical", "sitemap"].includes(options.purpose))
@@ -331,16 +351,34 @@ export async function fetchPinnedResource(
         if (reservation) release = reservation;
         controller.signal.throwIfAborted();
         if (reservation && !reservation.promote) throw new TechnicalCrawlAdmissionError("capacity");
-        const address = await addressFor(url, controller.signal, Boolean(reservation));
+        const address = await addressFor(
+          url,
+          controller.signal,
+          Boolean(reservation || options.pinnedInspection),
+          options.pinnedInspection?.address,
+        );
         controller.signal.throwIfAborted();
         if (reservation) await reservation.promote!(address.address);
         controller.signal.throwIfAborted();
+        if (options.readAdmittedInspection) {
+          if (!reservation?.promote) throw new TechnicalCrawlAdmissionError("ownership");
+          return await options.readAdmittedInspection(
+            address.address,
+            controller.signal,
+            expires,
+            (value) => {
+              remotePending = value;
+            },
+          );
+        }
         const accept =
           options.purpose === "sitemap"
             ? "application/xml,text/xml,text/plain,application/gzip,application/x-gzip,application/octet-stream"
             : options.purpose === "robots"
               ? "text/plain"
               : "text/html,application/xhtml+xml,text/plain";
+        if (options.pinnedInspection && Date.now() >= options.pinnedInspection.expiresAt)
+          throw new Error("timeout");
         response = await openPage(
           url,
           address,
@@ -360,6 +398,7 @@ export async function fetchPinnedResource(
         });
         const status = response.statusCode ?? 0;
         if ([301, 302, 303, 307, 308].includes(status)) {
+          if (options.pinnedInspection) throw new Error("redirect_refused");
           const location = response.headers.location;
           response.destroy();
           if (typeof location !== "string" || !location || hop === 3)
@@ -449,14 +488,18 @@ export async function fetchPinnedResource(
                 : ""
               : options.purpose === "sitemap"
                 ? new TextDecoder("utf-8", { fatal: true }).decode(payload)
-                : payload.toString("utf8"),
+                : options.pinnedInspection
+                  ? new TextDecoder("utf-8", { fatal: true }).decode(payload, { stream: truncated })
+                  : payload.toString("utf8"),
           truncated,
           observedAt: new Date().toISOString(),
         };
       } finally {
         // This belongs to actual request work, not the outer timeout race.
         response?.destroy();
-        if (release) await release().catch(() => {});
+        // Lost replies can leave the admitted remote socket running. The
+        // existing database TTL releases its slot conservatively in that case.
+        if (release && !remotePending) await release().catch(() => {});
       }
     }
     throw new Error("redirect_refused");
@@ -474,6 +517,7 @@ export async function fetchPinnedResource(
     return knownHttpError;
   } finally {
     clearTimeout(timer);
+    external?.removeEventListener("abort", abort);
     controller.abort();
     response?.destroy();
   }

@@ -84,3 +84,12 @@ export async function waitForPinnedHopReadiness(config: ReadinessConfig): Promis
   }
   return false;
 }
+
+/** Default OFF: enabled only when BOTH variables are set and the endpoint is HTTPS. */
+export function pinnedHopConfigFromEnv() {
+  const env = typeof process === "undefined" ? undefined : process.env;
+  const endpoint = env?.MILO_PINNED_HOP_URL?.trim();
+  const key = env?.MILO_PINNED_HOP_KEY;
+  if (!endpoint || !key || !/^https:\/\//i.test(endpoint)) return null;
+  return { endpoint, key, startupBudgetMs: PINNED_HOP_STARTUP_MS };
+}

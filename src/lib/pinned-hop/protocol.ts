@@ -146,6 +146,10 @@ export type HopResponse = z.infer<typeof hopResponseSchema>;
 
 /** Distinct labels: a signature for one message type is never valid for another. */
 export const HOP_LABELS = {
+  inspectionChallengeRequest: "milo-inspection/challenge-request/v1",
+  inspectionChallengeResponse: "milo-inspection/challenge-response/v1",
+  inspectionRequest: "milo-inspection/request/v1",
+  inspectionResponse: "milo-inspection/response/v1",
   challengeRequest: "milo-pinned-hop/challenge-request/v1",
   challengeResponse: "milo-pinned-hop/challenge-response/v1",
   hopRequest: "milo-pinned-hop/hop-request/v1",
@@ -213,3 +217,34 @@ export function fromBase64(value: string) {
   return new TextDecoder("utf-8").decode(bytes);
 }
 export const HOP_SIGNATURE_HEADER = "x-milo-hop-signature";
+
+export class HopStop extends Error {
+  constructor(readonly code: HopCode) {
+    super(code);
+  }
+}
+export async function readLimited(response: Response, limit: number, signal: AbortSignal) {
+  const reader = response.body?.getReader();
+  if (!reader) return new Uint8Array();
+  const parts: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > limit) throw new HopStop("response_invalid");
+      parts.push(value);
+    }
+  } finally {
+    void reader.cancel().catch(() => {});
+  }
+  const out = new Uint8Array(size);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}

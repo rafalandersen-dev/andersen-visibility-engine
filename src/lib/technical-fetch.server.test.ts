@@ -93,3 +93,22 @@ it.each([
     });
   },
 );
+
+it("reports a discovered page outside the fixed pilot before admission or a transport read", async () => {
+  vi.stubEnv("MILO_PINNED_HOP_URL", "https://milo-knowledge-transport.onrender.com");
+  vi.stubEnv("MILO_PINNED_HOP_KEY", crypto.randomUUID());
+  try {
+    const site = "https://milogrowth.com",
+      policy = robotsEvidence(404);
+    mocks.fetch.mockClear();
+    expect(await technicalPageFetcher(site, policy, admit)(site + "/unlisted")).toEqual({
+      state: "out_of_scope",
+    });
+    await expect(
+      technicalSitemapFetcher(site, policy, admit)(site + "/unlisted.xml"),
+    ).rejects.toMatchObject({ outsideScope: true });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});

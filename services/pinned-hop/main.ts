@@ -1,7 +1,7 @@
 /**
- * Entry point for the CC pinned-hop service candidate. NOT deployed, NOT part of
+ * Entry point for the Node pinned-hop service, built independently of
  * the app build. Build locally with the repository's existing esbuild:
- *   node node_modules/.bin/esbuild services/pinned-hop/main.ts --bundle \
+ *   ./node_modules/.bin/esbuild services/pinned-hop/main.ts --bundle \
  *     --platform=node --target=node22 --format=esm --outfile=<out>/pinned-hop.mjs
  * Required environment (provided by the host's secret store, never committed):
  *   MILO_PINNED_HOP_KEY  shared HMAC key, at least 32 bytes

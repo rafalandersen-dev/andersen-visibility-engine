@@ -1,3 +1,6 @@
+import { INSPECTION_ORIGIN } from "./pinned-hop/inspection-protocol";
+import { inspectionConfig } from "./pinned-hop/inspection-client.server";
+import { PINNED_HOP_STARTUP_MS, waitForPinnedHopReadiness } from "./pinned-hop/readiness.server";
 import { TechnicalCrawlAdmissionError } from "./technical-crawl-admission";
 import {
   technicalConnectionAdmission,
@@ -180,6 +183,26 @@ export async function stepTechnicalRun(
   },
 ) {
   const target = technicalRunTarget.parse(raw);
+  // A sleeping Free instance can need ~41 seconds. Warm only an owned, active
+  // pilot before claiming the 45-second run lease or 20-second dispatch slot.
+  const pilot = inspectionConfig(INSPECTION_ORIGIN);
+  if (pilot) {
+    const saved = await readTechnicalRun(user, target, deps.rpc);
+    if (
+      saved?.origin === INSPECTION_ORIGIN &&
+      (saved.status === "preparing" ||
+        (saved.status === "running" &&
+          deps.now().getTime() - Date.parse(saved.updatedAt) >= 300_000))
+    ) {
+      if (
+        !(await waitForPinnedHopReadiness({
+          endpoint: pilot.endpoint,
+          startupBudgetMs: PINNED_HOP_STARTUP_MS,
+        }))
+      )
+        throw new Error("technical_crawl_transport_unavailable");
+    }
+  }
   const claimed = await call(deps.rpc, "claim_technical_crawl", {
     p_user: user,
     p_project: target.projectId,
