@@ -1,6 +1,10 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
+import { savedLabRow } from "@/lib/__fixtures__/pagespeed-lab";
+import { pageSpeedFindingCopy } from "@/i18n/pagespeed-findings";
+import { UI_LANGUAGE_CODES } from "@/i18n/ui-languages";
+import { seoFixText } from "@/i18n/seo-fix-prompt";
 import { technicalPerformanceCopy } from "@/i18n/technical-performance";
 import { normalizeCrux, normalizeLighthouse } from "@/lib/technical-performance";
 import {
@@ -10,6 +14,7 @@ import {
 import type { Project } from "@/lib/types";
 const state = vi.hoisted(() => ({
   requests: [] as unknown[],
+  language: "en" as (typeof UI_LANGUAGE_CODES)[number],
   configured: { crux: false, pagespeed: false },
 }));
 vi.mock("@tanstack/react-query", () => ({
@@ -22,7 +27,10 @@ vi.mock("@tanstack/react-query", () => ({
   }),
 }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => technicalPerformanceCopy.en[key] ?? key }));
+vi.mock("@/i18n", () => ({
+  useAppLanguage: () => state.language,
+  useT: () => (key: string) => technicalPerformanceCopy[state.language][key] ?? key,
+}));
 vi.mock("@/lib/store", () => ({ saveWorkspaceNow: vi.fn() }));
 vi.mock("@/lib/technical-performance.functions", () => ({
   listTechnicalPerformanceFn: vi.fn(),
@@ -158,3 +166,41 @@ describe("performance evidence customer view", () => {
     });
   });
 });
+
+it.each(UI_LANGUAGE_CODES)(
+  "renders localized advice, separate lab estimates and the copy action in %s",
+  (language) => {
+    state.language = language;
+    try {
+      const row = savedLabRow();
+      state.requests = [row];
+      const html = renderToStaticMarkup(createElement(TechnicalPerformancePanel, { project }));
+      const copy = pageSpeedFindingCopy[language];
+      for (const advice of Object.values(copy.advice)) expect(html).toContain(advice);
+      expect(html).toContain(copy.retest);
+      expect(html).toContain(copy.metricNames);
+      const measured = JSON.parse(row.observationJson).metrics;
+      expect(html).toContain(measured.lcpMs.toLocaleString(language, { maximumFractionDigits: 0 }));
+      expect(html).toContain(measured.cls.toLocaleString(language, { maximumFractionDigits: 3 }));
+      expect(html).not.toContain(String(measured.lcpMs));
+      expect(html).not.toContain(String(measured.cls));
+      const bytes = new Intl.NumberFormat(language, {
+        style: "unit",
+        unit: "byte",
+        unitDisplay: "long",
+      });
+      expect(html).toContain(bytes.format(1219210));
+      expect(html).toContain("milo-plan-workspace.png");
+      expect(html).toContain("FCP 800 ms · LCP 650 ms");
+      expect(html.split(seoFixText(language, "copy")).length - 1).toBe(3);
+      for (const status of ["unknown", "held", "failed", "running"]) {
+        state.requests = [{ ...row, status }];
+        expect(
+          renderToStaticMarkup(createElement(TechnicalPerformancePanel, { project })),
+        ).not.toContain(copy.estimate);
+      }
+    } finally {
+      state.language = "en";
+    }
+  },
+);
