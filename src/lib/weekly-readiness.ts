@@ -23,7 +23,15 @@ export const weeklyQueueSchema = z
  * status using the real queue while retaining every owner-reserved instant. */
 export function weeklyReadiness(
   input: Omit<Parameters<typeof planWeeklyPreparation>[0], "assets"> & {
-    assets: ContentAsset[];
+    assets: Pick<
+      ContentAsset,
+      | "id"
+      | "title"
+      | "projectId"
+      | "autoScheduledFor"
+      | "autoSchedulerPlannedAt"
+      | "scheduledPublishAt"
+    >[];
     queue: z.infer<typeof weeklyQueueSchema>;
   },
 ) {
