@@ -90,30 +90,66 @@ export async function setSchedulerControl(
   return result;
 }
 
+/** Body-free scheduling view of a project + content, supplied by a caller that
+ * already read it compactly (weekly executor idle/queued ticks) so the full
+ * ~6 MB workspace bundle is never fetched here. specialistEvidence degrades to
+ * empty — compact callers do not consume it; the UI never injects. */
+export type WeeklyPreparationInput = {
+  project: Pick<import("./types").Project, "id" | "autoScheduler" | "gscLite">;
+  assets: Pick<
+    import("./types").ContentAsset,
+    | "id"
+    | "title"
+    | "projectId"
+    | "autoScheduledFor"
+    | "autoSchedulerPlannedAt"
+    | "scheduledPublishAt"
+  >[];
+};
+
 export async function readWeeklyPreparation(
   target: z.infer<typeof scopeSchema>,
   weekStart: string,
   now = new Date(),
+  injected?: WeeklyPreparationInput,
 ) {
   const scope = scopeSchema.parse(target);
   z.string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .parse(weekStart);
-  const { readWorkspaceRow } = await import("./workspace.server");
   const { normalizeAutoSchedulerConfig } = await import("./auto-scheduler");
   const { weeklyReadiness, weeklyQueueSchema } = await import("./weekly-readiness");
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const workspace = (await readWorkspaceRow(scope.ownerId))?.data;
-  const projects = Array.isArray(workspace?.projects)
-    ? (workspace.projects as import("./types").Project[])
-    : [];
-  const project = projects.find((p) => p.id === scope.projectId);
-  if (!project) throw new SchedulerControlUnavailableError();
+  let project: WeeklyPreparationInput["project"];
+  let assets: WeeklyPreparationInput["assets"];
+  let audits: import("./types").AuditResult[];
+  let advice: import("./types").AiVisibilityAnalysisResult[];
+  if (injected) {
+    if (injected.project.id !== scope.projectId) throw new SchedulerControlUnavailableError();
+    project = injected.project;
+    assets = injected.assets.filter((a) => a.projectId === scope.projectId);
+    audits = [];
+    advice = [];
+  } else {
+    const { readWorkspaceRow } = await import("./workspace.server");
+    const workspace = (await readWorkspaceRow(scope.ownerId))?.data;
+    const projects = Array.isArray(workspace?.projects)
+      ? (workspace.projects as import("./types").Project[])
+      : [];
+    const found = projects.find((p) => p.id === scope.projectId);
+    if (!found) throw new SchedulerControlUnavailableError();
+    project = found;
+    assets = (
+      Array.isArray(workspace?.content)
+        ? (workspace.content as import("./types").ContentAsset[])
+        : []
+    ).filter((a) => a.projectId === scope.projectId);
+    audits = (workspace?.audits ?? []) as import("./types").AuditResult[];
+    advice = (workspace?.aiVisibilityAnalyses ??
+      []) as import("./types").AiVisibilityAnalysisResult[];
+  }
   const control = await readSchedulerControl(scope);
   const schedule = normalizeAutoSchedulerConfig(project.autoScheduler);
-  const assets = (
-    Array.isArray(workspace?.content) ? (workspace.content as import("./types").ContentAsset[]) : []
-  ).filter((a) => a.projectId === scope.projectId);
   // Include cancellations/failures as reservations, so a retry cannot replace an
   // owner's decision. Whole-month legacy reservations also need earlier queue
   // instants. Keep the full bounded source and verify its exact count because
@@ -176,12 +212,7 @@ export async function readWeeklyPreparation(
           : null,
     })),
     summary,
-    specialistEvidence: specialistSavedEvidence({
-      project,
-      audits: (workspace?.audits ?? []) as import("./types").AuditResult[],
-      advice: (workspace?.aiVisibilityAnalyses ??
-        []) as import("./types").AiVisibilityAnalysisResult[],
-    }),
+    specialistEvidence: specialistSavedEvidence({ project, audits, advice }),
     control,
     enabled: schedule.enabled,
     timeZone: schedule.timeZone,

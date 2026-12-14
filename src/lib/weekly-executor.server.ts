@@ -5,6 +5,7 @@ import { localWeekStart } from "./weekly-preparation";
 import {
   readWeeklyPreparation as readWeeklyPreparationRaw,
   readSchedulerControl,
+  type WeeklyPreparationInput,
 } from "./weekly-preparation.server";
 import { readWeeklyStages, runWeeklyStage } from "./weekly-stage.server";
 import { refreshWeeklySources, WeeklySourceReviewRequiredError } from "./weekly-sources.server";
@@ -142,6 +143,59 @@ async function snapshot(scope: Scope) {
     throw new Error("weekly_input_too_large");
   return { row, project, content, opportunities, services };
 }
+type PlanningAsset = WeeklyPreparationInput["assets"][number] & { status?: ContentAsset["status"] };
+/** Fetch only planning fields. Missing or truncated projections fall back to
+ * the original workspace read, including legacy backfill. */
+async function compactWorkspace(
+  scope: Scope,
+): Promise<{ project: WeeklyPreparationInput["project"]; assets: PlanningAsset[] } | null> {
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  // runWeeklyProject validates the ID before interpolation into the filter.
+  const { data, count, error } = await supabaseAdmin
+    .from("workspace_entities")
+    .select(
+      "collection,entity_id,autoScheduler:data->autoScheduler,projectId:data->>projectId,title:data->>title,status:data->>status,autoScheduledFor:data->>autoScheduledFor,autoSchedulerPlannedAt:data->>autoSchedulerPlannedAt,scheduledPublishAt:data->>scheduledPublishAt",
+      { count: "exact" },
+    )
+    .eq("user_id", scope.ownerId)
+    .or(
+      `and(collection.eq.projects,entity_id.eq.${scope.projectId}),and(collection.eq.content,data->>projectId.eq.${scope.projectId})`,
+    )
+    .order("ord")
+    .order("entity_id")
+    .limit(5001)
+    .abortSignal(AbortSignal.timeout(10000));
+  if (
+    error ||
+    !Array.isArray(data) ||
+    !Number.isInteger(count) ||
+    data.length !== count ||
+    data.length > 5001
+  )
+    return null;
+  const projectRow = data.find(
+    (r) => r.collection === "projects" && r.entity_id === scope.projectId,
+  );
+  if (!projectRow?.autoScheduler) return null;
+  const assets = data
+    .filter((r) => r.collection === "content" && r.projectId === scope.projectId)
+    .map((r) => ({
+      id: String(r.entity_id),
+      title: String(r.title ?? ""),
+      projectId: String(r.projectId ?? ""),
+      status: (r.status as ContentAsset["status"] | null) ?? undefined,
+      autoScheduledFor: r.autoScheduledFor ?? undefined,
+      autoSchedulerPlannedAt: r.autoSchedulerPlannedAt ?? undefined,
+      scheduledPublishAt: r.scheduledPublishAt ?? undefined,
+    }));
+  return {
+    project: {
+      id: scope.projectId,
+      autoScheduler: projectRow.autoScheduler as Project["autoScheduler"],
+    },
+    assets,
+  };
+}
 async function context(scope: Scope, state: Awaited<ReturnType<typeof snapshot>>) {
   const knowledge = await loadProjectKnowledgeContext(scope, "text");
   const project = knowledge.brandIntelligence
@@ -171,9 +225,21 @@ export async function runWeeklyAutoScheduler(now = new Date()) {
 export async function runWeeklyProject(scope: Scope, now = new Date()) {
   scope = scopeSchema.parse(scope);
   const started = Date.now();
-  let state = await snapshot(scope);
+  // Idle/queued ticks never fetch the ~6 MB bundle: one body-free compact read
+  // supplies the schedule config + scheduling fields. The full snapshot is
+  // loaded lazily only once a stage does real work (assertActive, below). Any
+  // unavailable/inconsistent compact input falls back to the full snapshot path.
+  const compact = await compactWorkspace(scope).catch(() => null);
+  let state!: Awaited<ReturnType<typeof snapshot>>;
+  if (!compact) state = await snapshot(scope);
+  const planningProject = compact?.project ?? state.project;
+  // Only this project's assets may drive the current-week approval check below,
+  // so a cross-project asset can never advance or queue the wrong week.
+  const planningAssets = (compact?.assets ?? state.content).filter(
+    (a) => a.projectId === scope.projectId,
+  );
   const testWindow = await readWeeklyTestWindow(scope);
-  const cfg = normalizeAutoSchedulerConfig(state.project.autoScheduler);
+  const cfg = normalizeAutoSchedulerConfig(planningProject.autoScheduler);
   const currentWeek = localWeekStart(now, cfg.timeZone);
   const nextWeek = new Date(Date.parse(currentWeek + "T00:00:00Z") + 7 * 86400000)
     .toISOString()
@@ -181,7 +247,12 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
   // Finish an already-started current week before the next one; missed slots
   // remain held. Never backfill an unstarted current week after its review lead.
   const currentStages = await readWeeklyStages(scope, `week:${currentWeek}`);
-  const currentReadiness = await readWeeklyPreparation(scope, currentWeek, now);
+  const currentReadiness = await readWeeklyPreparation(
+    scope,
+    currentWeek,
+    now,
+    compact ?? undefined,
+  );
   const week = currentStages.some((s) => {
     const slot = currentReadiness.readiness.find(
       (r) => Date.parse(r.publishAt) === Date.parse(s.publishAt),
@@ -198,12 +269,12 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
         (other) => other.publishAt === s.publishAt && other.stage === "image" && other.deliveredAt,
       ) ||
       (cfg.mode === "auto_publish" &&
-        state.content.some((a) => a.id === s.outputId && a.status === "Approved"))
+        planningAssets.some((a) => a.id === s.outputId && a.status === "Approved"))
     );
   })
     ? currentWeek
     : nextWeek;
-  let readiness = await readWeeklyPreparation(scope, week, now);
+  let readiness = await readWeeklyPreparation(scope, week, now, compact ?? undefined);
   const period = readiness.period;
   let action: z.infer<typeof weeklySummarySchema>["action"] = "waiting";
   const report = async (checked?: typeof readiness) => {
@@ -230,7 +301,7 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     return { projectId: scope.projectId, period, ...summary };
   };
   if (!readiness.enabled || readiness.control.engine !== "weekly" || !readiness.due)
-    return report();
+    return report(readiness);
   // Pre-T0, T1-exact, post-T1, revoked or a drifted scheduler revision/
   // configuration: no lease is claimed and no stage is started. Retention,
   // recovery and reconciliation remain reachable through their own RPCs.
@@ -293,6 +364,20 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
         )
           throw new Error("weekly_test_window_closed");
       }
+    }
+    // A compact plan is never authority to start work. Re-read the full
+    // inputs under lease, retaining the original revision for the final guard.
+    if (compact) {
+      const fresh = await readWeeklyPreparation(scope, week, now);
+      if (
+        !fresh.enabled ||
+        !fresh.due ||
+        fresh.control.engine !== "weekly" ||
+        fresh.control.revision !== readiness.control.revision ||
+        fresh.period !== period
+      )
+        throw new Error("weekly_context_changed");
+      readiness = fresh;
     }
     await assertActive();
     let stages = await readWeeklyStages(scope, period);

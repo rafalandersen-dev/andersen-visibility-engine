@@ -26,6 +26,7 @@ const h = vi.hoisted(() => ({
   mirror: vi.fn(),
   approved: vi.fn(),
   testWindow: vi.fn(),
+  from: vi.fn(),
 }));
 // The bounded-observation policy is OPTIONAL. Every existing case below keeps
 // `null` (project not registered) so ordinary behaviour is unchanged; the
@@ -68,7 +69,9 @@ vi.mock("./image-preview.server", () => ({
 }));
 vi.mock("./scheduler-approval.server", () => ({ armSchedulerPublication: h.arm }));
 vi.mock("./publication-approval.server", () => ({ assertPublicationApproved: h.approved }));
-vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: { rpc: h.rpc } }));
+vi.mock("@/integrations/supabase/client.server", () => ({
+  supabaseAdmin: { rpc: h.rpc, from: h.from },
+}));
 import { runWeeklyProject } from "./weekly-executor.server";
 const scope = { ownerId: "00000000-0000-4000-8000-000000000001", projectId: "p" };
 const now = new Date("2026-09-11T16:00:00Z");
@@ -913,5 +916,154 @@ describe("optional bounded observation policy", () => {
     expect(h.discover).toHaveBeenCalledTimes(2);
     expect(h.generate).toHaveBeenCalledTimes(2);
     expect(h.image).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("compact idle/queued planning read", () => {
+  // Existing cases exercise the full fallback. Check the optimized query here.
+  const compactBuilder = (
+    rows: Record<string, unknown>[] | null,
+    count: number | null = rows?.length ?? null,
+    error: unknown = null,
+  ) => ({
+    select: vi.fn().mockReturnThis(),
+    eq: vi.fn().mockReturnThis(),
+    or: vi.fn().mockReturnThis(),
+    order: vi.fn().mockReturnThis(),
+    limit: vi.fn().mockReturnThis(),
+    abortSignal: vi.fn().mockResolvedValue({ data: rows, count, error }),
+  });
+  const projectRow = () => ({
+    collection: "projects",
+    entity_id: "p",
+    autoScheduler: workspace.projects[0].autoScheduler,
+    projectId: null,
+    title: null,
+    status: null,
+    autoScheduledFor: null,
+    autoSchedulerPlannedAt: null,
+    scheduledPublishAt: null,
+  });
+  const contentRow = (a: ContentAsset, projectId: string = a.projectId) => ({
+    collection: "content",
+    entity_id: a.id,
+    autoScheduler: null,
+    projectId,
+    title: a.title,
+    status: a.status ?? null,
+    autoScheduledFor: a.autoScheduledFor ?? null,
+    autoSchedulerPlannedAt: a.autoSchedulerPlannedAt ?? null,
+    scheduledPublishAt: a.scheduledPublishAt ?? null,
+  });
+  const compactRows = (projectId?: string) => [
+    projectRow(),
+    ...workspace.content.map((a) => contentRow(a, projectId)),
+  ];
+
+  it("plans an idle tick without fetching the full workspace bundle", async () => {
+    const query = compactBuilder([projectRow()]);
+    h.from.mockReturnValue(query);
+    expect(await runWeeklyProject(scope, new Date("2026-09-10T08:00:00Z"))).toMatchObject({
+      action: "waiting",
+    });
+    expect(h.from).toHaveBeenCalledWith("workspace_entities");
+    expect(query.eq).toHaveBeenCalledWith("user_id", scope.ownerId);
+    expect(query.or).toHaveBeenCalledWith(
+      "and(collection.eq.projects,entity_id.eq.p),and(collection.eq.content,data->>projectId.eq.p)",
+    );
+    expect(query.select.mock.calls[0][0]).not.toMatch(/body|markdown|(^|,)data(,|$)/);
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.acquire).not.toHaveBeenCalled();
+  });
+
+  it("reports a fully queued week off the compact read with no bundle, lease or stage", async () => {
+    const slots = ["2026-09-15T07:00:00.000Z", "2026-09-17T07:00:00.000Z"];
+    workspace.content = slots.map(
+      (publishAt, i) =>
+        ({
+          id: `manual${i}`,
+          projectId: "p",
+          title: `Manual ${i}`,
+          status: "Approved",
+          autoSchedulerPlannedAt: publishAt,
+          scheduledPublishAt: publishAt,
+        }) as ContentAsset,
+    );
+    queue = slots.map((publishAt, i) => ({
+      assetId: `manual${i}`,
+      publishAt,
+      status: "pending" as const,
+    }));
+    h.from.mockImplementation(() => compactBuilder(compactRows()));
+    expect(await runWeeklyProject(scope, now)).toMatchObject({
+      period: "week:2026-09-14",
+      action: "queued",
+      queued: 2,
+      uncovered: 0,
+    });
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.acquire).not.toHaveBeenCalled();
+    expect(h.runStage).not.toHaveBeenCalled();
+  });
+
+  it("stops if scheduling control changes between planning and final readiness", async () => {
+    h.from.mockReturnValue(compactBuilder([projectRow()]));
+    const original = h.readiness.getMockImplementation()!;
+    h.readiness.mockImplementation(async (...args) => {
+      const current = await original(...args);
+      return args[3]
+        ? current
+        : { ...current, control: { ...control, revision: control.revision + 1 } };
+    });
+    expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "context-changed" });
+    expect(h.release).toHaveBeenCalledOnce();
+    expect(h.approved).not.toHaveBeenCalled();
+    expect(h.arm).not.toHaveBeenCalled();
+    expect(h.runStage).not.toHaveBeenCalled();
+    expect(h.refresh).not.toHaveBeenCalled();
+  });
+
+  it("refreshes the full bundle and runs the protected approval when a due slot does work", async () => {
+    for (let i = 0; i < 3; i++) await runWeeklyProject(scope, now);
+    workspace.projects[0].autoScheduler!.mode = "auto_publish";
+    const asset = workspace.content[0];
+    asset.status = "Approved";
+    h.arm.mockImplementation(async () => {
+      queue.push({
+        assetId: asset.id,
+        publishAt: asset.autoSchedulerPlannedAt!,
+        status: "pending",
+      });
+    });
+    h.read.mockClear();
+    h.from.mockImplementation(() => compactBuilder(compactRows()));
+    expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "queued" });
+    expect(h.from).toHaveBeenCalled();
+    expect(h.read).toHaveBeenCalled();
+    expect(h.approved).toHaveBeenCalled();
+    expect(h.arm).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["errors", () => compactBuilder(null, null, new Error("weekly_storage_unavailable"))],
+    ["is truncated or count-inconsistent", () => compactBuilder([projectRow()], 7)],
+  ])("falls back to the full snapshot path when the compact read %s", async (_label, build) => {
+    h.from.mockImplementation(build);
+    await runWeeklyProject(scope, now);
+    expect(h.from).toHaveBeenCalled();
+    expect(h.read).toHaveBeenCalled();
+  });
+
+  it.each([
+    ["only its own approved asset keeps the current week", "p", "week:2026-09-14"],
+    ["a foreign-project asset never advances the current week", "other", "week:2026-09-21"],
+  ])("isolates planning so %s", async (_label, projectId, period) => {
+    for (let i = 0; i < 6; i++) await runWeeklyProject(scope, now);
+    workspace.projects[0].autoScheduler!.mode = "auto_publish";
+    for (const a of workspace.content) a.status = "Approved";
+    h.from.mockImplementation(() => compactBuilder(compactRows(projectId)));
+    expect(await runWeeklyProject(scope, new Date("2026-09-16T08:00:00Z"))).toMatchObject({
+      period,
+    });
   });
 });

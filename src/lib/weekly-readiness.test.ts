@@ -23,7 +23,13 @@ describe("truthful weekly readiness", () => {
   it("does not call approval or a schedule mirror queued", () => {
     const result = weeklyReadiness({
       ...base,
-      assets: [{ ...asset, scheduledPublishAt: instant, scheduledPublishStatus: "pending" }],
+      assets: [
+        {
+          ...asset,
+          scheduledPublishAt: instant,
+          scheduledPublishStatus: "pending",
+        } as ContentAsset,
+      ],
     });
     expect(result.readiness[0]).toMatchObject({ state: "drafted", assetId: "a" });
     expect(result.missing.map((s) => s.localDate)).toEqual(["2026-09-17"]);
