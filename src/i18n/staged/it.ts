@@ -124,7 +124,7 @@ export const IT_STAGED_BATCHES = [
     copy: stagedBillingScreen(itBillingScreen),
     namespaces: ["billingScreen"],
     sourceRevision: "5804ec62b92d2a2d957a7b3fb536b7c5225ff128 (126 added keys: English fallback)",
-    sourceHash: "392ef009ccb9de83e3b6d64691a9a1aaee3ea0f59008db22c806638b5873477f",
+    sourceHash: "5cfd761dbc49d54fbdb3438efd734fbfa3e36539aca7f1970efdde79ee22e866",
   },
   {
     name: "evidence screen",

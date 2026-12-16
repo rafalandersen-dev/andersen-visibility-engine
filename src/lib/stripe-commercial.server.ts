@@ -1028,7 +1028,7 @@ interface ScopedClient {
 }
 
 /**
- * The ONE minimal, service-only table read in this module.
+ * The minimal, service-only read of an operation's original terms.
  *
  * `read_operation` deliberately omits the selection, the params fingerprint,
  * the idempotency key and the quote identity — and a recovery has to re-assert
@@ -1071,6 +1071,30 @@ async function readOriginalOperationTerms(
       idempotencyKey: str(record.idempotency_key),
       baselineInvoiceId: str(record.baseline_invoice_id) || null,
     };
+  } catch {
+    return "uncertain";
+  }
+}
+
+/** Did one of this owner's own operations create this schedule? Only a recorded
+ * `schedule_id` proves it; anybody else's schedule is never released. */
+async function ownsSchedule(
+  userId: string,
+  ctx: RecoveryContext,
+  scheduleId: string,
+): Promise<boolean | "uncertain"> {
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data, error } = await (supabaseAdmin as unknown as ScopedClient)
+      .from("stripe_commercial_operations")
+      .select("operation_id")
+      .eq("schedule_id", scheduleId)
+      .eq("subscription_id", ctx.subscriptionId)
+      .eq("user_id", userId)
+      .eq("account_id", ctx.accountId)
+      .eq("mode", ctx.mode)
+      .maybeSingle();
+    return error ? "uncertain" : data !== null;
   } catch {
     return "uncertain";
   }
@@ -2489,6 +2513,10 @@ export interface CancellationResult {
  * and the projection gate forever while the caller was told the cancellation
  * was done. The flag is still what the outcome is proved from — but only after
  * this operation has been read and settled.
+ *
+ * A SCHEDULED REDUCTION IS RELEASED FIRST, because Stripe refuses the flag while
+ * a schedule is attached. Releasing drops the reduction and changes nothing in
+ * the paid period, so reversing the cancellation renews on the current plan.
  */
 export async function requestSubscriptionCancellation(
   input: { userId: string; operationId: string; mode: StripeMode },
@@ -2502,6 +2530,13 @@ export async function requestSubscriptionCancellation(
   const resolved = await recoveryContext(input, deps);
   if (!resolved.ok) return resolved;
   const { ctx } = resolved;
+  const scheduleId = ctx.snapshot.scheduleId;
+  if (scheduleId) {
+    // Checked before the operation exists, so a refusal strands nothing.
+    const owned = await ownsSchedule(input.userId, ctx, scheduleId);
+    if (owned === "uncertain") return { ok: false, reason: "operation_unavailable" };
+    if (!owned) return { ok: false, reason: "schedule_conflict" };
+  }
 
   const scope: OperationScope = {
     p_operation: input.operationId,
@@ -2573,6 +2608,24 @@ export async function requestSubscriptionCancellation(
       return { ok: false, reason: "operation_fenced" };
     }
     try {
+      // A failure after this release leaves the operation open; the retry finds
+      // no schedule and sends only the cancellation.
+      if (scheduleId)
+        await stripeProviderCall(
+          `subscription_schedules/${encodeURIComponent(scheduleId)}/release`,
+          {
+            mode: ctx.mode,
+            method: "POST",
+            body: new URLSearchParams(),
+            idempotencyKey: `${idempotencyKey}:release`,
+          },
+          ctx.config,
+          ctx.fetchImpl,
+        );
+      if (!step.stillRetainable()) {
+        await step.advance("fenced", { expected: "dispatching" });
+        return { ok: false, reason: "operation_fenced" };
+      }
       await stripeProviderCall(
         `subscriptions/${encodeURIComponent(ctx.subscriptionId)}`,
         {
@@ -2680,7 +2733,7 @@ export async function reverseSubscriptionCancellation(
     cancelAtPeriodEnd: false,
     effectiveAt: new Date(snapshot.currentPeriodEnd * 1000).toISOString(),
     operationId: input.operationId,
-    note: "The cancellation has been withdrawn and the subscription will renew as before.",
+    note: "The cancellation has been withdrawn and the subscription will renew on its current plan and seats.",
   });
   if (operation.state === "applied") {
     if (ctx.snapshot.cancelAtPeriodEnd) return { ok: false, reason: "cancellation_recreated" };

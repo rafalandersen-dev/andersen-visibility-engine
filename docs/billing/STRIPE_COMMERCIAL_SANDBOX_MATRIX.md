@@ -101,7 +101,9 @@ Pro with 3 seats → Pro with 0 seats, team currently within the reduced allowan
 
 **Sandbox result, 16 December 2026 (local pass, test clock).** Pro with 3 seats to Growth moved at the period end with nothing charged at confirmation. The real adoption reply carried null `billing_thresholds`, empty `discounts`, a switched-off phase `automatic_tax` with `disabled_reason: null`, and null invoice-setting extras; those exact empty forms are now accepted and any real value still holds. Stripe also returned the open-ended reduced phase with an `end_date` one billing period later, which is accepted under `release`. Crash-recovery rows were not run.
 
-**Open finding, same pass.** While the schedule is attached, Stripe refuses `cancel_at_period_end` on the subscription, so a cancellation after a scheduled reduction ends as `cancellation_uncertain` and the subscription renews. The schedule stays attached for one more billing period after the reduction takes effect, and Stripe still refuses then. This must be fixed before live billing.
+**Cancelling with a reduction scheduled, same day.** Stripe refuses `cancel_at_period_end` while the schedule is attached, which includes one more billing period after the reduction takes effect. The cancel path now releases the recorded schedule first. Passed: cancel before the boundary, reversal (renews on the current plan and seats), a second reduction and cancel, cancel after the reduction took effect, replay, and real expiry in both cases.
+
+**Open finding.** For that same extra billing period a new plan or seat change is refused `schedule_conflict`, so a customer whose reduction has just taken effect cannot upgrade until the schedule ends.
 
 ### B6 — Capacity conflict on a reduction (all three bundles)
 

@@ -123,7 +123,7 @@ export const billingScreenCopy: Record<OnboardingLanguage, Readonly<Record<strin
     "billingScreen.commercial.working": "Working…",
     "billingScreen.commercial.cancel.title": "Cancel your subscription",
     "billingScreen.commercial.cancel.body":
-      "Your plan stays active until the end of the period you have paid for and then stops. You will not be charged again.",
+      "Your plan stays active until the end of the period you have paid for and then stops. You will not be charged again. Any change you have scheduled to a lower plan or fewer seats is dropped.",
     "billingScreen.commercial.cancel.until": "Access continues until {date}.",
     "billingScreen.commercial.cancel.untilUnknown":
       "The exact end date is not available from the billing record yet.",
@@ -370,7 +370,7 @@ export const billingScreenCopy: Record<OnboardingLanguage, Readonly<Record<strin
     "billingScreen.commercial.working": "Trwa…",
     "billingScreen.commercial.cancel.title": "Anuluj subskrypcję",
     "billingScreen.commercial.cancel.body":
-      "Plan pozostaje aktywny do końca opłaconego okresu, a potem się kończy. Nie zostanie pobrana kolejna opłata.",
+      "Plan pozostaje aktywny do końca opłaconego okresu, a potem się kończy. Nie zostanie pobrana kolejna opłata. Zaplanowane przejście na niższy plan lub mniejszą liczbę miejsc zostanie usunięte.",
     "billingScreen.commercial.cancel.until": "Dostęp trwa do {date}.",
     "billingScreen.commercial.cancel.untilUnknown":
       "Dokładna data zakończenia nie jest jeszcze dostępna w zapisie rozliczeniowym.",
@@ -621,7 +621,7 @@ export const billingScreenCopy: Record<OnboardingLanguage, Readonly<Record<strin
     "billingScreen.commercial.working": "Pågår…",
     "billingScreen.commercial.cancel.title": "Säg upp ditt abonnemang",
     "billingScreen.commercial.cancel.body":
-      "Ditt abonnemang är aktivt till slutet av den period du har betalat för och upphör sedan. Du debiteras inte igen.",
+      "Ditt abonnemang är aktivt till slutet av den period du har betalat för och upphör sedan. Du debiteras inte igen. En planerad ändring till en lägre plan eller färre platser tas bort.",
     "billingScreen.commercial.cancel.until": "Åtkomsten fortsätter till {date}.",
     "billingScreen.commercial.cancel.untilUnknown":
       "Det exakta slutdatumet finns ännu inte i faktureringsunderlaget.",
@@ -872,7 +872,7 @@ export const billingScreenCopy: Record<OnboardingLanguage, Readonly<Record<strin
     "billingScreen.commercial.working": "I gang…",
     "billingScreen.commercial.cancel.title": "Opsig dit abonnement",
     "billingScreen.commercial.cancel.body":
-      "Dit abonnement er aktivt indtil udgangen af den periode, du har betalt for, og stopper derefter. Du bliver ikke opkrævet igen.",
+      "Dit abonnement er aktivt indtil udgangen af den periode, du har betalt for, og stopper derefter. Du bliver ikke opkrævet igen. En planlagt ændring til en lavere plan eller færre pladser fjernes.",
     "billingScreen.commercial.cancel.until": "Adgangen fortsætter til {date}.",
     "billingScreen.commercial.cancel.untilUnknown":
       "Den præcise slutdato findes endnu ikke i faktureringsgrundlaget.",
