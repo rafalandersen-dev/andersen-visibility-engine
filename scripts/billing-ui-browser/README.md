@@ -49,7 +49,8 @@ dialog.
 **Synthetic, replaced at bundle resolution:** `@/lib/store`, `@/lib/auth`,
 `@tanstack/react-router`, `sonner`, `@/components/AppShell`,
 `@/components/StripeSandboxPanel`, and the server functions in
-`stripe-commercial.functions.ts`, `entitlements.functions.ts` and
+`stripe-commercial.functions.ts`, `stripe-lifecycle.functions.ts`,
+`entitlements.functions.ts` and
 `billing.functions.ts`. Any other `*.functions.ts` is stubbed to refuse.
 
 The synthetic server answers in the **accepted caller API shapes** only, and it
@@ -85,6 +86,8 @@ All controls are in the black bar at the top.
 | **Language**                      | en / pl / sv / da, through the real i18n resolver. Resets the fixture.                                                                                                                                                                                                                                           |
 | **User**                          | Switches the signed-in identity, so a response in flight for the previous user can be observed being discarded.                                                                                                                                                                                                  |
 | **Owner role**                    | Toggles the owner-only sections.                                                                                                                                                                                                                                                                                 |
+| **Test checkout**                 | Allowlists the account for a test checkout and remounts. Off (the default) must show the paid plan hold. The synthetic payment page is only a `#` address.                                                                                                                                                       |
+| **Checkout fails**                | The checkout request answers with an uncertain outcome; a retry must send the same `requestId`.                                                                                                                                                                                                                  |
 | **Projection verified**           | When on, an applied confirmation also settles the synthetic projection immediately. Turning it on ALSO settles an applied operation that is already pending, so the scenario below needs no second request. When off (the default) the projection stays pending — the honest default.                            |
 | **Settle synthetic projection**   | Settles the pending synthetic projection on its own, with no commercial request at all. Enabled only after an operation actually answered `applied`; a declined, uncertain, fenced or refused operation is never turned into a success by it.                                                                    |
 | **Remount route (reentry)**       | Remounts the real route with the synthetic server state untouched.                                                                                                                                                                                                                                               |

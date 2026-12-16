@@ -48,6 +48,7 @@ const FIXTURE_MODULES = {
   "components/AppShell.tsx": "shell",
   "components/StripeSandboxPanel.tsx": "sandbox",
   "lib/stripe-commercial.functions.ts": "commercial",
+  "lib/stripe-lifecycle.functions.ts": "lifecycle",
   "lib/entitlements.functions.ts": "entitlements",
   "lib/billing.functions.ts": "paddle",
 };
@@ -66,6 +67,7 @@ const FIXTURE_EXPORTS = {
     "cancelStripeSubscriptionFn",
     "reverseStripeCancellationFn",
   ],
+  lifecycle: ["getStripeLifecycleStatusFn", "createStripeLifecycleCheckoutFn"],
   entitlements: ["getMyEntitlementFn", "setManualEntitlementFn"],
   paddle: ["createPaddleCheckoutFn", "createPaddlePortalSessionFn"],
   router: ["createFileRoute", "Link", "useNavigate", "useRouter", "useLocation"],

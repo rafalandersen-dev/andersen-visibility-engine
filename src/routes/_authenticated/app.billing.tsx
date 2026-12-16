@@ -65,6 +65,11 @@ import {
   type CommercialIntentKind,
   type SellablePlanId,
 } from "@/lib/stripe-commercial-ui";
+import { startStripeCheckout } from "@/lib/stripe-checkout-start";
+import {
+  createStripeLifecycleCheckoutFn,
+  getStripeLifecycleStatusFn,
+} from "@/lib/stripe-lifecycle.functions";
 import { Crown, Check, Loader2, Link2, CircleMinus } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -101,6 +106,9 @@ function BillingPage() {
   const [vatId, setVatId] = useState(billingProfile?.vatId ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
   const [portalBusy, setPortalBusy] = useState<"manage" | "cancel" | null>(null);
+  // Only the server can open checkout, and only for an allowlisted test account.
+  const [checkoutAvailable, setCheckoutAvailable] = useState(false);
+  const [checkoutBusy, setCheckoutBusy] = useState(false);
 
   // The CATALOGUE market. It follows the editable form immediately and is
   // deliberately not allowed anywhere near the verified current subscription:
@@ -167,8 +175,14 @@ function BillingPage() {
   useEffect(() => {
     const epoch = session.next();
     dispatchCommercial({ type: "identity", userId, epoch });
+    setCheckoutAvailable(false);
     if (!userId) return;
     void loadSummary(epoch);
+    getStripeLifecycleStatusFn()
+      .then((status) => {
+        if (session.current(epoch)) setCheckoutAvailable(status.sandboxAvailable);
+      })
+      .catch(() => {}); // Unknown availability stays held.
   }, [userId, loadSummary, session]);
 
   /* ---------------------------------------------------------------------- */
@@ -289,9 +303,37 @@ function BillingPage() {
     }
   }
 
+  async function openCheckout(planId: PlanId) {
+    if (!userId) return;
+    const epoch = session.epoch();
+    await singleFlight(async () => {
+      setCheckoutBusy(true);
+      try {
+        const url = await startStripeCheckout({
+          userId,
+          planId,
+          storage: window.localStorage,
+          newId: newIntentId,
+          create: (request) =>
+            createStripeLifecycleCheckoutFn({
+              data: { ...request, planId: request.planId as SellablePlanId },
+            }),
+        });
+        if (!sessionCurrent(epoch)) return;
+        if (url) window.location.assign(url);
+        else toast.error(t("billing.stripeTest.error"));
+      } catch {
+        if (sessionCurrent(epoch)) toast.error(t("billing.stripeTest.error"));
+      } finally {
+        setCheckoutBusy(false);
+      }
+    });
+  }
+
   async function choosePlan(planId: PlanId, opener?: HTMLElement | null) {
     if (planId !== "freePreview") {
-      toast.message(t("publicPricing.hold"));
+      if (checkoutAvailable) await openCheckout(planId);
+      else toast.message(t("publicPricing.hold"));
       return;
     }
     // Moving a Stripe subscription to Free is a CANCELLATION intent with its
@@ -718,7 +760,7 @@ function BillingPage() {
       {/* Choose plan — the CATALOGUE for the selected billing country. */}
       <h2 className="mt-10 font-display text-2xl">{t("billing.choosePlan")}</h2>
       <p className="mt-2 max-w-3xl text-sm text-muted-foreground" id="paid-plan-hold">
-        {t("publicPricing.hold")}
+        {t(checkoutAvailable ? "billing.stripeTest.description" : "publicPricing.hold")}
       </p>
       <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
         {t("billingScreen.commercial.catalogNote")}
@@ -788,11 +830,19 @@ function BillingPage() {
                   type="button"
                   className="mt-4 h-auto min-h-9 whitespace-normal"
                   variant={meta.recommended ? "default" : "outline"}
-                  disabled={pid !== "freePreview" || !freeChoiceAllowed}
+                  disabled={
+                    pid === "freePreview" ? !freeChoiceAllowed : !checkoutAvailable || checkoutBusy
+                  }
                   aria-describedby={pid !== "freePreview" ? "paid-plan-hold" : undefined}
                   onClick={(event) => void choosePlan(pid, event.currentTarget)}
                 >
-                  {pid === "freePreview" ? t("billing.choose") : t("launch.item.paddlePending")}
+                  {t(
+                    pid === "freePreview"
+                      ? "billing.choose"
+                      : checkoutAvailable
+                        ? "billing.stripeTest.open"
+                        : "launch.item.paddlePending",
+                  )}
                 </Button>
               )}
             </div>
