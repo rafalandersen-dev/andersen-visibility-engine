@@ -171,6 +171,23 @@ function App() {
           </button>
           <button
             type="button"
+            aria-pressed={fixture.checkoutAllowed}
+            onClick={() => {
+              apply({ checkoutAllowed: !fixture.checkoutAllowed });
+              remount();
+            }}
+          >
+            Test checkout: {fixture.checkoutAllowed ? "on" : "off"}
+          </button>
+          <button
+            type="button"
+            aria-pressed={fixture.checkoutFails}
+            onClick={() => apply({ checkoutFails: !fixture.checkoutFails })}
+          >
+            Checkout fails: {fixture.checkoutFails ? "on" : "off"}
+          </button>
+          <button
+            type="button"
             aria-pressed={fixture.projectionApplies}
             onClick={() => {
               const next = !fixture.projectionApplies;

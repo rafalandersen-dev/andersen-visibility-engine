@@ -35,6 +35,9 @@ export const fixture = (window.miloBillingFixture = {
   slowMs: 1200,
   locale: "en",
   owner: false,
+  /** Whether the server allowlists this account for a test checkout. */
+  checkoutAllowed: false,
+  checkoutFails: false,
   userId: "fixture-user-a",
   revision: 0,
   mountRevision: 0,
@@ -291,6 +294,18 @@ export function StripeSandboxPanel() {
 /* -------------------------------------------------------------------------- */
 /* The synthetic caller API                                                   */
 /* -------------------------------------------------------------------------- */
+
+export async function getStripeLifecycleStatusFn() {
+  record("getStripeLifecycleStatusFn", {});
+  return { sandboxAvailable: fixture.checkoutAllowed };
+}
+export async function createStripeLifecycleCheckoutFn({ data }) {
+  record("createStripeLifecycleCheckoutFn", data);
+  await later(null, fixture.slowMs);
+  return fixture.checkoutFails
+    ? { ok: false, reason: "provider_uncertain" }
+    : { ok: true, checkoutUrl: "#fixture-stripe-checkout", reused: false };
+}
 
 const NO_ACTIONS = {
   paddlePortal: false,

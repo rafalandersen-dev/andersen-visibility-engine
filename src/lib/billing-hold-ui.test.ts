@@ -91,6 +91,10 @@ vi.mock("@/lib/stripe-commercial.functions", () => ({
   cancelStripeSubscriptionFn: state.cancel,
   reverseStripeCancellationFn: state.reverse,
 }));
+vi.mock("@/lib/stripe-lifecycle.functions", () => ({
+  getStripeLifecycleStatusFn: vi.fn(),
+  createStripeLifecycleCheckoutFn: state.checkout,
+}));
 vi.mock("@/components/StripeSandboxPanel", () => ({
   StripeSandboxPanel: () => createElement("div", { "data-owner-sandbox": true }),
 }));
