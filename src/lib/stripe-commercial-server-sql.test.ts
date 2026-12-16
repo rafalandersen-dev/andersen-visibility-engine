@@ -2536,6 +2536,67 @@ describe("A6 — cancel and reverse against real SQL", () => {
     expect((await operationRow()).state).toBe("applied");
   });
 
+  const RELEASE = "/v1/subscription_schedules/sub_sched_1/release";
+  const CANCEL = `/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`;
+  const scheduled = proWithSeatsSubscription(NOW_S, 3, { schedule: "sub_sched_1" });
+  const cancelledPro = proWithSeatsSubscription(NOW_S, 3, {
+    cancel_at_period_end: true,
+    cancel_at: PERIOD_END,
+  });
+  /** A real applied reduction, so its schedule id is on record. */
+  const scheduleReduction = async () => {
+    await seedOwner({ planId: "pro", seats: 3 });
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3)];
+    await prepare({ planId: "growth", seats: 0 });
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3)];
+    expect(await confirm({ planId: "growth", seats: 0, amount: 0 })).toMatchObject({
+      state: "scheduled",
+    });
+    calls = [];
+    routes[`POST ${RELEASE}`] = () => json({ id: "sub_sched_1", status: "released" });
+    routes[`POST ${CANCEL}`] = () => json(cancelledPro);
+  };
+
+  it("releases its own scheduled reduction, then cancels", async () => {
+    await scheduleReduction();
+    subscriptionQueue = [scheduled, cancelledPro];
+    expect(await cancel({ operationId: OPERATION_B })).toMatchObject({ ok: true });
+    const posts = calls.filter((call) => call.method === "POST");
+    expect(posts.map((post) => post.path)).toEqual([RELEASE, CANCEL]);
+    expect(posts[0].headers["Idempotency-Key"]).toBe(
+      `${posts[1].headers["Idempotency-Key"]}:release`,
+    );
+    expect((await operationRow(OPERATION_B)).state).toBe("applied");
+  });
+
+  it("never cancels when the release is uncertain, and resumes once it landed", async () => {
+    await scheduleReduction();
+    routes[`POST ${RELEASE}`] = () => {
+      throw new Error("socket timeout");
+    };
+    subscriptionQueue = [scheduled];
+    expect(await cancel({ operationId: OPERATION_B })).toEqual({
+      ok: false,
+      reason: "cancellation_uncertain",
+    });
+    expect(postsTo(CANCEL)).toHaveLength(0);
+    expect((await operationRow(OPERATION_B)).state).toBe("dispatching");
+
+    calls = [];
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3), cancelledPro];
+    expect(await cancel({ operationId: OPERATION_B })).toMatchObject({ ok: true });
+    expect(postsTo(RELEASE)).toHaveLength(0);
+    expect(postsTo(CANCEL)).toHaveLength(1);
+  });
+
+  it("never releases a schedule this owner's operations did not create", async () => {
+    await seedOwner();
+    subscriptionQueue = [growthSubscription(NOW_S, { schedule: "sub_sched_foreign" })];
+    expect(await cancel()).toEqual({ ok: false, reason: "schedule_conflict" });
+    expect(providerPosts()).toHaveLength(0);
+    expect(await operationRow()).toBeUndefined();
+  });
+
   it("refuses an unrelated preexisting cancellation instead of claiming it", async () => {
     await seedOwner();
     subscriptionQueue = [cancelled];
