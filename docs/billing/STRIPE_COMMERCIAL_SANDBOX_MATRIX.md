@@ -103,7 +103,7 @@ Pro with 3 seats → Pro with 0 seats, team currently within the reduced allowan
 
 **Cancelling with a reduction scheduled, same day.** Stripe refuses `cancel_at_period_end` while the schedule is attached, which includes one more billing period after the reduction takes effect. The cancel path now releases the recorded schedule first. Passed: cancel before the boundary, reversal (renews on the current plan and seats), a second reduction and cancel, cancel after the reduction took effect, replay, and real expiry in both cases.
 
-**Open finding.** For that same extra billing period a new plan or seat change is refused `schedule_conflict`, so a customer whose reduction has just taken effect cannot upgrade until the schedule ends.
+**Changing again after a reduction, same day.** For that extra period the spent schedule used to block every plan or seat change. Preparation now releases it once the subscription carries the reduced plan and seats. Passed: upgrade with seats straight after a reduction (prorated charge as quoted), a second and third reduction in the following periods, then cancel. A change while a reduction is still pending stays refused `schedule_conflict` and the reduction is kept.
 
 ### B6 — Capacity conflict on a reduction (all three bundles)
 

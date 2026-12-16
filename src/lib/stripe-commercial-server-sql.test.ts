@@ -2589,6 +2589,47 @@ describe("A6 — cancel and reverse against real SQL", () => {
     expect(postsTo(CANCEL)).toHaveLength(1);
   });
 
+  const reduced = growthSubscription(NOW_S, { schedule: "sub_sched_1" });
+
+  it("detaches a reduction already in force, then quotes the next change", async () => {
+    await scheduleReduction();
+    subscriptionQueue = [reduced, growthSubscription(NOW_S)];
+    expect(await prepare({ planId: "pro", seats: 0, quoteId: QUOTE_B })).toMatchObject({
+      ok: true,
+      direction: "increase",
+    });
+    expect(calls.filter((call) => call.method === "POST")[0].path).toBe(RELEASE);
+    expect(postsTo(RELEASE)).toHaveLength(1);
+  });
+
+  it("never detaches a reduction that is still pending, or a foreign schedule", async () => {
+    await scheduleReduction();
+    for (const subscription of [
+      scheduled,
+      growthSubscription(NOW_S, { schedule: "sub_sched_foreign" }),
+    ]) {
+      subscriptionQueue = [subscription];
+      expect(await prepare({ planId: "pro", seats: 4, quoteId: QUOTE_B })).toEqual({
+        ok: false,
+        reason: "schedule_conflict",
+      });
+      expect(providerPosts()).toHaveLength(0);
+    }
+  });
+
+  it("issues no quote when detaching is uncertain", async () => {
+    await scheduleReduction();
+    routes[`POST ${RELEASE}`] = () => {
+      throw new Error("socket timeout");
+    };
+    subscriptionQueue = [reduced];
+    expect(await prepare({ planId: "pro", seats: 0, quoteId: QUOTE_B })).toEqual({
+      ok: false,
+      reason: "preview_unavailable",
+    });
+    expect(postsTo("/v1/invoices/create_preview")).toHaveLength(0);
+  });
+
   it("never releases a schedule this owner's operations did not create", async () => {
     await seedOwner();
     subscriptionQueue = [growthSubscription(NOW_S, { schedule: "sub_sched_foreign" })];

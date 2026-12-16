@@ -516,8 +516,8 @@ async function resolveChangeTarget(
     return { ok: false, reason: "seat_quantity_invalid" };
   if (ctx.state.pendingUpdate !== "absent")
     return { ok: false, reason: `pending_update_${ctx.state.pendingUpdate}` };
-  // An existing schedule was not created by this packet (a reduction releases
-  // its schedule when it completes), so it is a conflict for review.
+  // A completed reduction's schedule is released by `prepareSubscriptionChange`
+  // before this point, so one still attached is pending or somebody else's.
   if (ctx.state.scheduleId) return { ok: false, reason: "schedule_conflict" };
   if (ctx.state.cancelAtPeriodEnd) return { ok: false, reason: "cancellation_pending" };
 
@@ -724,9 +724,10 @@ export interface PreparedChange {
  * PROVIDER calculate the proration, and persist a bound, short-lived,
  * single-use quote the customer must explicitly confirm.
  *
- * Nothing is mutated at the provider by this call. The preview is a preview;
- * the only provider write in the whole change flow happens in
- * `confirmSubscriptionChange`.
+ * This call never changes the subscription; that happens only in
+ * `confirmSubscriptionChange`. Its one provider write detaches the spent
+ * schedule of a reduction that is already in force, because Stripe keeps it
+ * attached for one more period and it would block every change until then.
  */
 export async function prepareSubscriptionChange(
   input: {
@@ -739,8 +740,28 @@ export async function prepareSubscriptionChange(
   deps: CommercialDeps = {},
 ): Promise<PreparedChange | Held> {
   if (!UUID.test(input.quoteId)) return { ok: false, reason: "request_invalid" };
-  const resolved = await commercialContext(input, deps);
+  let resolved = await commercialContext(input, deps);
   if (!resolved.ok) return resolved;
+  const { scheduleId, planId, seatQuantity } = resolved.ctx.state;
+  if (scheduleId) {
+    const creator = await scheduleOperation(input.userId, resolved.ctx, scheduleId);
+    if (creator === "uncertain") return { ok: false, reason: "operation_unavailable" };
+    // In force means the subscription ALREADY carries the reduced plan and seats.
+    // Releasing any earlier would drop the reduction the customer asked for.
+    if (
+      creator?.state !== "applied" ||
+      creator.selection?.targetPlanId !== planId ||
+      creator.selection.targetSeatQuantity !== seatQuantity
+    )
+      return { ok: false, reason: "schedule_conflict" };
+    try {
+      await releaseSchedule(resolved.ctx, scheduleId);
+    } catch {
+      return { ok: false, reason: "preview_unavailable" };
+    }
+    resolved = await commercialContext(input, deps);
+    if (!resolved.ok) return resolved;
+  }
   const { ctx } = resolved;
 
   const targeted = await resolveChangeTarget(
@@ -1076,28 +1097,49 @@ async function readOriginalOperationTerms(
   }
 }
 
-/** Did one of this owner's own operations create this schedule? Only a recorded
- * `schedule_id` proves it; anybody else's schedule is never released. */
-async function ownsSchedule(
+/** This owner's own operation that created this schedule, or null. Only a
+ * recorded `schedule_id` proves it; anybody else's schedule is never released. */
+async function scheduleOperation(
   userId: string,
   ctx: RecoveryContext,
   scheduleId: string,
-): Promise<boolean | "uncertain"> {
+): Promise<{ state: string; selection: CommercialSelection | null } | null | "uncertain"> {
   try {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await (supabaseAdmin as unknown as ScopedClient)
       .from("stripe_commercial_operations")
-      .select("operation_id")
+      .select("state,selection_detail")
       .eq("schedule_id", scheduleId)
       .eq("subscription_id", ctx.subscriptionId)
       .eq("user_id", userId)
       .eq("account_id", ctx.accountId)
       .eq("mode", ctx.mode)
       .maybeSingle();
-    return error ? "uncertain" : data !== null;
+    if (error) return "uncertain";
+    const record = row(data);
+    return (
+      record && {
+        state: str(record.state),
+        selection: parseSelectionDetail(record.selection_detail),
+      }
+    );
   } catch {
     return "uncertain";
   }
+}
+
+/** Detach a schedule; the subscription keeps running exactly as it is. */
+async function releaseSchedule(
+  ctx: RecoveryContext,
+  scheduleId: string,
+  idempotencyKey?: string,
+): Promise<void> {
+  await stripeProviderCall(
+    `subscription_schedules/${encodeURIComponent(scheduleId)}/release`,
+    { mode: ctx.mode, method: "POST", body: new URLSearchParams(), idempotencyKey },
+    ctx.config,
+    ctx.fetchImpl,
+  );
 }
 
 /**
@@ -2533,9 +2575,9 @@ export async function requestSubscriptionCancellation(
   const scheduleId = ctx.snapshot.scheduleId;
   if (scheduleId) {
     // Checked before the operation exists, so a refusal strands nothing.
-    const owned = await ownsSchedule(input.userId, ctx, scheduleId);
-    if (owned === "uncertain") return { ok: false, reason: "operation_unavailable" };
-    if (!owned) return { ok: false, reason: "schedule_conflict" };
+    const creator = await scheduleOperation(input.userId, ctx, scheduleId);
+    if (creator === "uncertain") return { ok: false, reason: "operation_unavailable" };
+    if (!creator) return { ok: false, reason: "schedule_conflict" };
   }
 
   const scope: OperationScope = {
@@ -2610,18 +2652,7 @@ export async function requestSubscriptionCancellation(
     try {
       // A failure after this release leaves the operation open; the retry finds
       // no schedule and sends only the cancellation.
-      if (scheduleId)
-        await stripeProviderCall(
-          `subscription_schedules/${encodeURIComponent(scheduleId)}/release`,
-          {
-            mode: ctx.mode,
-            method: "POST",
-            body: new URLSearchParams(),
-            idempotencyKey: `${idempotencyKey}:release`,
-          },
-          ctx.config,
-          ctx.fetchImpl,
-        );
+      if (scheduleId) await releaseSchedule(ctx, scheduleId, `${idempotencyKey}:release`);
       if (!step.stillRetainable()) {
         await step.advance("fenced", { expected: "dispatching" });
         return { ok: false, reason: "operation_fenced" };
