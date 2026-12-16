@@ -99,6 +99,10 @@ Pro with 3 seats → Pro with 0 seats, team currently within the reduced allowan
 - **Enforcement now:** the allowance is still 8 working seats until the period end, and no member was removed or deactivated.
 - **Enforcement at the boundary** (requires either a sandbox clock advance or a short test interval): after the period end the schedule **releases**, the subscription keeps running on the reduced items, and `readTeamSeats` reports 5 working seats. **This row is the renewal-time enforcement gate** named in `STRIPE_COMMERCIAL_OPERATIONS.md` limitation 6 — if the over-limit case cannot be handled here, that gate stays open.
 
+**Sandbox result, 16 December 2026 (local pass, test clock).** Pro with 3 seats to Growth moved at the period end with nothing charged at confirmation. The real adoption reply carried null `billing_thresholds`, empty `discounts`, a switched-off phase `automatic_tax` with `disabled_reason: null`, and null invoice-setting extras; those exact empty forms are now accepted and any real value still holds. Stripe also returned the open-ended reduced phase with an `end_date` one billing period later, which is accepted under `release`. Crash-recovery rows were not run.
+
+**Open finding, same pass.** While the schedule is attached, Stripe refuses `cancel_at_period_end` on the subscription, so a cancellation after a scheduled reduction ends as `cancellation_uncertain` and the subscription renews. The schedule stays attached for one more billing period after the reduction takes effect, and Stripe still refuses then. This must be fixed before live billing.
+
 ### B6 — Capacity conflict on a reduction (all three bundles)
 
 Pro with 3 seats and **8** active working members → Growth.

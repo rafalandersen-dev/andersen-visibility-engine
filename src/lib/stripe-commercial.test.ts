@@ -1422,6 +1422,23 @@ describe("schedule verification against the stored original terms", () => {
       expect(scheduleMatchesReduction({ schedule: early.value, payload: storedPayload() })).toEqual(
         { ok: false, reason: "phase0_end_unexpected" },
       );
+    // The reduced phase's end is Stripe's to fill in, but never before it starts.
+    const endingAt = (end_date: number | null) => {
+      const raw = reductionSchedule({
+        nowSeconds: NOW_S,
+        currentItems: current,
+        nextItems: next,
+        periodEnd,
+        periodStart,
+      });
+      raw.phases[1] = { ...raw.phases[1], end_date: end_date as number };
+      const schedule = readSubscriptionSchedule({ ...scheduleArgs, raw });
+      if (!schedule.ok) throw new Error(schedule.reason);
+      return scheduleMatchesReduction({ schedule: schedule.value, payload: storedPayload() });
+    };
+    expect(endingAt(periodEnd + 31 * 86_400)).toEqual({ ok: true });
+    expect(endingAt(null)).toEqual({ ok: true });
+    expect(endingAt(periodEnd)).toEqual({ ok: false, reason: "phase1_end_unexpected" });
     // A proration behaviour on either phase would charge or credit.
     const prorated = readSubscriptionSchedule({
       ...scheduleArgs,
@@ -1663,16 +1680,43 @@ describe("the ORIGINAL adoption reply and the durable reduction payload", () => 
     expect(held({ collection_method: "send_invoice" })).toBe(
       "adoption_phase_unsupported_collection_method",
     );
-    // A field v1 cannot represent at all is refused where it is PRESENT, even
-    // looking inert: deleting it would make the stored document claim to
-    // describe an arrangement it cannot express.
-    expect(held({ discounts: [] })).toBe("adoption_phase_unsupported_discounts");
-    expect(held({ billing_thresholds: null })).toBe(
+    // A field v1 cannot represent is dropped only while provably EMPTY (the
+    // fixtures carry the real reply's empty forms). Any real value HOLDS.
+    const thresholds = { amount_gte: 1000, reset_billing_cycle_anchor: false };
+    expect(held({ discounts: [{ coupon: "co_1" }] })).toBe("adoption_phase_unsupported_discounts");
+    expect(held({ discounts: null })).toBe("adoption_phase_unsupported_discounts");
+    expect(held({ billing_thresholds: thresholds })).toBe(
       "adoption_phase_unsupported_billing_thresholds",
     );
-    expect(held({ automatic_tax: { enabled: false } })).toBe(
-      "adoption_phase_unsupported_automatic_tax",
+    for (const automatic_tax of [
+      { enabled: true, liability: null },
+      { enabled: false, liability: { type: "self" } },
+      { enabled: false, disabled_reason: "finalization_requires_location_inputs" },
+      { enabled: false, brand_new: null },
+      false,
+    ])
+      expect(held({ automatic_tax })).toBe("adoption_phase_unsupported_automatic_tax");
+    expect(held({ pause_collection: null })).toBe("adoption_phase_unsupported_pause_collection");
+    expect(held({ discounts: [{ coupon: "co_1" }] }, "item")).toBe(
+      "adoption_phase_item_unsupported_discounts",
     );
+    expect(held({ billing_thresholds: { usage_gte: 10 } }, "item")).toBe(
+      "adoption_phase_item_unsupported_billing_thresholds",
+    );
+    expect(held({ billing_thresholds: thresholds }, "defaults")).toBe(
+      "adoption_default_settings_unknown_billing_thresholds",
+    );
+    for (const extra of [
+      { account_tax_ids: ["txi_1"] },
+      { custom_fields: [{ name: "PO", value: "1" }] },
+      { days_until_due: 30 },
+      { description: "x" },
+      { footer: "x" },
+      { brand_new: null },
+    ])
+      expect(held({ invoice_settings: { issuer: { type: "self" }, ...extra } }, "defaults")).toBe(
+        "adoption_default_settings_unsupported_invoice_settings",
+      );
     // An ENABLED tax or a non-null liability is never collapsed to `false` by
     // reading one field.
     expect(held({ automatic_tax: { enabled: true, liability: null } }, "defaults")).toBe(

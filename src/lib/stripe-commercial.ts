@@ -1270,15 +1270,50 @@ function optionalIdentity(value: unknown): { ok: true; value: string | null } | 
   return id && id.length <= 255 ? { ok: true, value: id } : { ok: false };
 }
 
+const isNull = (value: unknown) => value === null;
+/** A provider AutomaticTax object that is off; never the collapsed `false`. */
+const isTaxObjectOff = (value: unknown) => objectOf(value) !== null && automaticTaxIsOff(value);
+
+/**
+ * Fields a real `2026-09-30.endive` schedule carries EMPTY on an ordinary
+ * subscription (sandbox, 16 December 2026). Each is dropped only while its value
+ * is provably inert; any real value stays and is refused by the readers below.
+ */
+const INERT_DEFAULT_SETTINGS = { billing_thresholds: isNull };
+const INERT_INVOICE_SETTINGS = {
+  account_tax_ids: isNull,
+  custom_fields: isNull,
+  days_until_due: isNull,
+  description: isNull,
+  footer: isNull,
+};
+const INERT_PHASE = {
+  automatic_tax: isTaxObjectOff,
+  billing_thresholds: isNull,
+  discounts: isEmptyArray,
+};
+const INERT_ITEM = { billing_thresholds: isNull, discounts: isEmptyArray };
+
+function withoutInert(
+  raw: unknown,
+  inert: Record<string, (value: unknown) => boolean>,
+): Record<string, unknown> | null {
+  const record = objectOf(raw);
+  return (
+    record &&
+    Object.fromEntries(
+      Object.entries(record).filter(
+        ([key, value]) => !(Object.hasOwn(inert, key) && inert[key](value)),
+      ),
+    )
+  );
+}
+
 /**
  * The fields the v1 canonical payload has NO representation for at all.
  *
- * These are refused whenever they are PRESENT, even carrying an apparently inert
- * `null` or `[]`. Dropping an unsupported field to obtain apparent
- * compatibility is precisely the failure this reader exists to prevent: the
- * stored document would then claim to describe an arrangement it cannot
- * express. A real provider response that carries one of these is an explicit
- * sandbox-matrix entry, not something to normalise away.
+ * Once the provably empty forms above are gone, one of these still being present
+ * is a real arrangement the stored document could not express, so it HOLDS.
  */
 const UNREPRESENTABLE_PHASE_KEYS = [
   "discounts",
@@ -1327,9 +1362,9 @@ const ITEM_KEYS = ["price", "quantity", "metadata", "tax_rates", "plan"] as cons
 
 /**
  * `default_settings.automatic_tax` collapses to `false` ONLY after the whole
- * object is checked: `enabled` exactly `false`, `liability` null (or absent),
- * and no further key. An enabled tax, a non-null liability or an unknown key is
- * a real tax arrangement and HOLDS — it is never turned into `false` by reading
+ * object is checked: `enabled` exactly `false`, `liability` and
+ * `disabled_reason` null (or absent), and no further key. An enabled tax, a
+ * non-null liability or an unknown key is a real tax arrangement and HOLDS — it is never turned into `false` by reading
  * one field.
  */
 function automaticTaxIsOff(value: unknown): boolean {
@@ -1341,14 +1376,15 @@ function automaticTaxIsOff(value: unknown): boolean {
   const record = objectOf(value);
   if (!record) return false;
   if (record.enabled !== false) return false;
-  if ("liability" in record && record.liability !== null) return false;
-  return Object.keys(record).every((key) => key === "enabled" || key === "liability");
+  return Object.keys(record).every((key) =>
+    key === "liability" || key === "disabled_reason" ? record[key] === null : key === "enabled",
+  );
 }
 
 export function normalizeScheduleDefaultSettings(
   raw: unknown,
 ): Normalized<ReductionDefaultSettings> {
-  const record = objectOf(raw);
+  const record = withoutInert(raw, INERT_DEFAULT_SETTINGS);
   if (!record) return { ok: false, reason: "default_settings_unreadable" };
   for (const key of Object.keys(record))
     if (!(DEFAULT_SETTINGS_KEYS as readonly string[]).includes(key))
@@ -1375,7 +1411,7 @@ export function normalizeScheduleDefaultSettings(
   // or a connected-account issuer is a real invoicing arrangement and HOLDS.
   const invoiceSettings = ((): ReductionDefaultSettings["invoice_settings"] | "held" => {
     if (record.invoice_settings === null) return null;
-    const settings = objectOf(record.invoice_settings);
+    const settings = withoutInert(record.invoice_settings, INERT_INVOICE_SETTINGS);
     const issuer = settings ? objectOf(settings.issuer) : null;
     if (
       settings &&
@@ -1409,7 +1445,7 @@ export function normalizeScheduleDefaultSettings(
 }
 
 export function normalizeSchedulePhaseSettings(raw: unknown): Normalized<ReductionPhaseSettings> {
-  const record = objectOf(raw);
+  const record = withoutInert(raw, INERT_PHASE);
   if (!record) return { ok: false, reason: "phase_unreadable" };
   for (const key of UNREPRESENTABLE_PHASE_KEYS)
     if (key in record) return { ok: false, reason: `phase_unsupported_${key}` };
@@ -1480,7 +1516,7 @@ export function normalizeSchedulePhaseItems(raw: unknown): Normalized<ReductionP
   if (raw.length < 1 || raw.length > 2) return { ok: false, reason: "phase_items_count" };
   const items: ReductionPaidItem[] = [];
   for (const entry of raw) {
-    const record = objectOf(entry);
+    const record = withoutInert(entry, INERT_ITEM);
     if (!record) return { ok: false, reason: "phase_item_unreadable" };
     for (const key of UNREPRESENTABLE_ITEM_KEYS)
       if (key in record) return { ok: false, reason: `phase_item_unsupported_${key}` };
@@ -1678,8 +1714,8 @@ export function buildReductionPayload(input: {
         }),
         restate({
           // No `end_date`: the reduced phase is open-ended, and `release` hands
-          // the subscription back still running. A finite final boundary is an
-          // unsupported shape, not a cancellation guard.
+          // the subscription back still running. We never send a final boundary;
+          // Stripe fills in its own on the way back.
           start_date: input.effectiveBoundary,
           proration_behavior: "none",
           items: reductionTargetItems(selection),
@@ -1975,8 +2011,14 @@ export function scheduleMatchesReduction(input: {
       return { ok: false, reason: `phase${index}_proration_unexpected` };
     if (phase.startDate !== want.start_date)
       return { ok: false, reason: `phase${index}_start_unexpected` };
-    if ((want.end_date ?? null) !== phase.endDate)
-      return { ok: false, reason: `phase${index}_end_unexpected` };
+    // Stripe fills in an end date for the open-ended reduced phase. With
+    // `release` (checked above) it only ends the schedule, so any later date is
+    // fine; the paid phase's own boundary stays exact.
+    const endMatches =
+      want.end_date === undefined
+        ? phase.endDate === null || phase.endDate > want.start_date
+        : phase.endDate === want.end_date;
+    if (!endMatches) return { ok: false, reason: `phase${index}_end_unexpected` };
     if (!phase.settings.ok) return { ok: false, reason: `phase${index}_${phase.settings.reason}` };
     if (canonicalJson(phase.settings.value) !== canonicalJson(payload.expectedSettings.paidPhase))
       return { ok: false, reason: `phase${index}_settings_changed` };

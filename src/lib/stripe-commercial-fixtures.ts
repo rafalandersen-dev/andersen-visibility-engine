@@ -403,21 +403,30 @@ export const recurringPreview = (
 });
 
 /**
- * The ORDINARY documented `default_settings` of a schedule for an automatically
- * charged, untaxed, undiscounted subscription — all ten fields, with the
+ * The ORDINARY `default_settings` of a schedule for an automatically charged,
+ * untaxed, undiscounted subscription, as the real sandbox returned it on
+ * 16 December 2026 (including the fields it carries empty), with the
  * `automatic` anchor and the `self` issuer the real response carries. Recording
  * nulls there instead would fabricate settings the response never had, so this
  * profile is the one the server must ACCEPT, not hold.
  */
 export const scheduleDefaultSettings = (over: Over = {}) => ({
   application_fee_percent: null,
-  automatic_tax: { enabled: false, liability: null },
+  automatic_tax: { disabled_reason: null, enabled: false, liability: null },
   billing_cycle_anchor: "automatic",
+  billing_thresholds: null,
   collection_method: "charge_automatically",
   default_payment_method: null,
   default_source: null,
   description: null,
-  invoice_settings: { issuer: { type: "self" } },
+  invoice_settings: {
+    account_tax_ids: null,
+    custom_fields: null,
+    days_until_due: null,
+    description: null,
+    footer: null,
+    issuer: { type: "self" },
+  },
   on_behalf_of: null,
   transfer_data: null,
   ...over,
@@ -428,12 +437,15 @@ export const scheduleDefaultSettings = (over: Over = {}) => ({
 export const schedulePhaseSettings = (over: Over = {}) => ({
   add_invoice_items: [],
   application_fee_percent: null,
+  automatic_tax: { disabled_reason: null, enabled: false, liability: null },
   billing_cycle_anchor: null,
+  billing_thresholds: null,
   collection_method: null,
   currency: "eur",
   default_payment_method: null,
   default_tax_rates: [],
   description: null,
+  discounts: [],
   invoice_settings: null,
   metadata: {},
   on_behalf_of: null,
@@ -449,6 +461,8 @@ export const schedulePhaseItem = (
   item: { priceId: string; quantity: number },
   over: Over = {},
 ) => ({
+  billing_thresholds: null,
+  discounts: [],
   price: item.priceId,
   plan: item.priceId,
   quantity: item.quantity,
@@ -488,7 +502,8 @@ export const reductionSchedule = (
     {
       ...schedulePhaseSettings(input.phaseOver),
       start_date: input.periodEnd,
-      end_date: null,
+      // The request names no end; the real reply carries one billing period.
+      end_date: input.periodEnd + 31 * 86_400,
       proration_behavior: "none",
       items: input.nextItems.map((item) => schedulePhaseItem(item)),
     },
