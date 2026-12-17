@@ -101,7 +101,11 @@ describe("authentication and the activation hold", () => {
   it("refuses checkout for anyone outside the empty-by-default allowlist", async () => {
     mocks.config.mockReturnValue(configFor([]));
     expect(
-      await call(createStripeLifecycleCheckoutFn, OWNER, { requestId: REQUEST, planId: "pro" }),
+      await call(createStripeLifecycleCheckoutFn, OWNER, {
+        requestId: REQUEST,
+        planId: "pro",
+        currency: "sek",
+      }),
     ).toEqual({
       ok: false,
       reason: "held",
@@ -109,7 +113,11 @@ describe("authentication and the activation hold", () => {
     // An allowlisted OTHER owner does not help this caller.
     mocks.config.mockReturnValue(configFor([OTHER]));
     expect(
-      await call(createStripeLifecycleCheckoutFn, OWNER, { requestId: REQUEST, planId: "pro" }),
+      await call(createStripeLifecycleCheckoutFn, OWNER, {
+        requestId: REQUEST,
+        planId: "pro",
+        currency: "sek",
+      }),
     ).toEqual({
       ok: false,
       reason: "held",
@@ -117,7 +125,11 @@ describe("authentication and the activation hold", () => {
     // Allowlisted but test mode unconfigured: still held.
     mocks.config.mockReturnValue(configFor([OWNER], false));
     expect(
-      await call(createStripeLifecycleCheckoutFn, OWNER, { requestId: REQUEST, planId: "pro" }),
+      await call(createStripeLifecycleCheckoutFn, OWNER, {
+        requestId: REQUEST,
+        planId: "pro",
+        currency: "sek",
+      }),
     ).toEqual({
       ok: false,
       reason: "held",
@@ -144,6 +156,7 @@ describe("caller scoping", () => {
         requestId: REQUEST,
         planId: "pro",
         seatQuantity: 2,
+        currency: "sek",
       }),
     ).toEqual({
       ok: true,
@@ -155,12 +168,17 @@ describe("caller scoping", () => {
       requestId: REQUEST,
       planId: "pro",
       seatQuantity: 2,
+      expectedCurrency: "sek",
       mode: "test",
     });
     // The session id is not returned to the client; only the URL it must open.
     expect(
       Object.keys(
-        await call(createStripeLifecycleCheckoutFn, OWNER, { requestId: REQUEST, planId: "pro" }),
+        await call(createStripeLifecycleCheckoutFn, OWNER, {
+          requestId: REQUEST,
+          planId: "pro",
+          currency: "sek",
+        }),
       ),
     ).toEqual(["ok", "checkoutUrl", "reused"]);
   });
@@ -168,7 +186,11 @@ describe("caller scoping", () => {
   it("passes a refusal reason through without inventing access", async () => {
     mocks.checkout.mockResolvedValue({ ok: false, reason: "subscription_exists" });
     expect(
-      await call(createStripeLifecycleCheckoutFn, OWNER, { requestId: REQUEST, planId: "pro" }),
+      await call(createStripeLifecycleCheckoutFn, OWNER, {
+        requestId: REQUEST,
+        planId: "pro",
+        currency: "sek",
+      }),
     ).toEqual({
       ok: false,
       reason: "subscription_exists",
@@ -188,18 +210,38 @@ describe("caller scoping", () => {
   });
 
   it.each([
-    ["an injected price", { requestId: REQUEST, planId: "pro", priceId: "price_injected" }],
-    ["an injected customer", { requestId: REQUEST, planId: "pro", customerId: "cus_other" }],
-    ["an injected owner", { requestId: REQUEST, planId: "pro", userId: OTHER }],
-    ["an injected account", { requestId: REQUEST, planId: "pro", accountId: "acct_other" }],
-    ["an injected mode", { requestId: REQUEST, planId: "pro", mode: "live" }],
-    ["a free plan", { requestId: REQUEST, planId: "freePreview" }],
-    ["an unknown plan", { requestId: REQUEST, planId: "enterprise" }],
-    ["a missing plan", { requestId: REQUEST }],
-    ["a non-uuid request", { requestId: "1", planId: "pro" }],
-    ["a negative seat count", { requestId: REQUEST, planId: "pro", seatQuantity: -1 }],
-    ["a fractional seat count", { requestId: REQUEST, planId: "pro", seatQuantity: 1.5 }],
-    ["an oversized seat count", { requestId: REQUEST, planId: "pro", seatQuantity: 1001 }],
+    [
+      "an injected price",
+      { requestId: REQUEST, planId: "pro", priceId: "price_injected", currency: "sek" },
+    ],
+    [
+      "an injected customer",
+      { requestId: REQUEST, planId: "pro", customerId: "cus_other", currency: "sek" },
+    ],
+    ["an injected owner", { requestId: REQUEST, planId: "pro", userId: OTHER, currency: "sek" }],
+    [
+      "an injected account",
+      { requestId: REQUEST, planId: "pro", accountId: "acct_other", currency: "sek" },
+    ],
+    ["an injected mode", { requestId: REQUEST, planId: "pro", mode: "live", currency: "sek" }],
+    ["a free plan", { requestId: REQUEST, planId: "freePreview", currency: "sek" }],
+    ["an unknown plan", { requestId: REQUEST, planId: "enterprise", currency: "sek" }],
+    ["a missing plan", { requestId: REQUEST, currency: "sek" }],
+    ["a non-uuid request", { requestId: "1", planId: "pro", currency: "sek" }],
+    [
+      "a negative seat count",
+      { requestId: REQUEST, planId: "pro", seatQuantity: -1, currency: "sek" },
+    ],
+    [
+      "a fractional seat count",
+      { requestId: REQUEST, planId: "pro", seatQuantity: 1.5, currency: "sek" },
+    ],
+    [
+      "an oversized seat count",
+      { requestId: REQUEST, planId: "pro", seatQuantity: 1001, currency: "sek" },
+    ],
+    ["a missing currency", { requestId: REQUEST, planId: "pro" }],
+    ["a malformed currency", { requestId: REQUEST, planId: "pro", currency: "SEK " }],
   ])("rejects %s before any server work", async (_label, data) => {
     expect(() => call(createStripeLifecycleCheckoutFn, OWNER, data)).toThrow();
     expect(mocks.checkout).not.toHaveBeenCalled();
@@ -214,7 +256,9 @@ describe("caller scoping", () => {
   });
 
   it("keeps the checkout validator strict about its whole shape", () => {
-    expect(stripeCheckoutInput.safeParse({ requestId: REQUEST, planId: "pro" }).success).toBe(true);
+    expect(
+      stripeCheckoutInput.safeParse({ requestId: REQUEST, planId: "pro", currency: "sek" }).success,
+    ).toBe(true);
     expect(stripeCheckoutInput.safeParse({}).success).toBe(false);
   });
 });

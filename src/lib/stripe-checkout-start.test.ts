@@ -9,8 +9,8 @@ const storage = {
 };
 let ids = 0;
 const create = vi.fn();
-const start = (planId: "growth" | "pro" = "growth", userId = "u1") =>
-  startStripeCheckout({ userId, planId, storage, newId: () => `id-${++ids}`, create });
+const start = (planId: "growth" | "pro" = "growth", userId = "u1", currency = "sek") =>
+  startStripeCheckout({ userId, planId, currency, storage, newId: () => `id-${++ids}`, create });
 const sentIds = () => create.mock.calls.map(([request]) => request.requestId);
 
 beforeEach(() => {
@@ -22,9 +22,9 @@ beforeEach(() => {
 describe("starting a Stripe checkout", () => {
   it("returns the Stripe page and resumes the same attempt next time", async () => {
     create.mockResolvedValue({ ok: true, checkoutUrl: "https://checkout.stripe.com/c/1" });
-    expect(await start()).toBe("https://checkout.stripe.com/c/1");
+    expect(await start()).toMatchObject({ checkoutUrl: "https://checkout.stripe.com/c/1" });
     await start();
-    expect(create).toHaveBeenCalledWith({ requestId: "id-1", planId: "growth" });
+    expect(create).toHaveBeenCalledWith({ requestId: "id-1", planId: "growth", currency: "sek" });
     expect(sentIds()).toEqual(["id-1", "id-1"]);
   });
 
@@ -32,23 +32,24 @@ describe("starting a Stripe checkout", () => {
     create.mockRejectedValueOnce(new Error("offline"));
     await expect(start()).rejects.toThrow();
     create.mockResolvedValue({ ok: false, reason: "provider_uncertain" });
-    expect(await start()).toBeNull();
+    expect(await start()).toMatchObject({ reason: "provider_uncertain" });
     await start();
     expect(sentIds()).toEqual(["id-1", "id-1", "id-1"]);
   });
 
   it("starts a new attempt once the server has ended the old one", async () => {
     create.mockResolvedValue({ ok: false, reason: "session_expired" });
-    expect(await start()).toBeNull();
+    expect(await start()).toMatchObject({ reason: "session_expired" });
     await start();
     expect(sentIds()).toEqual(["id-1", "id-2"]);
   });
 
-  it("never shares an attempt between plans or accounts", async () => {
+  it("never shares an attempt between plans, accounts or currencies", async () => {
     create.mockResolvedValue({ ok: false, reason: "provider_uncertain" });
     await start("growth", "u1");
     await start("pro", "u1");
     await start("growth", "u2");
-    expect(new Set(sentIds()).size).toBe(3);
+    await start("growth", "u1", "eur");
+    expect(new Set(sentIds()).size).toBe(4);
   });
 });

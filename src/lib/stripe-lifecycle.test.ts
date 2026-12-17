@@ -19,6 +19,7 @@ import {
   authoritativeReadTarget,
   blocksNewSubscription,
   buildPriceRegistry,
+  findPrice,
   completeListData,
   grantsPaidAccess,
   httpsUrlOn,
@@ -200,8 +201,38 @@ describe("configured product/price registry", () => {
       }).ok,
     ).toBe(false);
   });
+  it("holds one price per currency for a plan and finds each by its own currency", () => {
+    const result = buildPriceRegistry("live", {
+      STRIPE_PRICE_PRO_BASE_LIVE:
+        "price_sek:prod_pro:sek:month, price_eur:prod_pro:eur:month,price_pln:prod_pro:pln:month",
+      STRIPE_PRICE_PRO_SEAT_LIVE: "price_seat:prod_pro:eur:month",
+    });
+    if (!result.ok) throw new Error(result.reason);
+    const found = (kind: "base" | "seat", currency: string) =>
+      findPrice(result.registry, kind, "pro", currency)?.priceId ?? null;
+    expect(["sek", "eur", "pln", "dkk"].map((currency) => found("base", currency))).toEqual([
+      "price_sek",
+      "price_eur",
+      "price_pln",
+      null,
+    ]);
+    expect(found("seat", "eur")).toBe("price_seat");
+    expect(found("seat", "sek")).toBeNull();
+  });
   it.each([
     ["malformed_price_pro_base", { STRIPE_PRICE_PRO_BASE_LIVE: "price_pro" }],
+    ["malformed_price_pro_base", { STRIPE_PRICE_PRO_BASE_LIVE: "price_pro:prod_pro:eur:month," }],
+    [
+      "duplicate_currency_pro_base_eur",
+      { STRIPE_PRICE_PRO_BASE_LIVE: "price_a:prod_pro:eur:month,price_b:prod_pro:EUR:month" },
+    ],
+    [
+      "seat_terms_mismatch_pro",
+      {
+        STRIPE_PRICE_PRO_BASE_LIVE: "price_pro:prod_pro:sek:month",
+        STRIPE_PRICE_PRO_SEAT_LIVE: "price_s:prod_pro:eur:month",
+      },
+    ],
     ["malformed_price_pro_base", { STRIPE_PRICE_PRO_BASE_LIVE: "price_pro:prod_pro:eur" }],
     ["malformed_price_pro_base", { STRIPE_PRICE_PRO_BASE_LIVE: "pri_pro:prod_pro:eur:month" }],
     ["malformed_price_pro_base", { STRIPE_PRICE_PRO_BASE_LIVE: "price_pro:pro_x:eur:month" }],
@@ -914,6 +945,7 @@ const DEFAULT_RPC: Record<string, unknown> = {
   stripe_commercial_guarded_projection: "applied_grant",
   stripe_claim_replay_receipt: [],
   stripe_owner_customer: "cus_1",
+  stripe_commercial_billing_country: [{ country: "DE", needs_review: false }],
   stripe_upsert_customer: null,
   stripe_claim_checkout_request: [
     { status: "pending", session_id: null, created_at: new Date(NOW_MS).toISOString() },
@@ -1981,10 +2013,21 @@ describe("bounded durable replay", () => {
 });
 
 describe("caller-scoped checkout creation", () => {
-  const create = (over: Partial<Parameters<typeof createStripeLifecycleCheckout>[0]> = {}) =>
+  const create = (
+    over: Partial<Parameters<typeof createStripeLifecycleCheckout>[0]> = {},
+    env: Record<string, string> = {},
+  ) =>
     createStripeLifecycleCheckout(
-      { userId: OWNER, requestId: REQUEST, planId: "pro", seatQuantity: 0, mode: "test", ...over },
-      { env: ENV, now: NOW_MS, fetch: mocks.fetch as unknown as typeof fetch },
+      {
+        userId: OWNER,
+        requestId: REQUEST,
+        planId: "pro",
+        seatQuantity: 0,
+        expectedCurrency: "eur",
+        mode: "test",
+        ...over,
+      },
+      { env: { ...ENV, ...env }, now: NOW_MS, fetch: mocks.fetch as unknown as typeof fetch },
     );
   const openRequest = (over: Record<string, unknown> = {}) => [
     {
@@ -2080,6 +2123,40 @@ describe("caller-scoped checkout creation", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+  it("charges the saved billing country's currency, never another one", async () => {
+    const sek = {
+      STRIPE_PRICE_PRO_BASE_TEST: "price_tpro:prod_tpro:eur:month,price_tsek:prod_tpro:sek:month",
+    };
+    rpcTable({ stripe_commercial_billing_country: [{ country: "SE", needs_review: false }] });
+    expect(await create({ expectedCurrency: "sek" }, sek)).toMatchObject({ ok: true });
+    const body = new URLSearchParams(calls.find((call) => call.method === "POST")!.body);
+    expect(body.get("line_items[0][price]")).toBe("price_tsek");
+
+    // Every refusal below happens before a request is claimed or Stripe is called.
+    vi.clearAllMocks();
+    expect(await create({ expectedCurrency: "eur" }, sek)).toEqual({
+      ok: false,
+      reason: "currency_changed",
+    });
+    expect(await create({ expectedCurrency: "sek" })).toEqual({
+      ok: false,
+      reason: "plan_not_configured",
+    });
+    expect(await create({ expectedCurrency: "sek", seatQuantity: 1 }, sek)).toEqual({
+      ok: false,
+      reason: "seat_price_not_configured",
+    });
+    for (const [country, reason] of [
+      [[], "billing_country_unknown"],
+      [[{ country: "SE", needs_review: true }], "market_review_required"],
+      [rpcFails(), "billing_country_uncertain"],
+    ] as const) {
+      rpcTable({ stripe_commercial_billing_country: country });
+      expect(await create({ expectedCurrency: "sek" }, sek)).toEqual({ ok: false, reason });
+    }
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(0);
+  });
   it("refuses a plan or seat price that is not configured", async () => {
     expect(await create({ planId: "agency" })).toEqual({
       ok: false,
@@ -2087,7 +2164,14 @@ describe("caller-scoped checkout creation", () => {
     });
     expect(
       await createStripeLifecycleCheckout(
-        { userId: OWNER, requestId: REQUEST, planId: "pro", seatQuantity: 2, mode: "test" },
+        {
+          userId: OWNER,
+          requestId: REQUEST,
+          planId: "pro",
+          seatQuantity: 2,
+          expectedCurrency: "eur",
+          mode: "test",
+        },
         {
           env: { ...ENV, STRIPE_PRICE_PRO_SEAT_TEST: "" },
           now: NOW_MS,
@@ -2229,7 +2313,14 @@ describe("caller-scoped checkout creation", () => {
   const BEYOND_DEADLINE_MS = NOW_MS + 2 * 3600 * 1000;
   const createWith = (now: number | (() => number)) =>
     createStripeLifecycleCheckout(
-      { userId: OWNER, requestId: REQUEST, planId: "pro", seatQuantity: 0, mode: "test" },
+      {
+        userId: OWNER,
+        requestId: REQUEST,
+        planId: "pro",
+        seatQuantity: 0,
+        expectedCurrency: "eur",
+        mode: "test",
+      },
       { env: ENV, now, fetch: mocks.fetch as unknown as typeof fetch },
     );
   const fencedScope = {

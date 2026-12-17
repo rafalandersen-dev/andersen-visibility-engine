@@ -309,9 +309,10 @@ function BillingPage() {
     await singleFlight(async () => {
       setCheckoutBusy(true);
       try {
-        const url = await startStripeCheckout({
+        const answer = await startStripeCheckout({
           userId,
           planId,
+          currency: currency.toLowerCase(),
           storage: window.localStorage,
           newId: newIntentId,
           create: (request) =>
@@ -320,7 +321,15 @@ function BillingPage() {
             }),
         });
         if (!sessionCurrent(epoch)) return;
-        if (url) window.location.assign(url);
+        if (answer.ok) window.location.assign(answer.checkoutUrl);
+        // The price on screen follows the form; checkout charges the SAVED country.
+        else if (
+          answer.reason === "currency_changed" ||
+          answer.reason === "billing_country_unknown"
+        )
+          toast.error(t("billingScreen.reason.billingCountry"), {
+            description: t("billing.saveProfile"),
+          });
         else toast.error(t("billing.stripeTest.error"));
       } catch {
         if (sessionCurrent(epoch)) toast.error(t("billing.stripeTest.error"));

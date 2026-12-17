@@ -29,6 +29,7 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { manualRedirectFetch } from "./provider-fetch.server";
+import { resolveServerMarket, type MarketResolution } from "./stripe-commercial";
 import {
   ENTITLEMENT_GRANT_STATUSES,
   RELEVANT_STRIPE_EVENT_TYPES,
@@ -38,6 +39,7 @@ import {
   blocksNewSubscription,
   buildPriceRegistry,
   completeListData,
+  findPrice,
   grantsPaidAccess,
   integrationIdentifier,
   isIntegrationIdentifierSuffix,
@@ -229,22 +231,18 @@ export function stripeLifecycleConfig(env: Env = process.env): StripeLifecycleCo
   };
 }
 
-/** The base/seat registry entries for one plan, or null when unconfigured. */
+/** The base/seat registry entries for one plan in one currency, or null when that
+ * currency is unconfigured. Never falls back to another currency. */
 export function planPrices(
   config: StripeLifecycleConfig,
   mode: StripeMode,
   planId: PlanId,
+  currency: string,
 ): { base: PriceRegistryEntry; seat: PriceRegistryEntry | null } | null {
   const registry = config.registries[mode];
   if (!registry.ok) return null;
-  let base: PriceRegistryEntry | null = null;
-  let seat: PriceRegistryEntry | null = null;
-  for (const entry of registry.registry.values()) {
-    if (entry.planId !== planId) continue;
-    if (entry.kind === "base") base = entry;
-    else seat = entry;
-  }
-  return base ? { base, seat } : null;
+  const base = findPrice(registry.registry, "base", planId, currency);
+  return base ? { base, seat: findPrice(registry.registry, "seat", planId, currency) } : null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -1070,11 +1068,34 @@ export async function resolveOwnCustomer(
   return customerId;
 }
 
+/** The market of the owner's SAVED billing country. With a running subscription,
+ * `lockedCurrency` holds any switch away from its currency. */
+export async function savedBillingMarket(
+  userId: string,
+  lockedCurrency: string | null,
+): Promise<MarketResolution> {
+  let country: Json | undefined;
+  try {
+    const data = await call("stripe_commercial_billing_country", { p_user: userId });
+    country = Array.isArray(data) ? (data[0] as Json | undefined) : undefined;
+  } catch {
+    return { ok: false, reason: "billing_country_uncertain" };
+  }
+  return resolveServerMarket({
+    billingCountry: str(country?.country),
+    needsReview: country?.needs_review === true,
+    lockedCurrency,
+  });
+}
+
 export interface CheckoutSelection {
   userId: string;
   requestId: string;
   planId: PlanId;
   seatQuantity: number;
+  /** Lowercase currency of the price the customer was shown. Only compared with
+   * the currency resolved here, never used to pick a price. */
+  expectedCurrency: string;
   mode: StripeMode;
 }
 export type CheckoutResult =
@@ -1183,14 +1204,18 @@ export async function createStripeLifecycleCheckout(
   if (!config.checkoutReady(mode)) return { ok: false, reason: "not_configured" };
   if (!UUID.test(selection.requestId) || !UUID.test(selection.userId))
     return { ok: false, reason: "request_invalid" };
-  const prices = planPrices(config, mode, selection.planId);
-  if (!prices) return { ok: false, reason: "plan_not_configured" };
   if (
     !Number.isInteger(selection.seatQuantity) ||
     selection.seatQuantity < 0 ||
     selection.seatQuantity > 1000
   )
     return { ok: false, reason: "seat_quantity_invalid" };
+  const market = await savedBillingMarket(selection.userId, null);
+  if (!market.ok) return market;
+  if (market.currency !== selection.expectedCurrency)
+    return { ok: false, reason: "currency_changed" };
+  const prices = planPrices(config, mode, selection.planId, market.currency);
+  if (!prices) return { ok: false, reason: "plan_not_configured" };
   if (selection.seatQuantity > 0 && !prices.seat)
     return { ok: false, reason: "seat_price_not_configured" };
 
