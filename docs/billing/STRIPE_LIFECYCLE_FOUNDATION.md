@@ -85,7 +85,7 @@ Completion, projection, entitlement and the originating checkout-request settlem
 
 ### Checkout and portal
 
-Callers send only `{ requestId, planId, seatQuantity? }` — a strict validator rejects an injected price, customer, owner, account or mode. The owner comes from the authenticated session; the account, mode, prices and return URLs are server-resolved.
+Callers send only `{ requestId, planId, seatQuantity?, currency }` — a strict validator rejects an injected price, customer, owner, account or mode. The owner comes from the authenticated session; the account, mode, prices and return URLs are server-resolved. The price is chosen by the currency of the owner's saved billing country; `currency` is only what the screen showed, and a difference refuses (`currency_changed`) instead of charging another currency.
 
 - **Live checkout and the live portal are refused in code** (`liveModeAllowed()` returns `false`; both service entrypoints refuse `mode === "live"`) before any provider or database access.
 - Test mode requires the caller's UUID in `MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS`, which is **empty by default**.
@@ -124,6 +124,8 @@ In `project-team-seats.server.ts` both public reads (`readTeamSeatAllowance`, `r
 | `STRIPE_INTEGRATION_IDENTIFIER_SUFFIX`              | Stored eight-letter suffix for `integration_identifier`                                                                        |
 | `MILO_STRIPE_LIFECYCLE_RETURN_BASE`                 | HTTPS return base for success/cancel/portal URLs                                                                               |
 | `MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS`              | Comma-separated owner UUIDs allowed to use **test** mode; empty by default                                                     |
+
+One value may hold several comma-separated descriptors, one per currency. A plan without a price in the customer's currency cannot be bought; it never falls back to another currency. Seat prices stay EUR only.
 
 The registry represents what is configured in Stripe — product, price, currency and interval per plan per mode, with plan-specific seat items — and carries **no amounts**: prices are authoritative in Stripe and this packet invents, converts and restates no pricing. A malformed descriptor, a duplicate price id anywhere, a seat price without its base, a seat price whose terms disagree with the base, or a seat price outside the approved EUR seat model is an explicit **configuration error** (`configError(mode)`), never a silently dropped entry. An entirely unconfigured mode is not an error: it resolves every subscription to "unknown price", which is **no grant and no revoke** — there is no unknown-price fallback that pays out.
 

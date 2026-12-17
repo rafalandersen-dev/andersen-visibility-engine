@@ -50,7 +50,8 @@ export const COMMERCIAL_ENV: Record<string, string> = {
   STRIPE_PRICE_PRO_SEAT_LIVE: "price_lproseat:prod_lpro:eur:month",
   STRIPE_PRICE_GROWTH_BASE_TEST: `${PRICE_IDS.growthBase}:${PRODUCT_IDS.growth}:eur:month`,
   STRIPE_PRICE_GROWTH_SEAT_TEST: `${PRICE_IDS.growthSeat}:${PRODUCT_IDS.growth}:eur:month`,
-  STRIPE_PRICE_PRO_BASE_TEST: `${PRICE_IDS.proBase}:${PRODUCT_IDS.pro}:eur:month`,
+  // A second currency listed last: a EUR subscription must still change on EUR.
+  STRIPE_PRICE_PRO_BASE_TEST: `${PRICE_IDS.proBase}:${PRODUCT_IDS.pro}:eur:month,price_tprosek:${PRODUCT_IDS.pro}:sek:month`,
   STRIPE_PRICE_PRO_SEAT_TEST: `${PRICE_IDS.proSeat}:${PRODUCT_IDS.pro}:eur:month`,
   STRIPE_INTEGRATION_IDENTIFIER_SUFFIX: "abcdefgh",
   MILO_STRIPE_LIFECYCLE_RETURN_BASE: "https://milogrowth.com/app/billing",

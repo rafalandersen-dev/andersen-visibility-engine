@@ -14,7 +14,7 @@ const ENDED = new Set([
 ]);
 
 /**
- * Start, or resume, one checkout attempt and return the Stripe page to open.
+ * Start, or resume, one checkout attempt and return the server's answer.
  *
  * The server allows one open checkout per owner and recognises it only by its
  * request id. The id is therefore stored before the request is sent, so a
@@ -23,15 +23,24 @@ const ENDED = new Set([
 export async function startStripeCheckout(input: {
   userId: string;
   planId: PlanId;
+  /** Lowercase currency of the price on screen. */
+  currency: string;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
   newId: () => string;
-  create: (request: { requestId: string; planId: PlanId }) => Promise<CheckoutAnswer>;
-}): Promise<string | null> {
-  const key = `milo-stripe-checkout:${input.userId}:${input.planId}`;
+  create: (request: {
+    requestId: string;
+    planId: PlanId;
+    currency: string;
+  }) => Promise<CheckoutAnswer>;
+}): Promise<CheckoutAnswer> {
+  const key = `milo-stripe-checkout:${input.userId}:${input.planId}:${input.currency}`;
   const requestId = input.storage.getItem(key) ?? input.newId();
   input.storage.setItem(key, requestId);
-  const answer = await input.create({ requestId, planId: input.planId });
-  if (answer.ok) return answer.checkoutUrl;
-  if (ENDED.has(answer.reason)) input.storage.removeItem(key);
-  return null;
+  const answer = await input.create({
+    requestId,
+    planId: input.planId,
+    currency: input.currency,
+  });
+  if (!answer.ok && ENDED.has(answer.reason)) input.storage.removeItem(key);
+  return answer;
 }

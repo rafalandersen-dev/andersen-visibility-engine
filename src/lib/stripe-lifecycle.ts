@@ -208,42 +208,58 @@ export function priceRegistryEnvKey(
   return `STRIPE_PRICE_${planId.toUpperCase()}_${kind.toUpperCase()}_${mode.toUpperCase()}`;
 }
 
+/** The configured price of one plan item in one lowercase currency. */
+export function findPrice(
+  registry: PriceRegistry,
+  kind: "base" | "seat",
+  planId: PlanId,
+  currency: string,
+): PriceRegistryEntry | null {
+  for (const entry of registry.values())
+    if (entry.kind === kind && entry.planId === planId && entry.currency === currency) return entry;
+  return null;
+}
+
 /**
  * Build the server-configured product/price registry for one mode.
  *
+ * One environment value may hold several comma-separated descriptors, one per
+ * currency, because each billing market is charged in its own currency.
+ *
  * Fails as an explicit CONFIGURATION ERROR (never a silent drop or
  * "keep the first") for: a malformed descriptor, a duplicate price id across
- * roles/plans/modes, a seat price without its plan's base price, a seat price
- * whose currency/interval disagrees with the base price, or a seat price in a
+ * roles/plans/modes, two prices for one plan item in the same currency, a seat
+ * price without its plan's base price, a seat price whose currency/interval disagrees with the base price, or a seat price in a
  * currency the approved seat model does not define. An entirely unconfigured
  * mode is NOT an error — it yields an empty registry, which resolves every
  * subscription to "unknown price" and therefore to no grant.
  */
 export function buildPriceRegistry(mode: StripeMode, env: Record<string, string | undefined>) {
   const registry = new Map<string, PriceRegistryEntry>();
-  const base = new Map<PlanId, PriceRegistryEntry>();
-  const seats: PriceRegistryEntry[] = [];
   for (const planId of STRIPE_SELLABLE_PLANS) {
     for (const kind of ["base", "seat"] as const) {
       const raw = env[priceRegistryEnvKey(planId, kind, mode)]?.trim();
       if (!raw) continue;
-      const entry = parseDescriptor(raw, kind, planId);
-      if (!entry) return { ok: false as const, reason: `malformed_price_${planId}_${kind}` };
-      if (registry.has(entry.priceId))
-        return { ok: false as const, reason: `duplicate_price_${entry.priceId}` };
-      registry.set(entry.priceId, entry);
-      if (kind === "base") base.set(planId, entry);
-      else seats.push(entry);
+      for (const descriptor of raw.split(",")) {
+        const entry = parseDescriptor(descriptor, kind, planId);
+        if (!entry) return { ok: false as const, reason: `malformed_price_${planId}_${kind}` };
+        if (registry.has(entry.priceId))
+          return { ok: false as const, reason: `duplicate_price_${entry.priceId}` };
+        if (findPrice(registry, kind, planId, entry.currency))
+          return {
+            ok: false as const,
+            reason: `duplicate_currency_${planId}_${kind}_${entry.currency}`,
+          };
+        registry.set(entry.priceId, entry);
+      }
     }
   }
-  for (const seat of seats) {
-    const plan = base.get(seat.planId);
-    if (!plan) return { ok: false as const, reason: `seat_without_base_${seat.planId}` };
-    if (
-      seat.currency !== plan.currency ||
-      seat.interval !== plan.interval ||
-      seat.intervalCount !== plan.intervalCount
-    )
+  const entries = [...registry.values()];
+  for (const seat of entries.filter((entry) => entry.kind === "seat")) {
+    if (!entries.some((entry) => entry.kind === "base" && entry.planId === seat.planId))
+      return { ok: false as const, reason: `seat_without_base_${seat.planId}` };
+    const plan = findPrice(registry, "base", seat.planId, seat.currency);
+    if (!plan || seat.interval !== plan.interval || seat.intervalCount !== plan.intervalCount)
       return { ok: false as const, reason: `seat_terms_mismatch_${seat.planId}` };
     if (seat.currency !== STRIPE_SEAT_CURRENCY)
       return { ok: false as const, reason: `seat_currency_unapproved_${seat.planId}` };

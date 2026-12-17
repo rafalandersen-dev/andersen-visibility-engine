@@ -8,9 +8,10 @@
  *
  * Everything else is caller-scoped: the owner, the Stripe account, the mode,
  * the customer, the prices and the return URLs are resolved on the server from
- * the authenticated identity. The client may send only a request id, a plan id
- * and a seat count; a customer id, price id, owner id or account id in the
- * request body is rejected by the strict validator.
+ * the authenticated identity. The client may send only a request id, a plan id,
+ * a seat count and the currency it displayed, which is compared with the saved
+ * billing country's currency and never picks a price; a customer id, price id,
+ * owner id or account id in the request body is rejected by the strict validator.
  *
  * Test-mode acceptance is additionally gated on an explicit, service-configured
  * owner UUID allowlist that is EMPTY by default, so a freshly deployed
@@ -35,6 +36,7 @@ export const stripeCheckoutInput = z
     requestId: z.string().uuid(),
     planId: z.enum(["starter", "growth", "pro", "agency"]),
     seatQuantity: z.number().int().min(0).max(1000).optional(),
+    currency: z.string().regex(/^[a-z]{3}$/),
   })
   .strict();
 export const stripePortalInput = z.object({ requestId: z.string().uuid() }).strict();
@@ -82,6 +84,7 @@ export const createStripeLifecycleCheckoutFn = createServerFn({ method: "POST" }
       requestId: data.requestId,
       planId: data.planId as PlanId,
       seatQuantity: data.seatQuantity ?? 0,
+      expectedCurrency: data.currency,
       mode,
     });
     return result.ok

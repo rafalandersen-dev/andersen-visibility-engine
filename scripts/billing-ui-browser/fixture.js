@@ -302,6 +302,12 @@ export async function getStripeLifecycleStatusFn() {
 export async function createStripeLifecycleCheckoutFn({ data }) {
   record("createStripeLifecycleCheckoutFn", data);
   await later(null, fixture.slowMs);
+  // Like the server: the SAVED country decides, not the one picked in the form.
+  const saved =
+    { Poland: "pln", Sweden: "sek", Denmark: "dkk", "United Kingdom": "gbp" }[
+      fixture.state.billingProfile.billingMarket
+    ] ?? "eur";
+  if (data.currency !== saved) return { ok: false, reason: "currency_changed" };
   return fixture.checkoutFails
     ? { ok: false, reason: "provider_uncertain" }
     : { ok: true, checkoutUrl: "#fixture-stripe-checkout", reused: false };

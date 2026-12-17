@@ -60,7 +60,6 @@ import {
   reductionPayloadEqual,
   refundReleasesReservation,
   resolveRefundableAllocation,
-  resolveServerMarket,
   scheduleMatchesReduction,
   seatMarketSupported,
   selectionFingerprintInput,
@@ -80,6 +79,7 @@ import {
   LIST_LIMIT,
   StripeLifecycleError,
   planPrices,
+  savedBillingMarket,
   stripeAccountVerifier,
   stripeClockFrom,
   stripeLifecycleConfig,
@@ -370,17 +370,7 @@ async function commercialContext(
 
   // The market is derived from the PERSISTED billing country on the server and
   // compared with the currency this subscription is locked to.
-  let country: Json | null;
-  try {
-    country = row(await call("stripe_commercial_billing_country", { p_user: input.userId }));
-  } catch {
-    return { ok: false, reason: "billing_country_uncertain" };
-  }
-  const market = resolveServerMarket({
-    billingCountry: str(country?.country),
-    needsReview: country?.needs_review === true,
-    lockedCurrency: state.value.currency,
-  });
+  const market = await savedBillingMarket(input.userId, state.value.currency);
   if (!market.ok) return { ok: false, reason: market.reason };
 
   return {
@@ -532,7 +522,7 @@ async function resolveChangeTarget(
   // dates in one confirmation; held for review rather than guessed.
   if (direction === "mixed") return { ok: false, reason: "mixed_change_held" };
 
-  const prices = planPrices(ctx.config, ctx.mode, targetPlanId);
+  const prices = planPrices(ctx.config, ctx.mode, targetPlanId, ctx.currency);
   if (!prices) return { ok: false, reason: "plan_not_configured" };
   if (targetSeatQuantity > 0) {
     if (!seatMarketSupported(ctx.market)) return { ok: false, reason: "seat_market_unapproved" };
