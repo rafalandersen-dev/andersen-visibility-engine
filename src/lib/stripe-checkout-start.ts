@@ -19,6 +19,11 @@ const ENDED = new Set([
  * The server allows one open checkout per owner and recognises it only by its
  * request id. The id is therefore stored before the request is sent, so a
  * reload, a lost answer or coming back from Stripe resumes the same attempt.
+ *
+ * Choosing another plan or currency names the attempt this browser opened
+ * last, so the server can expire that one first.
+ * shortcut: an attempt opened in another browser is not known here and still
+ * blocks until Stripe expires it; upgrade when the server can find it itself.
  */
 export async function startStripeCheckout(input: {
   userId: string;
@@ -31,17 +36,27 @@ export async function startStripeCheckout(input: {
     requestId: string;
     planId: PlanId;
     currency: string;
+    replacesRequestId?: string;
   }) => Promise<CheckoutAnswer>;
 }): Promise<CheckoutAnswer> {
   const key = `milo-stripe-checkout:${input.userId}:${input.planId}:${input.currency}`;
   const requestId = input.storage.getItem(key) ?? input.newId();
   input.storage.setItem(key, requestId);
+  // Where this browser's open attempt is stored, when it is not this one.
+  const lastKey = `milo-stripe-checkout:${input.userId}:last`;
+  const earlierKey = input.storage.getItem(lastKey);
+  const earlier = earlierKey && earlierKey !== key ? input.storage.getItem(earlierKey) : null;
   const answer = await input.create({
     requestId,
     planId: input.planId,
     currency: input.currency,
+    ...(earlier ? { replacesRequestId: earlier } : {}),
   });
-  if (!answer.ok && ENDED.has(answer.reason)) input.storage.removeItem(key);
+  if (answer.ok) {
+    // The earlier attempt was expired to open this one; its id is spent.
+    if (earlier && earlierKey) input.storage.removeItem(earlierKey);
+    input.storage.setItem(lastKey, key);
+  } else if (ENDED.has(answer.reason)) input.storage.removeItem(key);
   return answer;
 }
 

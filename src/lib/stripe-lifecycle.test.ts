@@ -2182,6 +2182,92 @@ describe("caller-scoped checkout creation", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
+  /* ------------------------- replacing an open checkout ------------------- */
+  describe("another plan chosen while an earlier checkout is open", () => {
+    const EARLIER = "00000000-0000-4000-8000-0000000000bb";
+    const earlierSession = (over: Record<string, unknown> = {}) =>
+      testSession({ id: "cs_test_old", client_reference_id: EARLIER, ...over });
+    const posts = () =>
+      calls.filter((call) => call.method === "POST").map((call) => new URL(call.url).pathname);
+    /** The stored earlier request, re-read before and after the expiry. */
+    const earlierReads = (...states: unknown[]) => {
+      let read = 0;
+      return () => states[Math.min(read++, states.length - 1)];
+    };
+    const replace = () => create({ replacesRequestId: EARLIER });
+
+    it("expires the earlier session at Stripe before a new one is created", async () => {
+      let expired = false;
+      routes["GET /v1/checkout/sessions/cs_test_old"] = () =>
+        json(earlierSession(expired ? { status: "expired", url: null } : {}));
+      routes["POST /v1/checkout/sessions/cs_test_old/expire"] = () => {
+        expired = true;
+        return json(earlierSession({ status: "expired", url: null }));
+      };
+      rpcTable({
+        stripe_read_checkout_request: earlierReads(openRequest({ session_id: "cs_test_old" })),
+      });
+      expect(await replace()).toMatchObject({ ok: true, sessionId: "cs_test_1", reused: false });
+      expect(posts()).toEqual([
+        "/v1/checkout/sessions/cs_test_old/expire",
+        "/v1/checkout/sessions",
+      ]);
+      // Only the authoritative re-read that found it expired released the slot.
+      expect(rpcArgs("stripe_settle_checkout_request")).toEqual([
+        expect.objectContaining({
+          p_request: EARLIER,
+          p_status: "expired",
+          p_session: "cs_test_old",
+        }),
+      ]);
+      expect(rpcNames().indexOf("stripe_settle_checkout_request")).toBeLessThan(
+        rpcNames().indexOf("stripe_claim_checkout_request"),
+      );
+    });
+
+    it("leaves a paid earlier session alone and refuses the second checkout", async () => {
+      routes["GET /v1/checkout/sessions/cs_test_old"] = () =>
+        json(earlierSession({ status: "complete", url: null }));
+      rpcTable({
+        stripe_read_checkout_request: openRequest({ session_id: "cs_test_old" }),
+        stripe_claim_checkout_request: rpcFails("stripe_checkout_open"),
+      });
+      expect(await replace()).toEqual({ ok: false, reason: "request_unavailable" });
+      expect(posts()).toEqual([]);
+    });
+
+    it("creates nothing when Stripe does not confirm the expiry", async () => {
+      routes["GET /v1/checkout/sessions/cs_test_old"] = () => json(earlierSession());
+      routes["POST /v1/checkout/sessions/cs_test_old/expire"] = () => json({}, 500);
+      rpcTable({
+        stripe_read_checkout_request: openRequest({ session_id: "cs_test_old" }),
+        stripe_claim_checkout_request: rpcFails("stripe_checkout_open"),
+      });
+      expect(await replace()).toEqual({ ok: false, reason: "request_unavailable" });
+      expect(posts()).toEqual(["/v1/checkout/sessions/cs_test_old/expire"]);
+      expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+    });
+
+    it.each([
+      ["already settled", [{ status: "completed", session_id: "cs_test_old", created_at: null }]],
+      ["not this caller's", []],
+    ])("does not touch Stripe for an earlier request that is %s", async (_name, stored) => {
+      rpcTable({ stripe_read_checkout_request: stored });
+      expect(await replace()).toMatchObject({ ok: true, sessionId: "cs_test_1" });
+      expect(posts()).toEqual(["/v1/checkout/sessions"]);
+      expect(calls.some((call) => call.url.includes("cs_test_old"))).toBe(false);
+    });
+
+    it("refuses a malformed earlier request id before any access", async () => {
+      expect(await create({ replacesRequestId: "not-a-uuid" })).toEqual({
+        ok: false,
+        reason: "request_invalid",
+      });
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(mocks.rpc).not.toHaveBeenCalled();
+    });
+  });
+
   /* ------------------------------ open requests --------------------------- */
   it("reuses an existing open session instead of creating a second one", async () => {
     rpcTable({ stripe_claim_checkout_request: openRequest() });
