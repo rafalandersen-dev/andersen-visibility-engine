@@ -76,6 +76,10 @@ price, a pending operation or recovery behaviour.
 
 All controls are in the black bar at the top.
 
+Opening the page with `?stripe=returned` shows the message for a customer coming
+back from a paid checkout: verified wording under `verifiedPaid`, a "do not start
+another change" warning under every other scenario.
+
 | Control                           | Effect                                                                                                                                                                                                                                                                                                           |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Scenario**                      | The verified summary the read returns: `verifiedPaid`, `fixtureMoney` (the only scenario with a current amount, labelled on screen as fixture evidence), `verifiedFree`, `paddle`, `manualClear`, `manualHeld`, `held`, `unestablished`, `cancelEligible`, `ambiguous`. Changing it resets the synthetic server. |

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { startStripeCheckout } from "./stripe-checkout-start";
+import { checkoutReturnMessages, startStripeCheckout } from "./stripe-checkout-start";
 
 const store = new Map<string, string>();
 const storage = {
@@ -51,5 +51,25 @@ describe("starting a Stripe checkout", () => {
     await start("growth", "u2");
     await start("growth", "u1", "eur");
     expect(new Set(sentIds()).size).toBe(4);
+  });
+});
+
+describe("coming back from Stripe", () => {
+  it("says nothing on an ordinary visit or after a cancelled checkout", () => {
+    expect(checkoutReturnMessages("", false)).toBeNull();
+    expect(checkoutReturnMessages("?stripe=cancelled", true)).toBeNull();
+  });
+
+  it("reports the payment and warns against paying again until it is verified", () => {
+    expect(checkoutReturnMessages("?stripe=returned", false)).toEqual([
+      "billingScreen.commercial.operation.applied",
+      "billingScreen.commercial.operation.pending",
+    ]);
+  });
+
+  it("calls the plan verified only when the billing summary does", () => {
+    expect(checkoutReturnMessages("?stripe=returned", true)).toEqual([
+      "billingScreen.commercial.operation.verifiedApplied",
+    ]);
   });
 });
