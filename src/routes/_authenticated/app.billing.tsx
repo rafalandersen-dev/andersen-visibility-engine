@@ -65,7 +65,7 @@ import {
   type CommercialIntentKind,
   type SellablePlanId,
 } from "@/lib/stripe-commercial-ui";
-import { startStripeCheckout } from "@/lib/stripe-checkout-start";
+import { checkoutReturnMessages, startStripeCheckout } from "@/lib/stripe-checkout-start";
 import {
   createStripeLifecycleCheckoutFn,
   getStripeLifecycleStatusFn,
@@ -109,6 +109,9 @@ function BillingPage() {
   // Only the server can open checkout, and only for an allowlisted test account.
   const [checkoutAvailable, setCheckoutAvailable] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  // Read after mount: the address is not available while rendering on the server.
+  const [returnSearch, setReturnSearch] = useState("");
+  useEffect(() => setReturnSearch(window.location.search), []);
 
   // The CATALOGUE market. It follows the editable form immediately and is
   // deliberately not allowed anywhere near the verified current subscription:
@@ -594,6 +597,10 @@ function BillingPage() {
   const verifiedPlanId: PlanId | null = summary?.planId ?? null;
   const limitsPlanId: PlanId = verifiedPlanId ?? "freePreview";
   const verifiedPaid = summary?.access === "paid";
+  const returnMessages = checkoutReturnMessages(
+    returnSearch,
+    summary?.provider === "stripe" && verifiedPaid,
+  );
   const manualAllowed = canUseManualOverride(commercial);
   // The VISIBLE state of the two alternate "end my plan" entries, computed
   // from the same routing their handlers take. The handlers still guard
@@ -676,6 +683,17 @@ function BillingPage() {
           </div>
         ) : null}
       </section>
+
+      {returnMessages ? (
+        <div
+          role="status"
+          className="mt-6 rounded-xl border border-accent/40 bg-accent/5 p-5 text-sm"
+        >
+          {returnMessages.map((key) => (
+            <p key={key}>{t(key)}</p>
+          ))}
+        </div>
+      ) : null}
 
       <StripeCommercialPanel
         state={commercial}

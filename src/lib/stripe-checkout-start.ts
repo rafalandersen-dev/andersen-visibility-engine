@@ -44,3 +44,17 @@ export async function startStripeCheckout(input: {
   if (!answer.ok && ENDED.has(answer.reason)) input.storage.removeItem(key);
   return answer;
 }
+
+/**
+ * What to tell a customer who has just come back from a paid Stripe checkout,
+ * as message keys, or null when this page load is not such a return.
+ *
+ * The address only says Stripe sent them back; it proves no payment. So the
+ * plan is called verified only when the billing summary says so.
+ */
+export function checkoutReturnMessages(search: string, verifiedStripePaid: boolean) {
+  if (new URLSearchParams(search).get("stripe") !== "returned") return null;
+  return verifiedStripePaid
+    ? ["billingScreen.commercial.operation.verifiedApplied"]
+    : ["billingScreen.commercial.operation.applied", "billingScreen.commercial.operation.pending"];
+}
