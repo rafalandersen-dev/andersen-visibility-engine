@@ -54,6 +54,51 @@ describe("starting a Stripe checkout", () => {
   });
 });
 
+describe("choosing another plan while a checkout is open", () => {
+  const open = { ok: true, checkoutUrl: "https://checkout.stripe.com/c/1" };
+
+  it("names the earlier attempt so the server can expire it, then forgets it", async () => {
+    create.mockResolvedValue(open);
+    await start("growth");
+    await start("pro");
+    expect(create).toHaveBeenLastCalledWith({
+      requestId: "id-2",
+      planId: "pro",
+      currency: "sek",
+      replacesRequestId: "id-1",
+    });
+    // Back to the first plan: a new attempt that replaces the second one.
+    await start("growth");
+    expect(create).toHaveBeenLastCalledWith({
+      requestId: "id-3",
+      planId: "growth",
+      currency: "sek",
+      replacesRequestId: "id-2",
+    });
+  });
+
+  it("keeps naming the earlier attempt while the server still refuses", async () => {
+    create.mockResolvedValueOnce(open);
+    await start("growth");
+    create.mockResolvedValue({ ok: false, reason: "request_unavailable" });
+    await start("pro");
+    await start("pro");
+    expect(create.mock.calls.slice(1).map(([request]) => request.replacesRequestId)).toEqual([
+      "id-1",
+      "id-1",
+    ]);
+  });
+
+  it("names nothing when resuming the same plan or for another account", async () => {
+    create.mockResolvedValue(open);
+    await start("growth");
+    await start("growth");
+    await start("pro", "u2");
+    for (const [request] of create.mock.calls)
+      expect(request).not.toHaveProperty("replacesRequestId");
+  });
+});
+
 describe("coming back from Stripe", () => {
   it("says nothing on an ordinary visit or after a cancelled checkout", () => {
     expect(checkoutReturnMessages("", false)).toBeNull();

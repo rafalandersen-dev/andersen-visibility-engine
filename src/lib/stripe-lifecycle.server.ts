@@ -1096,6 +1096,8 @@ export interface CheckoutSelection {
   /** Lowercase currency of the price the customer was shown. Only compared with
    * the currency resolved here, never used to pick a price. */
   expectedCurrency: string;
+  /** The caller's own earlier checkout attempt, still open for another plan. */
+  replacesRequestId?: string;
   mode: StripeMode;
 }
 export type CheckoutResult =
@@ -1204,6 +1206,9 @@ export async function createStripeLifecycleCheckout(
   if (!config.checkoutReady(mode)) return { ok: false, reason: "not_configured" };
   if (!UUID.test(selection.requestId) || !UUID.test(selection.userId))
     return { ok: false, reason: "request_invalid" };
+  const replaces = selection.replacesRequestId;
+  if (replaces !== undefined && !UUID.test(replaces))
+    return { ok: false, reason: "request_invalid" };
   if (
     !Number.isInteger(selection.seatQuantity) ||
     selection.seatQuantity < 0 ||
@@ -1242,6 +1247,43 @@ export async function createStripeLifecycleCheckout(
     p_mode: mode,
     p_kind: "checkout",
   };
+  // The customer chose another plan while their earlier checkout is still
+  // open. That session is expired at Stripe FIRST, so it can no longer be paid,
+  // and only the authoritative re-read that then finds it expired releases its
+  // slot. Anything short of that leaves the slot held, and the claim below
+  // refuses exactly as it did before.
+  if (replaces && replaces !== selection.requestId) {
+    const earlier = { ...scope, p_request: replaces };
+    const resume = async (): Promise<CheckoutResult | null> => {
+      const state = requestState(await call("stripe_read_checkout_request", earlier));
+      // Only a request that still holds the slot with a known session.
+      return state.status === "open" && state.sessionId
+        ? resumeCheckoutRequest(
+            { ...selection, requestId: replaces },
+            config,
+            fetchImpl,
+            verify,
+            earlier,
+            state,
+          )
+        : null;
+    };
+    try {
+      const open = await resume();
+      if (open?.ok) {
+        await stripeCall(
+          `checkout/sessions/${encodeURIComponent(open.sessionId)}/expire`,
+          { mode, method: "POST" },
+          config,
+          fetchImpl,
+        );
+        await resume();
+      }
+    } catch {
+      // Not released: the claim below answers for it.
+    }
+  }
+
   let claimed: RequestState;
   try {
     claimed = requestState(

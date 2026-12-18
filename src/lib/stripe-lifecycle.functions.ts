@@ -37,6 +37,7 @@ export const stripeCheckoutInput = z
     planId: z.enum(["starter", "growth", "pro", "agency"]),
     seatQuantity: z.number().int().min(0).max(1000).optional(),
     currency: z.string().regex(/^[a-z]{3}$/),
+    replacesRequestId: z.string().uuid().optional(),
   })
   .strict();
 export const stripePortalInput = z.object({ requestId: z.string().uuid() }).strict();
@@ -85,6 +86,7 @@ export const createStripeLifecycleCheckoutFn = createServerFn({ method: "POST" }
       planId: data.planId as PlanId,
       seatQuantity: data.seatQuantity ?? 0,
       expectedCurrency: data.currency,
+      replacesRequestId: data.replacesRequestId,
       mode,
     });
     return result.ok
