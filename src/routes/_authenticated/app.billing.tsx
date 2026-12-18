@@ -687,7 +687,7 @@ function BillingPage() {
       {returnMessages ? (
         <div
           role="status"
-          className="mt-6 rounded-xl border border-accent/40 bg-accent/5 p-5 text-sm"
+          className="mt-6 rounded-xl border border-gold/40 bg-gold/5 p-5 text-sm font-medium"
         >
           {returnMessages.map((key) => (
             <p key={key}>{t(key)}</p>
