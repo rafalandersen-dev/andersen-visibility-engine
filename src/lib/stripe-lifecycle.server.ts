@@ -166,6 +166,11 @@ export interface StripeLifecycleConfig {
   configError(mode: StripeMode): string | null;
   webhookReady(mode: StripeMode): boolean;
   checkoutReady(mode: StripeMode): boolean;
+  /** The mode this owner's checkout, portal and plan changes run in, or null
+   * when none is open to them. Allowlisted testers stay in test mode; everyone
+   * else pays for real once the live account, key, webhook secret and prices
+   * are all configured. Saving that live configuration is the launch switch. */
+  modeFor(userId: string): StripeMode | null;
 }
 
 export function stripeLifecycleConfig(env: Env = process.env): StripeLifecycleConfig {
@@ -233,6 +238,12 @@ export function stripeLifecycleConfig(env: Env = process.env): StripeLifecycleCo
     configError,
     webhookReady,
     checkoutReady,
+    modeFor: (userId) =>
+      sandboxOwners.has(userId.toLowerCase()) && checkoutReady("test")
+        ? "test"
+        : checkoutReady("live")
+          ? "live"
+          : null,
   };
 }
 
@@ -1248,8 +1259,6 @@ export async function createStripeLifecycleCheckout(
 ): Promise<CheckoutResult> {
   const config = stripeLifecycleConfig(deps.env ?? process.env);
   const { mode } = selection;
-  // The paid-launch hold is applied BEFORE any provider or database access.
-  if (mode === "live") return { ok: false, reason: "live_checkout_held" };
   if (!config.checkoutReady(mode)) return { ok: false, reason: "not_configured" };
   if (!UUID.test(selection.requestId) || !UUID.test(selection.userId))
     return { ok: false, reason: "request_invalid" };
@@ -1676,7 +1685,6 @@ export async function createStripeLifecyclePortal(
 ): Promise<PortalResult> {
   const config = stripeLifecycleConfig(deps.env ?? process.env);
   const { mode } = input;
-  if (mode === "live") return { ok: false, reason: "live_portal_held" };
   if (!config.checkoutReady(mode)) return { ok: false, reason: "not_configured" };
   if (!UUID.test(input.requestId) || !UUID.test(input.userId))
     return { ok: false, reason: "request_invalid" };

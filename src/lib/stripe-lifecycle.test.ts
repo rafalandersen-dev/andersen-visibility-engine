@@ -1050,6 +1050,28 @@ describe("configuration gating", () => {
       ),
     ).toBe("key_not_configured");
   });
+  it("opens live only on a complete live configuration, and keeps testers in test", () => {
+    const OTHER = "00000000-0000-4000-8000-000000000002";
+    const mode = (env: Record<string, string>, user = OTHER) =>
+      stripeLifecycleConfig({ ...ENV, ...env }).modeFor(user);
+    expect(mode({})).toBe("live");
+    expect(mode({}, OWNER)).toBe("test");
+    expect(mode({}, OWNER.toUpperCase())).toBe("test");
+    // Any one missing live piece holds every non-tester.
+    for (const key of [
+      "STRIPE_ACCOUNT_ID_LIVE",
+      "STRIPE_RESTRICTED_KEY_LIVE",
+      "STRIPE_WEBHOOK_SECRET_LIVE",
+      "STRIPE_PRICE_PRO_BASE_LIVE",
+      "STRIPE_INTEGRATION_IDENTIFIER_SUFFIX",
+      "MILO_STRIPE_LIFECYCLE_RETURN_BASE",
+    ])
+      expect(mode({ [key]: "" }), key).toBeNull();
+    expect(mode({ STRIPE_RESTRICTED_KEY_LIVE: "rk_test_x" })).toBeNull();
+    // A tester whose test mode is not configured pays live like everyone else.
+    expect(mode({ STRIPE_ACCOUNT_ID_TEST: "" }, OWNER)).toBe("live");
+    expect(stripeLifecycleConfig({}).modeFor(OWNER)).toBeNull();
+  });
   it("defaults the sandbox owner allowlist to empty and ignores malformed entries", () => {
     expect(
       stripeLifecycleConfig({ ...ENV, MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS: "" }).sandboxOwners
@@ -2072,10 +2094,38 @@ describe("caller-scoped checkout creation", () => {
     routes["POST /v1/checkout/sessions"] = () => json(testSession());
   });
 
-  it("refuses live mode in code before any provider or database access", async () => {
-    expect(await create({ mode: "live" })).toEqual({ ok: false, reason: "live_checkout_held" });
+  it("refuses live mode until the live account is fully configured", async () => {
+    const env = { STRIPE_WEBHOOK_SECRET_LIVE: "" };
+    expect(await create({ mode: "live" }, env)).toEqual({ ok: false, reason: "not_configured" });
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+  it("opens a live checkout against the live account, key and price", async () => {
+    routes["GET /v1/account"] = () => json({ id: ACCOUNT_LIVE, object: "account" });
+    routes["GET /v1/prices/price_pro"] = () =>
+      json(testPrice({ id: "price_pro", livemode: true, product: "prod_pro" }));
+    routes["POST /v1/checkout/sessions"] = () => json(liveSession({ subscription: "" }));
+    expect(await create({ mode: "live" })).toEqual({
+      ok: true,
+      checkoutUrl: "https://checkout.stripe.com/c/pay/cs_live_1",
+      sessionId: "cs_live_1",
+      reused: false,
+    });
+    const post = calls.find((call) => call.method === "POST")!;
+    expect(post.headers.Authorization).toBe("Bearer rk_live_fixture");
+    expect(new URLSearchParams(post.body).get("line_items[0][price]")).toBe("price_pro");
+    expect(rpcArgs("stripe_claim_checkout_request")[0]).toMatchObject({
+      p_account: ACCOUNT_LIVE,
+      p_mode: "live",
+    });
+    // A test-mode price answered for a live checkout is refused.
+    vi.clearAllMocks();
+    calls = [];
+    routes["GET /v1/prices/price_pro"] = () =>
+      json(testPrice({ id: "price_pro", product: "prod_pro" }));
+    rpcTable();
+    expect(await create({ mode: "live" })).toEqual({ ok: false, reason: "price_unapproved" });
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
   });
   it("creates a session from server-resolved prices with a persistent idempotency key", async () => {
     expect(await create()).toEqual({
@@ -2908,10 +2958,13 @@ describe("portal sessions", () => {
     // The account is verified before the mutation.
     expect(new URL(calls[0].url).pathname).toBe("/v1/account");
   });
-  it("holds the live portal in code before any provider or database access", async () => {
-    expect(await portal("live")).toEqual({ ok: false, reason: "live_portal_held" });
-    expect(mocks.fetch).not.toHaveBeenCalled();
-    expect(mocks.rpc).not.toHaveBeenCalled();
+  it("opens the live portal with the live key for a live customer", async () => {
+    routes["GET /v1/account"] = () => json({ id: ACCOUNT_LIVE, object: "account" });
+    routes["POST /v1/billing_portal/sessions"] = () => json(portalSession({ livemode: true }));
+    expect(await portal("live")).toMatchObject({ ok: true });
+    expect(calls.find((call) => call.method === "POST")!.headers.Authorization).toBe(
+      "Bearer rk_live_fixture",
+    );
   });
   it("verifies the account before creating a portal session", async () => {
     routes["GET /v1/account"] = () => json({ id: "acct_someone_else", object: "account" });

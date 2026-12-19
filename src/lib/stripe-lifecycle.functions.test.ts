@@ -45,7 +45,6 @@ import {
   createStripeLifecycleCheckoutFn,
   createStripeLifecyclePortalFn,
   getStripeLifecycleStatusFn,
-  liveModeAllowed,
   stripeCheckoutInput,
 } from "./stripe-lifecycle.functions";
 
@@ -55,9 +54,13 @@ const REQUEST = "00000000-0000-4000-8000-0000000000aa";
 const call = (fn: unknown, userId: string, data?: unknown) =>
   (fn as (args: unknown) => Promise<Record<string, unknown>>)({ context: { userId }, data });
 
-const configFor = (owners: string[], ready = true) => ({
+const configFor = (owners: string[], ready = true, liveReady = false) => ({
   sandboxOwners: new Set(owners.map((owner) => owner.toLowerCase())),
   checkoutReady: () => ready,
+  // The real rule is proven against the real configuration in
+  // stripe-lifecycle.test.ts; this mirrors it for the endpoint wiring.
+  modeFor: (userId: string) =>
+    owners.includes(userId) && ready ? "test" : liveReady ? "live" : null,
 });
 
 beforeEach(() => {
@@ -79,14 +82,11 @@ describe("authentication and the activation hold", () => {
     for (const middleware of mocks.middlewares) expect(middleware).toEqual({ __auth: true });
   });
 
-  it("holds live paid activation in code, with no configuration escape", () => {
-    expect(liveModeAllowed()).toBe(false);
-  });
-
   it("reports the hold without leaking configuration", async () => {
     expect(await call(getStripeLifecycleStatusFn, OWNER)).toEqual({
       liveCheckoutHeld: true,
       sandboxAvailable: true,
+      checkoutAvailable: true,
       portalAvailable: true,
       message: expect.stringContaining("held"),
     });
@@ -94,8 +94,30 @@ describe("authentication and the activation hold", () => {
     expect(await call(getStripeLifecycleStatusFn, OWNER)).toMatchObject({
       liveCheckoutHeld: true,
       sandboxAvailable: false,
+      checkoutAvailable: false,
       portalAvailable: false,
     });
+  });
+
+  it("sends everyone but an allowlisted tester to live once live is configured", async () => {
+    mocks.config.mockReturnValue(configFor([OWNER], true, true));
+    const request = { requestId: REQUEST, planId: "pro", currency: "sek" };
+    expect(await call(getStripeLifecycleStatusFn, OTHER)).toMatchObject({
+      liveCheckoutHeld: false,
+      sandboxAvailable: false,
+      checkoutAvailable: true,
+    });
+    await call(createStripeLifecycleCheckoutFn, OTHER, request);
+    expect(mocks.checkout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: OTHER, mode: "live" }),
+    );
+    await call(createStripeLifecyclePortalFn, OTHER, { requestId: REQUEST });
+    expect(mocks.portal).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "live" }));
+    // The tester keeps paying with test details.
+    await call(createStripeLifecycleCheckoutFn, OWNER, request);
+    expect(mocks.checkout).toHaveBeenLastCalledWith(
+      expect.objectContaining({ userId: OWNER, mode: "test" }),
+    );
   });
 
   it("refuses checkout for anyone outside the empty-by-default allowlist", async () => {

@@ -297,7 +297,8 @@ export function StripeSandboxPanel() {
 
 export async function getStripeLifecycleStatusFn() {
   record("getStripeLifecycleStatusFn", {});
-  return { sandboxAvailable: fixture.checkoutAllowed };
+  // The harness plays an allowlisted tester: checkout open, in test mode.
+  return { sandboxAvailable: fixture.checkoutAllowed, checkoutAvailable: fixture.checkoutAllowed };
 }
 export async function createStripeLifecycleCheckoutFn({ data }) {
   record("createStripeLifecycleCheckoutFn", data);

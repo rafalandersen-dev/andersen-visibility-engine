@@ -108,6 +108,11 @@ function BillingPage() {
   const [portalBusy, setPortalBusy] = useState<"manage" | "cancel" | null>(null);
   // Only the server can open checkout, and only for an allowlisted test account.
   const [checkoutAvailable, setCheckoutAvailable] = useState(false);
+  // Allowlisted testers pay with Stripe test details; everyone else pays for real.
+  const [testCheckout, setTestCheckout] = useState(false);
+  const checkoutErrorKey = testCheckout
+    ? "billing.stripeTest.error"
+    : commercialReasonKey("operation_unavailable");
   const [checkoutBusy, setCheckoutBusy] = useState(false);
   // Read after mount: the address is not available while rendering on the server.
   const [returnSearch, setReturnSearch] = useState("");
@@ -179,11 +184,14 @@ function BillingPage() {
     const epoch = session.next();
     dispatchCommercial({ type: "identity", userId, epoch });
     setCheckoutAvailable(false);
+    setTestCheckout(false);
     if (!userId) return;
     void loadSummary(epoch);
     getStripeLifecycleStatusFn()
       .then((status) => {
-        if (session.current(epoch)) setCheckoutAvailable(status.sandboxAvailable);
+        if (!session.current(epoch)) return;
+        setCheckoutAvailable(status.checkoutAvailable);
+        setTestCheckout(status.sandboxAvailable);
       })
       .catch(() => {}); // Unknown availability stays held.
   }, [userId, loadSummary, session]);
@@ -333,9 +341,9 @@ function BillingPage() {
           toast.error(t("billingScreen.reason.billingCountry"), {
             description: t("billing.saveProfile"),
           });
-        else toast.error(t("billing.stripeTest.error"));
+        else toast.error(t(checkoutErrorKey));
       } catch {
-        if (sessionCurrent(epoch)) toast.error(t("billing.stripeTest.error"));
+        if (sessionCurrent(epoch)) toast.error(t(checkoutErrorKey));
       } finally {
         setCheckoutBusy(false);
       }
@@ -597,6 +605,7 @@ function BillingPage() {
   const verifiedPlanId: PlanId | null = summary?.planId ?? null;
   const limitsPlanId: PlanId = verifiedPlanId ?? "freePreview";
   const verifiedPaid = summary?.access === "paid";
+  const paidPlanNotice = !checkoutAvailable || testCheckout;
   const returnMessages = checkoutReturnMessages(
     returnSearch,
     summary?.provider === "stripe" && verifiedPaid,
@@ -786,9 +795,12 @@ function BillingPage() {
 
       {/* Choose plan — the CATALOGUE for the selected billing country. */}
       <h2 className="mt-10 font-display text-2xl">{t("billing.choosePlan")}</h2>
-      <p className="mt-2 max-w-3xl text-sm text-muted-foreground" id="paid-plan-hold">
-        {t(checkoutAvailable ? "billing.stripeTest.description" : "publicPricing.hold")}
-      </p>
+      {/* A real checkout needs no notice: Stripe's own page states the charge. */}
+      {paidPlanNotice ? (
+        <p className="mt-2 max-w-3xl text-sm text-muted-foreground" id="paid-plan-hold">
+          {t(checkoutAvailable ? "billing.stripeTest.description" : "publicPricing.hold")}
+        </p>
+      ) : null}
       <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
         {t("billingScreen.commercial.catalogNote")}
       </p>
@@ -860,15 +872,19 @@ function BillingPage() {
                   disabled={
                     pid === "freePreview" ? !freeChoiceAllowed : !checkoutAvailable || checkoutBusy
                   }
-                  aria-describedby={pid !== "freePreview" ? "paid-plan-hold" : undefined}
+                  aria-describedby={
+                    pid !== "freePreview" && paidPlanNotice ? "paid-plan-hold" : undefined
+                  }
                   onClick={(event) => void choosePlan(pid, event.currentTarget)}
                 >
                   {t(
                     pid === "freePreview"
                       ? "billing.choose"
-                      : checkoutAvailable
-                        ? "billing.stripeTest.open"
-                        : "launch.item.paddlePending",
+                      : !checkoutAvailable
+                        ? "launch.item.paddlePending"
+                        : testCheckout
+                          ? "billing.stripeTest.open"
+                          : "billing.choose",
                   )}
                 </Button>
               )}

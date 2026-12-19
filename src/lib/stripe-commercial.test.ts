@@ -96,7 +96,6 @@ import {
   confirmSubscriptionChange,
   evaluateManualEntitlementClearance,
   executeApprovedRefund,
-  liveCommercialMutationsAllowed,
   prepareSubscriptionChange,
   readBillingDeletionBarrier,
   readCommercialAccountSummary,
@@ -2891,30 +2890,7 @@ const confirm = (
   );
 
 describe("the dormant hold", () => {
-  it("is a code constant with no configuration escape", () => {
-    expect(liveCommercialMutationsAllowed()).toBe(false);
-  });
-
-  it("refuses every live-mode operation before any provider or database access", async () => {
-    expect(await prepare({ mode: "live" })).toEqual({ ok: false, reason: "live_commercial_held" });
-    expect(await confirm({ mode: "live" })).toEqual({ ok: false, reason: "live_commercial_held" });
-    expect(
-      await requestSubscriptionCancellation(
-        { userId: COMMERCIAL_OWNER, operationId: OPERATION, mode: "live" },
-        deps(),
-      ),
-    ).toEqual({ ok: false, reason: "live_commercial_held" });
-    expect(
-      await reverseSubscriptionCancellation(
-        {
-          userId: COMMERCIAL_OWNER,
-          operationId: OPERATION,
-          cancelOperationId: CANCEL_OPERATION,
-          mode: "live",
-        },
-        deps(),
-      ),
-    ).toEqual({ ok: false, reason: "live_commercial_held" });
+  it("still holds every live refund before any provider or database access", async () => {
     expect(
       await executeApprovedRefund(
         { caseId: "CASE-1", operationId: OPERATION, mode: "live", operatorActor: "operator:rafal" },
@@ -6064,9 +6040,13 @@ describe("the caller-owned billing summary and the manual clearance", () => {
       stripe_customers: [customerRow()],
       stripe_subscriptions: [subscriptionRow()],
     });
-    // No sandbox allowlist entry: the default state of every environment.
+    // No sandbox allowlist entry and no live configuration: a fresh environment.
     const held = await readCommercialAccountSummary(COMMERCIAL_OWNER, {
-      env: { ...COMMERCIAL_ENV, MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS: "" },
+      env: {
+        ...COMMERCIAL_ENV,
+        MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS: "",
+        STRIPE_WEBHOOK_SECRET_LIVE: "",
+      },
     });
     expect(held.ok).toBe(true);
     if (!held.ok) return;

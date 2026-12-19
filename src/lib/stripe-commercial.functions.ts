@@ -1,14 +1,11 @@
 /**
  * Caller-facing Stripe COMMERCIAL server functions.
  *
- * EVERY FINANCIAL MUTATION IS HELD IN CODE. `liveCommercialMutationsAllowed()`
- * returns false unconditionally — there is no environment variable, header, role
- * or input that can open a live plan change, seat change, cancellation or
- * reversal from here. Removing the hold is a deliberate code change plus a
- * release decision, not a configuration flip. Test mode additionally requires
- * the caller's UUID in the existing service-configured sandbox owner allowlist,
- * which is EMPTY by default, so a freshly deployed environment has no reachable
- * commercial endpoint at all.
+ * PLAN, SEAT AND CANCELLATION CHANGES FOLLOW THE LIVE CONFIGURATION (owner
+ * decision, 19 December 2026). `config.modeFor` returns live only when the live
+ * account, restricted key, webhook secret and prices are all configured.
+ * Allowlisted testers stay in test mode; the allowlist is EMPTY by default, so
+ * a freshly deployed environment has no reachable commercial endpoint at all.
  *
  * There is deliberately NO refund endpoint. Refunds are approved by a trusted
  * operator and executed from the service module only
@@ -35,12 +32,6 @@ import { z } from "zod";
 // Type-only imports keep this module free of server/node runtime imports, so the
 // client bundle carries nothing but the validators below.
 import type { PlanId } from "./billing";
-import type { StripeMode } from "./stripe-lifecycle";
-
-/** The dormant hold for commercial mutations. Deliberately a constant. */
-export function liveCommercialMutationsAllowed(): boolean {
-  return false;
-}
 
 const uuid = z.string().uuid();
 const sellablePlan = z.enum(["starter", "growth", "pro", "agency"]);
@@ -71,26 +62,15 @@ export const stripeReverseCancelInput = z
   .object({ operationId: uuid, cancelOperationId: uuid })
   .strict();
 
-/** The mode this caller may use: test only, and only when explicitly
- * allowlisted. Live is never returned while the hold stands. */
-function resolveMode(
-  userId: string,
-  config: { sandboxOwners: ReadonlySet<string>; checkoutReady: (mode: StripeMode) => boolean },
-): StripeMode | null {
-  if (liveCommercialMutationsAllowed()) return "live";
-  if (!config.sandboxOwners.has(userId.toLowerCase())) return null;
-  return config.checkoutReady("test") ? "test" : null;
-}
-
 /** UI-safe status: booleans and the hold message only, never ids, keys, prices,
  * account configuration or operator state. */
 export const getStripeCommercialStatusFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { stripeLifecycleConfig } = await import("./stripe-lifecycle.server");
-    const mode = resolveMode(String(context.userId), stripeLifecycleConfig());
+    const mode = stripeLifecycleConfig().modeFor(String(context.userId));
     return {
-      liveChangesHeld: !liveCommercialMutationsAllowed(),
+      liveChangesHeld: mode !== "live",
       sandboxAvailable: mode === "test",
       refundSelfServiceAvailable: false,
       message:
@@ -101,7 +81,7 @@ export const getStripeCommercialStatusFn = createServerFn({ method: "POST" })
 /**
  * The caller's own billing summary and durable operation discovery.
  *
- * This is a READ. It is deliberately NOT gated by `resolveMode`: the standing
+ * This is a READ. It is deliberately NOT gated by `config.modeFor`: the standing
  * hold and the empty sandbox allowlist stop mutations, but a held account must
  * still be able to see what it has and whether anything is unresolved. The
  * availability of each action travels inside the answer instead.
@@ -125,7 +105,7 @@ export const prepareStripeSubscriptionChangeFn = createServerFn({ method: "POST"
   .handler(async ({ data, context }) => {
     const userId = String(context.userId);
     const { stripeLifecycleConfig } = await import("./stripe-lifecycle.server");
-    const mode = resolveMode(userId, stripeLifecycleConfig());
+    const mode = stripeLifecycleConfig().modeFor(userId);
     // The hold is applied BEFORE any provider or database access.
     if (mode === null) return { ok: false as const, reason: "held" };
     const { prepareSubscriptionChange } = await import("./stripe-commercial.server");
@@ -172,7 +152,7 @@ export const confirmStripeSubscriptionChangeFn = createServerFn({ method: "POST"
   .handler(async ({ data, context }) => {
     const userId = String(context.userId);
     const { stripeLifecycleConfig } = await import("./stripe-lifecycle.server");
-    const mode = resolveMode(userId, stripeLifecycleConfig());
+    const mode = stripeLifecycleConfig().modeFor(userId);
     if (mode === null) return { ok: false as const, reason: "held" };
     const { confirmSubscriptionChange } = await import("./stripe-commercial.server");
     const result = await confirmSubscriptionChange({
@@ -204,7 +184,7 @@ export const cancelStripeSubscriptionFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const userId = String(context.userId);
     const { stripeLifecycleConfig } = await import("./stripe-lifecycle.server");
-    const mode = resolveMode(userId, stripeLifecycleConfig());
+    const mode = stripeLifecycleConfig().modeFor(userId);
     if (mode === null) return { ok: false as const, reason: "held" };
     const { requestSubscriptionCancellation } = await import("./stripe-commercial.server");
     const result = await requestSubscriptionCancellation({
@@ -228,7 +208,7 @@ export const reverseStripeCancellationFn = createServerFn({ method: "POST" })
   .handler(async ({ data, context }) => {
     const userId = String(context.userId);
     const { stripeLifecycleConfig } = await import("./stripe-lifecycle.server");
-    const mode = resolveMode(userId, stripeLifecycleConfig());
+    const mode = stripeLifecycleConfig().modeFor(userId);
     if (mode === null) return { ok: false as const, reason: "held" };
     const { reverseSubscriptionCancellation } = await import("./stripe-commercial.server");
     const result = await reverseSubscriptionCancellation({
