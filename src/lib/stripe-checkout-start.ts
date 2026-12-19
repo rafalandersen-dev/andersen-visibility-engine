@@ -8,6 +8,7 @@ const ENDED = new Set([
   "session_expired",
   "checkout_completed",
   "subscription_exists",
+  "price_unapproved",
   "request_failed",
   "request_expired",
   "request_completed",
