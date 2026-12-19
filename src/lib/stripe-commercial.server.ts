@@ -63,8 +63,6 @@ import {
   scheduleMatchesReduction,
   seatMarketSupported,
   selectionFingerprintInput,
-  validateBaseTerms,
-  validateSeatTerms,
   REFUND_SUPPORT_COPY,
   type ChangeDirection,
   type CommercialSelection,
@@ -85,6 +83,7 @@ import {
   stripeLifecycleConfig,
   stripeLifecycleRpc as call,
   stripeProviderCall,
+  validatedPrice,
   verifyStripeAccount,
   type Clock,
   type StripeAccountVerify,
@@ -377,43 +376,6 @@ async function commercialContext(
     ok: true,
     ctx: { ...base, state: state.value, market: market.market, currency: market.currency },
   };
-}
-
-/** Read one provider price object and validate it against the approved terms. */
-async function validatedPrice(
-  ctx: CommercialContext,
-  entry: PriceRegistryEntry,
-  planId: PlanId,
-): Promise<{ ok: true } | Held> {
-  let price: Json;
-  try {
-    price = await stripeProviderCall(
-      `prices/${encodeURIComponent(entry.priceId)}`,
-      { mode: ctx.mode, method: "GET" },
-      ctx.config,
-      ctx.fetchImpl,
-    );
-  } catch {
-    return { ok: false, reason: "price_read_failed" };
-  }
-  if (price.object !== undefined && price.object !== "price")
-    return { ok: false, reason: "price_object" };
-  if (idOf(price.id) !== entry.priceId) return { ok: false, reason: "price_identity" };
-  if (price.livemode !== (ctx.mode === "live")) return { ok: false, reason: "price_mode" };
-  const recurring = (price.recurring ?? {}) as Json;
-  const shared = {
-    planId,
-    market: ctx.market,
-    entry,
-    providerAmountMinor: price.unit_amount,
-    providerCurrency: price.currency,
-    providerProductId: idOf(price.product),
-    providerActive: price.active,
-    providerInterval: recurring.interval,
-    providerIntervalCount: recurring.interval_count,
-  };
-  const check = entry.kind === "base" ? validateBaseTerms(shared) : validateSeatTerms(shared);
-  return check.ok ? { ok: true } : { ok: false, reason: `terms_${check.reason}` };
 }
 
 /** A count that must be a plain non-negative integer inside a sane bound. A

@@ -878,6 +878,19 @@ const testSession = (over: Record<string, unknown> = {}) =>
     ...over,
   });
 
+/** The configured test Pro price as Stripe returns it: 299 EUR a month. */
+const testPrice = (over: Record<string, unknown> = {}) => ({
+  id: "price_tpro",
+  object: "price",
+  livemode: false,
+  active: true,
+  currency: "eur",
+  unit_amount: 29_900,
+  product: "prod_tpro",
+  recurring: { interval: "month", interval_count: 1 },
+  ...over,
+});
+
 const sign = (body: string, secret: string, ts = NOW_S) =>
   `t=${ts},v1=${createHmac("sha256", secret).update(`${ts}.${body}`).digest("hex")}`;
 
@@ -988,6 +1001,11 @@ beforeEach(() => {
     "GET /v1/account": () => json({ id: ACCOUNT_LIVE, object: "account" }),
     "GET /v1/subscriptions/sub_live_1": () => json(subscription()),
     "GET /v1/subscriptions": () => json(list([subscription()])),
+    "GET /v1/prices/price_tpro": () => json(testPrice()),
+    "GET /v1/prices/price_tproseat": () =>
+      json(testPrice({ id: "price_tproseat", unit_amount: 1_200 })),
+    "GET /v1/prices/price_tsek": () =>
+      json(testPrice({ id: "price_tsek", currency: "sek", unit_amount: 299_900 })),
   };
   mocks.fetch.mockImplementation((input: string | URL | Request, init: RequestInit = {}) => {
     const url = new URL(String(input));
@@ -2180,6 +2198,36 @@ describe("caller-scoped checkout creation", () => {
       ),
     ).toEqual({ ok: false, reason: "seat_price_not_configured" });
     expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+
+  /* ------------------------- the amount Stripe would charge --------------- */
+  it.each([
+    ["another amount", { unit_amount: 19_900 }, "terms_provider_amount_unapproved"],
+    ["another currency", { currency: "usd" }, "terms_provider_currency_mismatch"],
+    ["an archived price", { active: false }, "terms_price_inactive"],
+    ["another price object", { id: "price_other" }, "price_identity"],
+  ])("refuses to open a checkout for %s than the price list", async (_name, over, detail) => {
+    routes["GET /v1/prices/price_tpro"] = () => json(testPrice(over));
+    expect(await create()).toEqual({ ok: false, reason: "price_unapproved" });
+    // The cause goes to the server log, not to the caller.
+    expect(console.error).toHaveBeenCalledWith(expect.any(String), "price_tpro", detail);
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    // Terminal before any mutation: the slot is released for another choice.
+    expect(rpcArgs("stripe_settle_checkout_request")).toEqual([
+      expect.objectContaining({ p_request: REQUEST, p_status: "failed" }),
+    ]);
+  });
+  it("checks the seat price too when seats are bought", async () => {
+    routes["GET /v1/prices/price_tproseat"] = () =>
+      json(testPrice({ id: "price_tproseat", unit_amount: 100 }));
+    expect(await create({ seatQuantity: 2 })).toEqual({ ok: false, reason: "price_unapproved" });
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+  });
+  it("keeps the request retryable when the price cannot be read", async () => {
+    routes["GET /v1/prices/price_tpro"] = () => json({}, 500);
+    expect(await create()).toEqual({ ok: false, reason: "provider_unavailable" });
+    expect(calls.some((call) => call.method === "POST")).toBe(false);
+    expect(rpcNames()).not.toContain("stripe_settle_checkout_request");
   });
 
   /* ------------------------- replacing an open checkout ------------------- */

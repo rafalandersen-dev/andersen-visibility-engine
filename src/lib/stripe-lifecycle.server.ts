@@ -29,7 +29,12 @@
  */
 import { createHash, randomUUID } from "node:crypto";
 import { manualRedirectFetch } from "./provider-fetch.server";
-import { resolveServerMarket, type MarketResolution } from "./stripe-commercial";
+import {
+  resolveServerMarket,
+  validateBaseTerms,
+  validateSeatTerms,
+  type MarketResolution,
+} from "./stripe-commercial";
 import {
   ENTITLEMENT_GRANT_STATUSES,
   RELEVANT_STRIPE_EVENT_TYPES,
@@ -62,7 +67,7 @@ import {
   type StripeMode,
   type SubscriptionEvidence,
 } from "./stripe-lifecycle";
-import type { PlanId } from "./billing";
+import type { BillingMarket, PlanId } from "./billing";
 
 type Env = Record<string, string | undefined>;
 const BODY_LIMIT = 262_144;
@@ -1068,6 +1073,48 @@ export async function resolveOwnCustomer(
   return customerId;
 }
 
+/** Read one provider price object and validate it against the approved terms. */
+export async function validatedPrice(
+  ctx: {
+    mode: StripeMode;
+    config: StripeLifecycleConfig;
+    fetchImpl: typeof fetch;
+    market: BillingMarket;
+  },
+  entry: PriceRegistryEntry,
+  planId: PlanId,
+): Promise<{ ok: true } | { ok: false; reason: string }> {
+  let price: Json;
+  try {
+    price = await stripeCall(
+      `prices/${encodeURIComponent(entry.priceId)}`,
+      { mode: ctx.mode, method: "GET" },
+      ctx.config,
+      ctx.fetchImpl,
+    );
+  } catch {
+    return { ok: false, reason: "price_read_failed" };
+  }
+  if (price.object !== undefined && price.object !== "price")
+    return { ok: false, reason: "price_object" };
+  if (idOf(price.id) !== entry.priceId) return { ok: false, reason: "price_identity" };
+  if (price.livemode !== (ctx.mode === "live")) return { ok: false, reason: "price_mode" };
+  const recurring = (price.recurring ?? {}) as Json;
+  const shared = {
+    planId,
+    market: ctx.market,
+    entry,
+    providerAmountMinor: price.unit_amount,
+    providerCurrency: price.currency,
+    providerProductId: idOf(price.product),
+    providerActive: price.active,
+    providerInterval: recurring.interval,
+    providerIntervalCount: recurring.interval_count,
+  };
+  const check = entry.kind === "base" ? validateBaseTerms(shared) : validateSeatTerms(shared);
+  return check.ok ? { ok: true } : { ok: false, reason: `terms_${check.reason}` };
+}
+
 /** The market of the owner's SAVED billing country. With a running subscription,
  * `lockedCurrency` holds any switch away from its currency. */
 export async function savedBillingMarket(
@@ -1344,6 +1391,27 @@ export async function createStripeLifecycleCheckout(
     await verify();
   } catch {
     return { ok: false, reason: "account_unverified" };
+  }
+
+  // Never send a customer to pay an amount other than the one Milo showed.
+  // Each price is read back from Stripe and held against the approved list.
+  for (const entry of [
+    prices.base,
+    ...(selection.seatQuantity > 0 && prices.seat ? [prices.seat] : []),
+  ]) {
+    const terms = await validatedPrice(
+      { mode, config, fetchImpl, market: market.market },
+      entry,
+      selection.planId,
+    );
+    if (terms.ok) continue;
+    if (terms.reason === "price_read_failed") return { ok: false, reason: "provider_unavailable" };
+    // A refusal before any mutation is terminal, so the slot is released.
+    await call("stripe_settle_checkout_request", { ...scope, p_status: "failed" }).catch(
+      () => undefined,
+    );
+    console.error("[stripe-lifecycle] checkout price refused", entry.priceId, terms.reason);
+    return { ok: false, reason: "price_unapproved" };
   }
 
   let customerId: string;

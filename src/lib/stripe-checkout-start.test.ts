@@ -37,12 +37,15 @@ describe("starting a Stripe checkout", () => {
     expect(sentIds()).toEqual(["id-1", "id-1", "id-1"]);
   });
 
-  it("starts a new attempt once the server has ended the old one", async () => {
-    create.mockResolvedValue({ ok: false, reason: "session_expired" });
-    expect(await start()).toMatchObject({ reason: "session_expired" });
-    await start();
-    expect(sentIds()).toEqual(["id-1", "id-2"]);
-  });
+  it.each(["session_expired", "price_unapproved"])(
+    "starts a new attempt once the server has ended the old one (%s)",
+    async (reason) => {
+      create.mockResolvedValue({ ok: false, reason });
+      expect(await start()).toMatchObject({ reason });
+      await start();
+      expect(sentIds()).toEqual(["id-1", "id-2"]);
+    },
+  );
 
   it("never shares an attempt between plans, accounts or currencies", async () => {
     create.mockResolvedValue({ ok: false, reason: "provider_uncertain" });
