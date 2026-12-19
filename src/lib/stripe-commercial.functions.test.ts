@@ -56,7 +56,6 @@ import {
   confirmStripeSubscriptionChangeFn,
   getStripeCommercialStatusFn,
   getStripeCommercialSummaryFn,
-  liveCommercialMutationsAllowed,
   prepareStripeSubscriptionChangeFn,
   reverseStripeCancellationFn,
   stripeChangeConfirmInput,
@@ -72,9 +71,13 @@ const CANCEL_OPERATION = "00000000-0000-4000-8000-0000000000a9";
 const call = (fn: unknown, userId: string, data?: unknown) =>
   (fn as (args: unknown) => Promise<Record<string, unknown>>)({ context: { userId }, data });
 
-const configFor = (owners: string[], ready = true) => ({
+const configFor = (owners: string[], ready = true, liveReady = false) => ({
   sandboxOwners: new Set(owners.map((owner) => owner.toLowerCase())),
   checkoutReady: () => ready,
+  // The real rule is proven against the real configuration in
+  // stripe-lifecycle.test.ts; this mirrors it for the endpoint wiring.
+  modeFor: (userId: string) =>
+    owners.includes(userId) && ready ? "test" : liveReady ? "live" : null,
 });
 
 const PREPARED = {
@@ -134,10 +137,6 @@ describe("authentication and the dormant hold", () => {
   it("puts the authenticated-session middleware on every endpoint", () => {
     expect(mocks.middlewares.length).toBe(6);
     for (const middleware of mocks.middlewares) expect(middleware).toEqual({ __auth: true });
-  });
-
-  it("holds live commercial mutations in code, with no configuration escape", () => {
-    expect(liveCommercialMutationsAllowed()).toBe(false);
   });
 
   it("exposes NO refund endpoint at all", () => {

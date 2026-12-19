@@ -111,14 +111,6 @@ import type { BillingMarket, PlanId, SubscriptionStatus } from "./billing";
 type Env = Record<string, string | undefined>;
 type Json = Record<string, unknown>;
 
-/** The dormant hold for every commercial mutation. Deliberately a constant: no
- * environment variable, header, role or input can open live plan changes,
- * cancellations or refunds from here. Removing it is a code change plus a
- * release decision. */
-export function liveCommercialMutationsAllowed(): boolean {
-  return false;
-}
-
 /** Quote lifetime. Long enough for a person to read and confirm, short enough
  * that the provider-calculated proration it shows is still the one that will be
  * charged. A confirmation past it is refused, never silently re-priced. */
@@ -232,9 +224,6 @@ async function commercialIdentity(
   deps: CommercialDeps,
 ): Promise<{ ok: true; identity: CommercialIdentity } | Held> {
   const { mode } = input;
-  if (mode === "live") return { ok: false, reason: "live_commercial_held" };
-  if (!liveCommercialMutationsAllowed() && mode !== "test")
-    return { ok: false, reason: "live_commercial_held" };
   const config = stripeLifecycleConfig(deps.env ?? process.env);
   if (!config.checkoutReady(mode)) return { ok: false, reason: "not_configured" };
   if (!UUID.test(input.userId)) return { ok: false, reason: "request_invalid" };
@@ -4302,11 +4291,7 @@ interface CommercialTarget {
 function commercialTargetFor(userId: string, env?: Env): CommercialTarget | null {
   try {
     const config = stripeLifecycleConfig(env ?? process.env);
-    const mode: StripeMode | null = liveCommercialMutationsAllowed()
-      ? "live"
-      : config.sandboxOwners.has(userId.toLowerCase()) && config.checkoutReady("test")
-        ? "test"
-        : null;
+    const mode = config.modeFor(userId);
     if (mode === null) return null;
     const accountId = config.accountIds[mode];
     return accountId ? { accountId, mode } : null;
