@@ -3582,6 +3582,7 @@ describe("B6/B7 — the stored payload is the only body, and recovery is read-on
         product: PRODUCT_IDS.growth,
         unit_amount: APPROVED_MINOR.growthBase,
         recurring: { interval: "month", interval_count: 1 },
+        tax_behavior: "exclusive",
       });
     subscriptionQueue = [proWithSeatsSubscription(NOW_S + 5 * 86_400, 3)];
     scheduleQueue = [adoptedScheduleFixture()];

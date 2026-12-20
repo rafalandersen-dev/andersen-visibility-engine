@@ -288,6 +288,7 @@ export const priceObject = (
   product: productId,
   unit_amount: unitAmount,
   recurring: { interval: "month", interval_count: 1 },
+  tax_behavior: "exclusive",
   ...over,
 });
 
