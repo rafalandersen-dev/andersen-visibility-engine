@@ -88,7 +88,7 @@ export const skPublicHome: Readonly<Record<string, string>> = {
   "publicHome.pricingHeading":
     "Začnite v malom. Rozšírte sa až na {count} projektov v programe Agency.",
   "publicHome.pricingBody":
-    "Vyberte úroveň využitia, ktorá vám vyhovuje dnes. Backlinks zostáva jasne oddeleným doplnkom a možnosť zrušenia je viditeľná vo vašom účte. Nové platené predplatné zostáva pozastavené, kým sa nedokončí nastavenie a testovanie platieb.",
+    "Vyberte úroveň využitia, ktorá vám vyhovuje dnes. Backlinks zostáva jasne oddeleným doplnkom a možnosť zrušenia je viditeľná vo vašom účte.",
   "publicHome.seePricing": "Pozrieť cenník",
   "publicHome.plainAnswers": "Zrozumiteľné odpovede",
   "publicHome.beforeStart": "Skôr než začnete",
@@ -106,7 +106,7 @@ export const skPublicHome: Readonly<Record<string, string>> = {
     "Backlinks je samostatný doplnok, pretože externé údaje a umiestnenia vytvárajú dodatočné náklady. Platená aktivácia a nákupy na trhovisku zostávajú pozastavené do dokončenia akceptácie platieb a dodávateľov. Oslovovanie vyžaduje kontrolu pred použitím.",
   "publicHome.faqCancelQ": "Môžem predplatné zrušiť bez kontaktovania podpory?",
   "publicHome.faqCancelA":
-    "Možnosti Spravovať fakturáciu a Zrušiť predplatné sú dostupné v Nastaveniach → Fakturácia pre existujúce prepojené predplatné. Prístup k portálu závisí od tohto fakturačného prepojenia. Nové platené predplatné zostáva pozastavené, kým sa nedokončí nastavenie a testovanie platieb; ak svoje existujúce predplatné nemôžete spravovať tam, kontaktujte podporu.",
+    "Možnosti Spravovať fakturáciu a Zrušiť predplatné sú dostupné v Nastaveniach → Fakturácia pre existujúce prepojené predplatné. Prístup k portálu závisí od tohto fakturačného prepojenia.",
   "publicHome.faqProjectsQ": "Koľko projektov môžem spravovať?",
   "publicHome.faqProjectsA":
     "Limity projektov závisia od vášho programu, najviac {count} v programe Agency. Každý projekt si zachováva vlastný web, služby, konkurentov, príležitosti, obsah, integrácie a analytický kontext.",

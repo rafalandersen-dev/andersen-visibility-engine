@@ -123,7 +123,8 @@ export const ES_STAGED_BATCHES = [
     name: "configuration",
     copy: stagedConfiguration(esConfiguration),
     namespaces: ["brand", "wp", "shopify", "claude", "connect", "connections", "coverage"],
-    sourceRevision: "5a9416d74f532b65f78c0f19b89d221c6b2af6c2 (app-connection consent: English fallback)",
+    sourceRevision:
+      "5a9416d74f532b65f78c0f19b89d221c6b2af6c2 (app-connection consent: English fallback)",
     sourceHash: STAGED_CONFIGURATION_SOURCE_HASH,
   },
   {
@@ -219,14 +220,14 @@ export const ES_STAGED_BATCHES = [
     copy: esPublicBeta,
     namespaces: ["publicBeta"],
     sourceRevision: "5a9416d74f532b65f78c0f19b89d221c6b2af6c2",
-    sourceHash: "e670953b131c40fc4433b5ce6e5b256556bf37ea8709bc495b211efc361fb59e",
+    sourceHash: "56482357057b5a2078a2e2d77a1060842aac8ea507051ee06c1007c02372ccb3",
   },
   {
     name: "public home",
     copy: esPublicHome,
     namespaces: ["publicHome"],
     sourceRevision: "4b2e674",
-    sourceHash: "09e34a037936057698a84cecda0fb297d2fe94c43288d416ab04efcef466f384",
+    sourceHash: "f74b8f565042a1533cf486a698685bc2893e51d64b8596fbd336028324a9a1c2",
   },
   {
     name: "public pricing",

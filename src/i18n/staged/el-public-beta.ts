@@ -90,7 +90,7 @@ export const elPublicBeta: Readonly<Record<string, string>> = {
     "Καθοδηγούμενη ρύθμιση 30 ημερών για τον σχεδιασμό, τη δημιουργία, τη δημοσίευση και τη μέτρηση της ανάπτυξης του ιστοτόπου της μικρής επιχείρησής σου.",
   "publicBeta.applyForBeta": "Αίτηση για beta",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Η διαθεσιμότητα και το πεδίο της πιλοτικής εφαρμογής συμφωνούνται κατά περίπτωση. Η διάθεση επί πληρωμή παραμένει σε αναμονή.",
+    "Η διαθεσιμότητα και το πεδίο της πιλοτικής εφαρμογής συμφωνούνται κατά περίπτωση.",
   "publicBeta.whatMiloHelpsYouDo": "Τι σε βοηθά να κάνεις το Milo",
   "publicBeta.proposedPilotScope": "Προτεινόμενο πεδίο πιλοτικής εφαρμογής",
   "publicBeta.your30DayBetaJourney": "Η πορεία σου στη beta σε 30 ημέρες",
@@ -111,7 +111,7 @@ export const elPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Τιμές beta. Τα τελικά προγράμματα συνδρομής ενδέχεται να αλλάξουν μετά την ιδιωτική beta.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Η τελική τιμή μπορεί να διαφέρει ανάλογα με το μέγεθος του ιστοτόπου, τη ρύθμιση σύνδεσης και το επίπεδο υποστήριξης. Προβλέπεται χειροκίνητη τιμολόγηση· οι πληρωμές παραμένουν σε αναμονή μέχρι την εμπορική έγκριση. Μια αρχική τιμή beta διατίθεται μόνο για τις πρώτες πιλοτικές επιχειρήσεις.",
+    "Η τελική τιμή μπορεί να διαφέρει ανάλογα με το μέγεθος του ιστοτόπου, τη ρύθμιση σύνδεσης και το επίπεδο υποστήριξης. Μια αρχική τιμή beta διατίθεται μόνο για τις πρώτες πιλοτικές επιχειρήσεις.",
   "publicBeta.whoThisIsFor": "Σε ποιους απευθύνεται",
   "publicBeta.whoThisIsNotFor": "Σε ποιους δεν απευθύνεται",
   "publicBeta.outreachTemplatesInternal": "Πρότυπα προσέγγισης συνεργατών (εσωτερικά)",

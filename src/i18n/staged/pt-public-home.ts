@@ -88,7 +88,7 @@ export const ptPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Planos simples",
   "publicHome.pricingHeading": "Comece com pouco. Cresça até {count} projetos no plano Agency.",
   "publicHome.pricingBody":
-    "Escolha o nível de utilização adequado às suas necessidades atuais. Backlinks continua a ser um complemento explícito e o cancelamento permanece visível na sua conta. As novas subscrições pagas continuam suspensas enquanto se concluem a configuração e os testes dos pagamentos.",
+    "Escolha o nível de utilização adequado às suas necessidades atuais. Backlinks continua a ser um complemento explícito e o cancelamento permanece visível na sua conta.",
   "publicHome.seePricing": "Ver preços",
   "publicHome.plainAnswers": "Respostas claras",
   "publicHome.beforeStart": "Antes de começar",
@@ -106,7 +106,7 @@ export const ptPublicHome: Readonly<Record<string, string>> = {
     "Backlinks é um complemento separado porque os dados externos e as colocações geram custos adicionais. A ativação paga e as compras no marketplace continuam suspensas até à validação dos pagamentos e dos fornecedores. O contacto externo exige revisão antes de ser utilizado.",
   "publicHome.faqCancelQ": "Posso cancelar sem contactar o apoio?",
   "publicHome.faqCancelA":
-    "Gerir faturação e Cancelar subscrição estão disponíveis em Definições → Faturação para subscrições existentes associadas. O acesso ao portal depende dessa ligação de faturação. As novas subscrições pagas continuam suspensas enquanto se concluem a configuração e os testes dos pagamentos; contacte o apoio se não conseguir gerir aí a sua subscrição existente.",
+    "Gerir faturação e Cancelar subscrição estão disponíveis em Definições → Faturação para subscrições existentes associadas. O acesso ao portal depende dessa ligação de faturação.",
   "publicHome.faqProjectsQ": "Quantos projetos posso gerir?",
   "publicHome.faqProjectsA":
     "Os limites de projetos dependem do seu plano, até {count} no Agency. Cada projeto mantém o seu próprio contexto de site, serviços, concorrentes, oportunidades, conteúdos, integrações e análise de resultados.",

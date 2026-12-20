@@ -87,7 +87,7 @@ export const huPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Átlátható csomagok",
   "publicHome.pricingHeading": "Kezdj kicsiben. Bővíts akár {count} projektre az Agency csomagban.",
   "publicHome.pricingBody":
-    "Válaszd a jelenlegi igényeidhez illő használati szintet. A Bejövő hivatkozások egyértelműen külön kiegészítő marad, a lemondás pedig látható a fiókodban. Az új fizetős előfizetések a fizetés beállításának és tesztelésének befejezéséig szünetelnek.",
+    "Válaszd a jelenlegi igényeidhez illő használati szintet. A Bejövő hivatkozások egyértelműen külön kiegészítő marad, a lemondás pedig látható a fiókodban.",
   "publicHome.seePricing": "Árak megtekintése",
   "publicHome.plainAnswers": "Világos válaszok",
   "publicHome.beforeStart": "Mielőtt elkezded",
@@ -105,7 +105,7 @@ export const huPublicHome: Readonly<Record<string, string>> = {
     "A Bejövő hivatkozások külön kiegészítő, mert a külső adatok és elhelyezések többletköltséget okoznak. A fizetős aktiválás és a piactéri vásárlások a fizetési és beszállítói elfogadásig szünetelnek. A kapcsolatfelvétel használat előtt ellenőrzést igényel.",
   "publicHome.faqCancelQ": "Lemondhatom ügyfélszolgálati kapcsolatfelvétel nélkül?",
   "publicHome.faqCancelA":
-    "A Számlázás kezelése és az Előfizetés lemondása a Beállítások → Számlázás alatt érhető el a meglévő kapcsolt előfizetésekhez. A portál elérése ettől a számlázási kapcsolattól függ. Az új fizetős előfizetések a fizetés beállításának és tesztelésének befejezéséig szünetelnek; fordulj az ügyfélszolgálathoz, ha meglévő előfizetésed ott nem kezelhető.",
+    "A Számlázás kezelése és az Előfizetés lemondása a Beállítások → Számlázás alatt érhető el a meglévő kapcsolt előfizetésekhez. A portál elérése ettől a számlázási kapcsolattól függ.",
   "publicHome.faqProjectsQ": "Hány projektet kezelhetek?",
   "publicHome.faqProjectsA":
     "A projektkorlát a csomagodtól függ, az Agency csomagban legfeljebb {count}. Minden projekt saját webhelyet, szolgáltatásokat, versenytársakat, lehetőségeket, tartalmat, integrációkat és analitikai hátteret tart fenn.",

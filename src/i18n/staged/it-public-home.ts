@@ -87,7 +87,7 @@ export const itPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Piani chiari",
   "publicHome.pricingHeading": "Inizia in piccolo. Arriva a {count} progetti con Agency.",
   "publicHome.pricingBody":
-    "Scegli il livello di utilizzo adatto a oggi. Backlinks resta un’opzione aggiuntiva esplicita e l’annullamento rimane visibile nel tuo account. I nuovi abbonamenti a pagamento restano sospesi fino al completamento della configurazione e dei test dei pagamenti.",
+    "Scegli il livello di utilizzo adatto a oggi. Backlinks resta un’opzione aggiuntiva esplicita e l’annullamento rimane visibile nel tuo account.",
   "publicHome.seePricing": "Vedi prezzi",
   "publicHome.plainAnswers": "Risposte chiare",
   "publicHome.beforeStart": "Prima di iniziare",
@@ -105,7 +105,7 @@ export const itPublicHome: Readonly<Record<string, string>> = {
     "Backlinks è un’opzione aggiuntiva separata perché dati esterni e posizionamenti generano costi aggiuntivi. Attivazione a pagamento e acquisti nel marketplace restano sospesi in attesa della verifica dei pagamenti e dei fornitori. I contatti esterni richiedono una revisione prima dell’uso.",
   "publicHome.faqCancelQ": "Posso annullare senza contattare l’assistenza?",
   "publicHome.faqCancelA":
-    "Gestisci fatturazione e Annulla abbonamento sono disponibili in Impostazioni → Fatturazione per gli abbonamenti esistenti collegati. L’accesso al portale dipende dalla connessione di fatturazione. I nuovi abbonamenti a pagamento restano sospesi fino al completamento della configurazione e dei test dei pagamenti; contatta l’assistenza se non puoi gestire lì il tuo abbonamento esistente.",
+    "Gestisci fatturazione e Annulla abbonamento sono disponibili in Impostazioni → Fatturazione per gli abbonamenti esistenti collegati. L’accesso al portale dipende dalla connessione di fatturazione.",
   "publicHome.faqProjectsQ": "Quanti progetti posso gestire?",
   "publicHome.faqProjectsA":
     "I limiti dipendono dal piano, fino a {count} con Agency. Ogni progetto mantiene il proprio contesto di sito, servizi, concorrenti, opportunità, contenuti, integrazioni e analisi.",

@@ -87,7 +87,7 @@ export const ltPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Aiškūs planai",
   "publicHome.pricingHeading": "Pradėkite nuo mažo. Agency plane plėskitės iki {count} projektų.",
   "publicHome.pricingBody":
-    "Pasirinkite šiandien tinkamą naudojimo lygį. Atgalinės nuorodos lieka aiškiai atskirtu priedu, o atšaukimas visada matomas jūsų paskyroje. Naujos mokamos prenumeratos sustabdytos, kol užbaigiama mokėjimų sąranka ir testavimas.",
+    "Pasirinkite šiandien tinkamą naudojimo lygį. Atgalinės nuorodos lieka aiškiai atskirtu priedu, o atšaukimas visada matomas jūsų paskyroje.",
   "publicHome.seePricing": "Peržiūrėti kainas",
   "publicHome.plainAnswers": "Aiškūs atsakymai",
   "publicHome.beforeStart": "Prieš pradėdami",
@@ -105,7 +105,7 @@ export const ltPublicHome: Readonly<Record<string, string>> = {
     "Atgalinės nuorodos yra atskiras priedas, nes išoriniai duomenys ir talpinimai sukelia papildomų išlaidų. Mokamas aktyvinimas ir turgaus pirkimai sustabdyti, kol laukiama mokėjimų ir tiekėjų priėmimo. Kreipimaisi prieš naudojimą turi būti peržiūrėti.",
   "publicHome.faqCancelQ": "Ar galima atšaukti nesikreipiant į pagalbos tarnybą?",
   "publicHome.faqCancelA":
-    "Esamoms susietoms prenumeratoms skiltyje Nustatymai → Atsiskaitymai pasiekiami veiksmai „Valdyti atsiskaitymus“ ir „Atšaukti prenumeratą“. Prieiga prie portalo priklauso nuo šios atsiskaitymų jungties. Naujos mokamos prenumeratos sustabdytos, kol užbaigiama mokėjimų sąranka ir testavimas; jei esamos prenumeratos ten valdyti negalima, susisiekite su pagalbos tarnyba.",
+    "Esamoms susietoms prenumeratoms skiltyje Nustatymai → Atsiskaitymai pasiekiami veiksmai „Valdyti atsiskaitymus“ ir „Atšaukti prenumeratą“. Prieiga prie portalo priklauso nuo šios atsiskaitymų jungties.",
   "publicHome.faqProjectsQ": "Kiek projektų galiu valdyti?",
   "publicHome.faqProjectsA":
     "Projektų limitas priklauso nuo jūsų plano — iki {count} Agency plane. Kiekvienas projektas turi savo svetainę, paslaugas, konkurentus, galimybes, turinį, integracijas ir analitikos kontekstą.",

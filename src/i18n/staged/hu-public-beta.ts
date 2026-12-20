@@ -90,7 +90,7 @@ export const huPublicBeta = {
     "Támogatással végzett 30 napos beállítás kisvállalkozásod webhelyének növekedéséhez: tervezés, tartalomkészítés, közzététel és mérés.",
   "publicBeta.applyForBeta": "Jelentkezés a bétára",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "A pilot elérhetőségét és kereteit egyénileg egyeztetjük. A fizetős indulás továbbra is fel van függesztve.",
+    "A pilot elérhetőségét és kereteit egyénileg egyeztetjük.",
   "publicBeta.whatMiloHelpsYouDo": "Miben segít a Milo",
   "publicBeta.proposedPilotScope": "A pilot javasolt keretei",
   "publicBeta.your30DayBetaJourney": "A bétád 30 napja",
@@ -111,7 +111,7 @@ export const huPublicBeta = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Bétaárazás. A végleges előfizetési csomagok a zárt béta után változhatnak.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "A végleges ár függhet a webhely méretétől, a csatlakozó beállításától és a támogatás szintjétől. A kézi számlázás tervben van; a fizetések a kereskedelmi jóváhagyásig fel vannak függesztve. A bevezető bétaár kizárólag az első pilotvállalkozások számára érhető el.",
+    "A végleges ár függhet a webhely méretétől, a csatlakozó beállításától és a támogatás szintjétől. A bevezető bétaár kizárólag az első pilotvállalkozások számára érhető el.",
   "publicBeta.whoThisIsFor": "Kinek szól",
   "publicBeta.whoThisIsNotFor": "Kinek nem szól",
   "publicBeta.outreachTemplatesInternal": "Kapcsolatfelvételi sablonok (belső)",

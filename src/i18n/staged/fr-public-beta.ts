@@ -89,7 +89,7 @@ export const frPublicBeta: Readonly<Record<string, string>> = {
     "Un accompagnement de 30 jours pour planifier, créer, publier et mesurer la croissance du site de votre petite entreprise.",
   "publicBeta.applyForBeta": "Postuler à la bêta",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "La disponibilité et le périmètre du pilote sont convenus individuellement. Le lancement payant reste suspendu.",
+    "La disponibilité et le périmètre du pilote sont convenus individuellement.",
   "publicBeta.whatMiloHelpsYouDo": "Ce que Milo vous aide à faire",
   "publicBeta.proposedPilotScope": "Périmètre proposé du pilote",
   "publicBeta.your30DayBetaJourney": "Votre parcours bêta de 30 jours",
@@ -110,7 +110,7 @@ export const frPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Tarifs bêta. Les formules d’abonnement définitives pourront changer après la bêta privée.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Le tarif final peut varier selon la taille du site, la configuration du connecteur et le niveau d’accompagnement. Une facturation manuelle est prévue ; les paiements restent suspendus dans l’attente de l’autorisation commerciale. Un tarif de lancement bêta est réservé aux premières entreprises pilotes.",
+    "Le tarif final peut varier selon la taille du site, la configuration du connecteur et le niveau d’accompagnement. Un tarif de lancement bêta est réservé aux premières entreprises pilotes.",
   "publicBeta.whoThisIsFor": "À qui cela s’adresse",
   "publicBeta.whoThisIsNotFor": "À qui cela ne s’adresse pas",
   "publicBeta.outreachTemplatesInternal": "Modèles de prise de contact (internes)",

@@ -91,7 +91,7 @@ export const fiPublicBeta: Readonly<Record<string, string>> = {
     "Ohjattu 30 päivän käyttöönotto pienyrityksesi sivuston kasvun suunnitteluun, sisällön luomiseen, julkaisemiseen ja mittaamiseen.",
   "publicBeta.applyForBeta": "Hae beetaan",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Pilotin saatavuus ja laajuus sovitaan tapauskohtaisesti. Maksullinen julkaisu on edelleen pidossa.",
+    "Pilotin saatavuus ja laajuus sovitaan tapauskohtaisesti.",
   "publicBeta.whatMiloHelpsYouDo": "Missä Milo auttaa",
   "publicBeta.proposedPilotScope": "Ehdotettu pilotin laajuus",
   "publicBeta.your30DayBetaJourney": "30 päivän beetapolkusi",
@@ -112,7 +112,7 @@ export const fiPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Beetahinnat. Lopulliset tilauspaketit voivat muuttua suljetun beetan jälkeen.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Lopulliset hinnat voivat vaihdella sivuston koon, integraation käyttöönoton ja tukitason mukaan. Manuaalista laskutusta suunnitellaan; maksut odottavat kaupallista hyväksyntää. Ensimmäisten asiakkaiden beetahinta on saatavilla vain ensimmäisille pilottiyrityksille.",
+    "Lopulliset hinnat voivat vaihdella sivuston koon, integraation käyttöönoton ja tukitason mukaan. Ensimmäisten asiakkaiden beetahinta on saatavilla vain ensimmäisille pilottiyrityksille.",
   "publicBeta.whoThisIsFor": "Kenelle tämä sopii",
   "publicBeta.whoThisIsNotFor": "Kenelle tämä ei sovi",
   "publicBeta.outreachTemplatesInternal": "Yhteydenottomallit (sisäiset)",

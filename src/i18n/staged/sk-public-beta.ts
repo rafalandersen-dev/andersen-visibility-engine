@@ -89,7 +89,7 @@ export const skPublicBeta: Readonly<Record<string, string>> = {
     "Nastavenie so sprievodcom na 30 dní na plánovanie, tvorbu, publikovanie a meranie rastu webu vašej malej firmy.",
   "publicBeta.applyForBeta": "Prihlásiť sa do beta verzie",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Dostupnosť a rozsah pilotného projektu sa dohadujú individuálne. Platené spustenie zostáva pozastavené.",
+    "Dostupnosť a rozsah pilotného projektu sa dohadujú individuálne.",
   "publicBeta.whatMiloHelpsYouDo": "S čím vám Milo pomáha",
   "publicBeta.proposedPilotScope": "Navrhovaný rozsah pilotného projektu",
   "publicBeta.your30DayBetaJourney": "Vašich 30 dní s beta verziou",
@@ -110,7 +110,7 @@ export const skPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Ceny beta verzie. Konečné programy predplatného sa môžu po súkromnej beta verzii zmeniť.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Konečná cena sa môže líšiť podľa veľkosti webu, nastavenia konektora a úrovne podpory. Plánuje sa ručná fakturácia; platby zostávajú pozastavené do obchodného schválenia. Úvodná beta cena je dostupná iba pre prvé pilotné firmy.",
+    "Konečná cena sa môže líšiť podľa veľkosti webu, nastavenia konektora a úrovne podpory. Úvodná beta cena je dostupná iba pre prvé pilotné firmy.",
   "publicBeta.whoThisIsFor": "Pre koho je to určené",
   "publicBeta.whoThisIsNotFor": "Pre koho to nie je určené",
   "publicBeta.outreachTemplatesInternal": "Šablóny oslovovania (interné)",

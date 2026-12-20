@@ -91,7 +91,7 @@ export const mtPublicBeta: Readonly<Record<string, string>> = {
     "Konfigurazzjoni ggwidata ta’ 30 jum biex in-negozju żgħir tiegħek jippjana, joħloq, jippubblika u jkejjel it-tkabbir tas-sit.",
   "publicBeta.applyForBeta": "Applika għall-beta",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Id-disponibbiltà u l-ambitu tal-proġett pilota jiġu miftiehma individwalment. It-tnedija mħallsa għadha sospiża.",
+    "Id-disponibbiltà u l-ambitu tal-proġett pilota jiġu miftiehma individwalment.",
   "publicBeta.whatMiloHelpsYouDo": "X’jgħinek tagħmel Milo",
   "publicBeta.proposedPilotScope": "Ambitu propost tal-proġett pilota",
   "publicBeta.your30DayBetaJourney": "Il-vjaġġ beta tiegħek ta’ 30 jum",
@@ -112,7 +112,7 @@ export const mtPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Prezzijiet beta. Il-pjanijiet finali tal-abbonament jistgħu jinbidlu wara l-beta privata.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Il-prezz finali jista’ jvarja skont id-daqs tas-sit, il-konfigurazzjoni tal-konnettur u l-livell ta’ appoġġ. Il-fatturazzjoni manwali hija ppjanata; il-ħlasijiet huma sospiżi sal-approvazzjoni kummerċjali. Il-prezz beta tal-fundaturi huwa disponibbli biss għall-ewwel negozji tal-proġetti pilota.",
+    "Il-prezz finali jista’ jvarja skont id-daqs tas-sit, il-konfigurazzjoni tal-konnettur u l-livell ta’ appoġġ. Il-prezz beta tal-fundaturi huwa disponibbli biss għall-ewwel negozji tal-proġetti pilota.",
   "publicBeta.whoThisIsFor": "Għal min hu",
   "publicBeta.whoThisIsNotFor": "Għal min mhuwiex",
   "publicBeta.outreachTemplatesInternal": "Mudelli tal-kuntatt (interni)",

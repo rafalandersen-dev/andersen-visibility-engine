@@ -90,7 +90,7 @@ export const ltPublicBeta: Readonly<Record<string, string>> = {
     "Vadovaujama 30 dienų sąranka, padedanti jūsų mažai įmonei planuoti, kurti, skelbti ir matuoti svetainės augimą.",
   "publicBeta.applyForBeta": "Teikti paraišką beta versijai",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Bandomojo projekto prieinamumas ir apimtis suderinami individualiai. Mokamas paleidimas lieka sustabdytas.",
+    "Bandomojo projekto prieinamumas ir apimtis suderinami individualiai.",
   "publicBeta.whatMiloHelpsYouDo": "Kuo Milo jums padeda",
   "publicBeta.proposedPilotScope": "Siūloma bandomojo projekto apimtis",
   "publicBeta.your30DayBetaJourney": "Jūsų 30 dienų beta kelionė",
@@ -111,7 +111,7 @@ export const ltPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Beta kainos. Galutiniai prenumeratos planai po privačios beta versijos gali pasikeisti.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Galutinė kaina gali skirtis priklausomai nuo svetainės dydžio, jungties sąrankos ir pagalbos lygio. Planuojamas rankinis sąskaitų išrašymas; mokėjimai sustabdyti, kol laukiama komercinio patvirtinimo. Steigėjų beta kaina taikoma tik pirmosioms bandomųjų projektų įmonėms.",
+    "Galutinė kaina gali skirtis priklausomai nuo svetainės dydžio, jungties sąrankos ir pagalbos lygio. Steigėjų beta kaina taikoma tik pirmosioms bandomųjų projektų įmonėms.",
   "publicBeta.whoThisIsFor": "Kam tai skirta",
   "publicBeta.whoThisIsNotFor": "Kam tai neskirta",
   "publicBeta.outreachTemplatesInternal": "Kreipimųsi šablonai (vidiniai)",

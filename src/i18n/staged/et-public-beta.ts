@@ -88,7 +88,7 @@ export const etPublicBeta: Readonly<Record<string, string>> = {
     "Juhendatud 30 päeva seadistus sinu väikeettevõtte veebisaidi kasvu planeerimiseks, loomiseks, avaldamiseks ja mõõtmiseks.",
   "publicBeta.applyForBeta": "Kandideeri beetaversiooni",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Piloodi saadavus ja ulatus lepitakse kokku individuaalselt. Tasuline turuletoomine on endiselt peatatud.",
+    "Piloodi saadavus ja ulatus lepitakse kokku individuaalselt.",
   "publicBeta.whatMiloHelpsYouDo": "Mida Milo aitab sul teha",
   "publicBeta.proposedPilotScope": "Pakutud piloodi ulatus",
   "publicBeta.your30DayBetaJourney": "Sinu 30 päeva beetateekond",
@@ -108,7 +108,7 @@ export const etPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Beetaversiooni hinnad. Lõplikud tellimispaketid võivad pärast privaatset beetaversiooni muutuda.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Lõplik hind võib sõltuda veebisaidi suurusest, konnektori seadistusest ja toe tasemest. Käsitsi arveldamine on plaanis; maksed on peatatud kuni ärilise heakskiiduni. Esimeste osalejate beetahind on saadaval ainult esimestele pilootettevõtetele.",
+    "Lõplik hind võib sõltuda veebisaidi suurusest, konnektori seadistusest ja toe tasemest. Esimeste osalejate beetahind on saadaval ainult esimestele pilootettevõtetele.",
   "publicBeta.whoThisIsFor": "Kellele see sobib",
   "publicBeta.whoThisIsNotFor": "Kellele see ei sobi",
   "publicBeta.outreachTemplatesInternal": "Ühenduse võtmise mallid (sisemised)",

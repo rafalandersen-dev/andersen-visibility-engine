@@ -89,7 +89,7 @@ export const gaPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Pleananna sothuigthe",
   "publicHome.pricingHeading": "Tosaigh beag. Sa phlean Agency, fás go {count} tionscadal.",
   "publicHome.pricingBody":
-    "Roghnaigh an leibhéal úsáide a oireann inniu. Fanann naisc isteach ina mbreiseán atá scartha go soiléir, agus bíonn an cealú le feiceáil i gcónaí i do chuntas. Tá síntiúis íoctha nua ar fionraí fad a chríochnaítear socrú agus tástáil na n-íocaíochtaí.",
+    "Roghnaigh an leibhéal úsáide a oireann inniu. Fanann naisc isteach ina mbreiseán atá scartha go soiléir, agus bíonn an cealú le feiceáil i gcónaí i do chuntas.",
   "publicHome.seePricing": "Féach ar an bpraghsáil",
   "publicHome.plainAnswers": "Freagraí soiléire",
   "publicHome.beforeStart": "Sula dtosaíonn tú",
@@ -108,7 +108,7 @@ export const gaPublicHome: Readonly<Record<string, string>> = {
   "publicHome.faqCancelQ":
     "An féidir liom mo shíntiús a chealú gan teagmháil a dhéanamh leis an tacaíocht?",
   "publicHome.faqCancelA":
-    "I gcás síntiúis nasctha atá ann cheana, tá na roghanna Bainistigh an bhilleáil agus Cealaigh an síntiús ar fáil faoi Socruithe → Billeáil. Braitheann rochtain ar an tairseach ar an nasc billeála sin. Tá síntiúis íoctha nua ar fionraí fad a chríochnaítear socrú agus tástáil na n-íocaíochtaí; mura féidir síntiús atá ann cheana a bhainistiú ansin, déan teagmháil leis an tacaíocht.",
+    "I gcás síntiúis nasctha atá ann cheana, tá na roghanna Bainistigh an bhilleáil agus Cealaigh an síntiús ar fáil faoi Socruithe → Billeáil. Braitheann rochtain ar an tairseach ar an nasc billeála sin.",
   "publicHome.faqProjectsQ": "Cé mhéad tionscadal is féidir liom a bhainistiú?",
   "publicHome.faqProjectsA":
     "Braitheann teorainn na dtionscadal ar do phlean — suas le {count} sa phlean Agency. Tá a shuíomh gréasáin, a sheirbhísí, a iomaitheoirí, a dheiseanna, a ábhar, a chomhtháthuithe agus a chomhthéacs anailísíochta féin ag gach tionscadal.",

@@ -90,7 +90,7 @@ export const bgPublicBeta: Readonly<Record<string, string>> = {
     "30-дневно настройване с насоки за планиране, създаване, публикуване и измерване на растежа на сайта на вашия малък бизнес.",
   "publicBeta.applyForBeta": "Кандидатствай за бета версията",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Наличността и обхватът на пилотното участие се договарят индивидуално. Платеното стартиране остава отложено.",
+    "Наличността и обхватът на пилотното участие се договарят индивидуално.",
   "publicBeta.whatMiloHelpsYouDo": "С какво ви помага Milo",
   "publicBeta.proposedPilotScope": "Предложен обхват на пилотното участие",
   "publicBeta.your30DayBetaJourney": "Вашите 30 дни в бета версията",
@@ -111,7 +111,7 @@ export const bgPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Цени за бета версията. Окончателните абонаментни планове може да се променят след затворената бета версия.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Крайната цена може да варира според размера на сайта, настройването на конектора и нивото на поддръжка. Планира се ръчно фактуриране; плащанията остават отложени до търговско одобрение. Начална бета цена е достъпна само за първите пилотни бизнеси.",
+    "Крайната цена може да варира според размера на сайта, настройването на конектора и нивото на поддръжка. Начална бета цена е достъпна само за първите пилотни бизнеси.",
   "publicBeta.whoThisIsFor": "За кого е подходящо",
   "publicBeta.whoThisIsNotFor": "За кого не е подходящо",
   "publicBeta.outreachTemplatesInternal": "Шаблони за свързване с партньори (вътрешни)",

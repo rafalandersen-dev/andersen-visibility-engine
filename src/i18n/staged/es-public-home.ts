@@ -88,7 +88,7 @@ export const esPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Planes claros",
   "publicHome.pricingHeading": "Empieza con poco. Amplía hasta {count} proyectos con Agency.",
   "publicHome.pricingBody":
-    "Elige el nivel de uso que encaje hoy. Backlinks sigue siendo un complemento explícito y la cancelación permanece visible en tu cuenta. Las nuevas suscripciones de pago siguen suspendidas mientras se completan la configuración de pagos y las pruebas.",
+    "Elige el nivel de uso que encaje hoy. Backlinks sigue siendo un complemento explícito y la cancelación permanece visible en tu cuenta.",
   "publicHome.seePricing": "Ver precios",
   "publicHome.plainAnswers": "Respuestas claras",
   "publicHome.beforeStart": "Antes de empezar",
@@ -106,7 +106,7 @@ export const esPublicHome: Readonly<Record<string, string>> = {
     "Backlinks es un complemento independiente porque los datos externos y las publicaciones generan costes adicionales. La activación de pago y las compras en el marketplace siguen suspendidas hasta completar la aceptación de pagos y proveedores. Los mensajes de contacto requieren revisión antes de usarlos.",
   "publicHome.faqCancelQ": "¿Puedo cancelar sin contactar con soporte?",
   "publicHome.faqCancelA":
-    "Gestionar facturación y Cancelar suscripción están disponibles en Configuración → Facturación para las suscripciones existentes vinculadas. El acceso al portal depende de esa conexión de facturación. Las nuevas suscripciones de pago siguen suspendidas mientras se completan la configuración de pagos y las pruebas; contacta con soporte si no puedes gestionar allí tu suscripción existente.",
+    "Gestionar facturación y Cancelar suscripción están disponibles en Configuración → Facturación para las suscripciones existentes vinculadas. El acceso al portal depende de esa conexión de facturación.",
   "publicHome.faqProjectsQ": "¿Cuántos proyectos puedo gestionar?",
   "publicHome.faqProjectsA":
     "Los límites de proyectos dependen de tu plan, hasta {count} con Agency. Cada proyecto mantiene su propio contexto de sitio, servicios, competidores, oportunidades, contenido, integraciones y analítica.",

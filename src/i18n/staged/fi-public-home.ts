@@ -87,7 +87,7 @@ export const fiPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Selkeät paketit",
   "publicHome.pricingHeading": "Aloita pienestä. Kasva Agency-paketissa jopa {count} projektiin.",
   "publicHome.pricingBody":
-    "Valitse tämänhetkiseen tarpeeseesi sopiva käyttötaso. Backlinks pysyy selkeästi erillisenä lisäosana, ja peruutus löytyy tililtäsi. Uudet maksulliset tilaukset odottavat maksujärjestelyjen ja testauksen valmistumista.",
+    "Valitse tämänhetkiseen tarpeeseesi sopiva käyttötaso. Backlinks pysyy selkeästi erillisenä lisäosana, ja peruutus löytyy tililtäsi.",
   "publicHome.seePricing": "Katso hinnat",
   "publicHome.plainAnswers": "Selkeät vastaukset",
   "publicHome.beforeStart": "Ennen aloittamista",
@@ -105,7 +105,7 @@ export const fiPublicHome: Readonly<Record<string, string>> = {
     "Backlinks on erillinen lisäosa, koska ulkoiset tiedot ja julkaisupaikat aiheuttavat lisäkustannuksia. Maksullinen aktivointi ja markkinapaikkaostot odottavat maksujärjestelyjen ja toimittajien hyväksyntää. Yhteydenotot on tarkistettava ennen käyttöä.",
   "publicHome.faqCancelQ": "Voinko peruuttaa ottamatta yhteyttä tukeen?",
   "publicHome.faqCancelA":
-    "Hallinnoi laskutusta ja Peruuta tilaus ovat käytettävissä kohdassa Asetukset → Laskutus nykyisille yhdistetyille tilauksille. Portaaliin pääsy riippuu laskutusyhteydestä. Uudet maksulliset tilaukset odottavat maksujärjestelyjen ja testauksen valmistumista. Ota yhteyttä tukeen, jos nykyistä tilaustasi ei voi hallinnoida siellä.",
+    "Hallinnoi laskutusta ja Peruuta tilaus ovat käytettävissä kohdassa Asetukset → Laskutus nykyisille yhdistetyille tilauksille. Portaaliin pääsy riippuu laskutusyhteydestä.",
   "publicHome.faqProjectsQ": "Kuinka monta projektia voin hallinnoida?",
   "publicHome.faqProjectsA":
     "Projektien enimmäismäärä riippuu paketistasi. Agency-paketissa se on {count}. Jokaisella projektilla on oma sivusto, palvelut, kilpailijat, mahdollisuudet, sisältö, integraatiot ja analytiikkakonteksti.",

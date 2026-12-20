@@ -87,7 +87,7 @@ export const nlPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Duidelijke abonnementen",
   "publicHome.pricingHeading": "Begin klein. Groei door naar {count} projecten met Agency.",
   "publicHome.pricingBody":
-    "Kies het gebruiksniveau dat nu bij je past. Backlinks blijft een afzonderlijke uitbreiding en opzeggen blijft zichtbaar in je account. Nieuwe betaalde abonnementen blijven gepauzeerd totdat de betalingsconfiguratie en tests zijn afgerond.",
+    "Kies het gebruiksniveau dat nu bij je past. Backlinks blijft een afzonderlijke uitbreiding en opzeggen blijft zichtbaar in je account.",
   "publicHome.seePricing": "Prijzen bekijken",
   "publicHome.plainAnswers": "Heldere antwoorden",
   "publicHome.beforeStart": "Voordat je begint",
@@ -105,7 +105,7 @@ export const nlPublicHome: Readonly<Record<string, string>> = {
     "Backlinks is een aparte uitbreiding omdat externe gegevens en plaatsingen extra kosten met zich meebrengen. Betaalde activering en aankopen op de marktplaats blijven gepauzeerd in afwachting van verificatie van betalingen en acceptatie van leveranciersdiensten. Outreach moet vóór gebruik worden beoordeeld.",
   "publicHome.faqCancelQ": "Kan ik opzeggen zonder contact op te nemen met de ondersteuning?",
   "publicHome.faqCancelA":
-    "Facturering beheren en Abonnement opzeggen zijn beschikbaar onder Instellingen → Facturering voor bestaande gekoppelde abonnementen. Toegang tot het portaal is afhankelijk van die factureringskoppeling. Nieuwe betaalde abonnementen blijven gepauzeerd totdat de betalingsconfiguratie en tests zijn afgerond. Neem contact op met de ondersteuning als je je bestaande abonnement daar niet kunt beheren.",
+    "Facturering beheren en Abonnement opzeggen zijn beschikbaar onder Instellingen → Facturering voor bestaande gekoppelde abonnementen. Toegang tot het portaal is afhankelijk van die factureringskoppeling.",
   "publicHome.faqProjectsQ": "Hoeveel projecten kan ik beheren?",
   "publicHome.faqProjectsA":
     "Projectlimieten zijn afhankelijk van je abonnement, tot maximaal {count} met Agency. Elk project behoudt zijn eigen website, diensten, concurrenten, kansen, content, integraties en analysecontext.",

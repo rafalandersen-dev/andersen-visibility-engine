@@ -91,7 +91,7 @@ export const mtPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Pjanijiet li jinftiehmu",
   "publicHome.pricingHeading": "Ibda żgħir. Fil-pjan Agency, kiber sa {count} proġetti.",
   "publicHome.pricingBody":
-    "Agħżel il-livell ta’ użu li jaqbel illum. Il-ħoloq minn siti oħra jibqgħu żieda separata b’mod ċar, u l-kanċellazzjoni hija dejjem viżibbli fil-kont tiegħek. L-abbonamenti ġodda mħallsa huma sospiżi sakemm jitlestew il-konfigurazzjoni u l-ittestjar tal-ħlasijiet.",
+    "Agħżel il-livell ta’ użu li jaqbel illum. Il-ħoloq minn siti oħra jibqgħu żieda separata b’mod ċar, u l-kanċellazzjoni hija dejjem viżibbli fil-kont tiegħek.",
   "publicHome.seePricing": "Ara l-prezzijiet",
   "publicHome.plainAnswers": "Tweġibiet ċari",
   "publicHome.beforeStart": "Qabel ma tibda",
@@ -109,7 +109,7 @@ export const mtPublicHome: Readonly<Record<string, string>> = {
     "Il-ħoloq minn siti oħra huma żieda separata għax id-dejta esterna u l-pożizzjonamenti jġibu spejjeż addizzjonali. L-attivazzjoni mħallsa u x-xiri mis-suq huma sospiżi sakemm titlesta l-aċċettazzjoni tal-ħlasijiet u tal-fornituri. Il-kuntatt irid jiġi rivedut qabel jintuża.",
   "publicHome.faqCancelQ": "Nista’ nikkanċella l-abbonament mingħajr ma nikkuntattja l-appoġġ?",
   "publicHome.faqCancelA":
-    "Għall-abbonamenti marbuta eżistenti, fit-taqsima Konfigurazzjonijiet → Fatturazzjoni hemm l-għażliet Immaniġġja l-fatturazzjoni u Ikkanċella l-abbonament. L-aċċess għall-portal jiddependi fuq dik il-konnessjoni tal-fatturazzjoni. L-abbonamenti ġodda mħallsa huma sospiżi sakemm jitlestew il-konfigurazzjoni u l-ittestjar tal-ħlasijiet; jekk abbonament eżistenti ma jistax jiġi mmaniġġjat hemm, ikkuntattja l-appoġġ.",
+    "Għall-abbonamenti marbuta eżistenti, fit-taqsima Konfigurazzjonijiet → Fatturazzjoni hemm l-għażliet Immaniġġja l-fatturazzjoni u Ikkanċella l-abbonament. L-aċċess għall-portal jiddependi fuq dik il-konnessjoni tal-fatturazzjoni.",
   "publicHome.faqProjectsQ": "Kemm-il proġett nista’ nimmaniġġja?",
   "publicHome.faqProjectsA":
     "Il-limitu tal-proġetti jiddependi fuq il-pjan tiegħek — sa {count} fil-pjan Agency. Kull proġett għandu s-sit, is-servizzi, il-kompetituri, l-opportunitajiet, il-kontenut, l-integrazzjonijiet u l-kuntest tal-analitika tiegħu.",

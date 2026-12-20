@@ -88,7 +88,7 @@ export const slPublicHome: Readonly<Record<string, string>> = {
   "publicHome.pricingHeading":
     "Začnite z majhnim obsegom. Razširite se na največ {count} projektov s paketom Agency.",
   "publicHome.pricingBody":
-    "Izberite obseg uporabe, ki vam ustreza danes. Backlinks ostaja izrecen dodatek, preklic pa viden v računu. Nove plačljive naročnine ostajajo zadržane do zaključka nastavitve in testiranja plačil.",
+    "Izberite obseg uporabe, ki vam ustreza danes. Backlinks ostaja izrecen dodatek, preklic pa viden v računu.",
   "publicHome.seePricing": "Poglej cenik",
   "publicHome.plainAnswers": "Jasni odgovori",
   "publicHome.beforeStart": "Preden začnete",
@@ -106,7 +106,7 @@ export const slPublicHome: Readonly<Record<string, string>> = {
     "Backlinks je ločen dodatek, ker zunanji podatki in umestitve povzročajo dodatne stroške. Plačljiva aktivacija in nakupi na tržnici ostajajo zadržani do preverjanja plačil in sprejemljivosti pri dobaviteljih. Nagovarjanje zahteva pregled pred uporabo.",
   "publicHome.faqCancelQ": "Ali lahko prekličem brez stika s podporo?",
   "publicHome.faqCancelA":
-    "Upravljaj obračunavanje in Prekliči naročnino sta za obstoječe povezane naročnine na voljo v Nastavitve → Obračunavanje. Dostop do portala je odvisen od te obračunske povezave. Nove plačljive naročnine ostajajo zadržane do zaključka nastavitve in testiranja plačil; če obstoječe naročnine tam ne morete upravljati, se obrnite na podporo.",
+    "Upravljaj obračunavanje in Prekliči naročnino sta za obstoječe povezane naročnine na voljo v Nastavitve → Obračunavanje. Dostop do portala je odvisen od te obračunske povezave.",
   "publicHome.faqProjectsQ": "Koliko projektov lahko upravljam?",
   "publicHome.faqProjectsA":
     "Omejitve projektov so odvisne od paketa, do {count} v paketu Agency. Vsak projekt ohrani svoje spletno mesto, storitve, konkurente, priložnosti, vsebino, integracije in analitični kontekst.",

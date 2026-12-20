@@ -91,7 +91,7 @@ export const nlPublicBeta: Readonly<Record<string, string>> = {
     "Een begeleide configuratie van 30 dagen om websitegroei voor je kleine bedrijf te plannen, content te maken, te publiceren en te meten.",
   "publicBeta.applyForBeta": "Aanmelden voor de bèta",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Beschikbaarheid en omvang van de pilot worden individueel afgesproken. De betaalde lancering blijft gepauzeerd.",
+    "Beschikbaarheid en omvang van de pilot worden individueel afgesproken.",
   "publicBeta.whatMiloHelpsYouDo": "Waar Milo je bij helpt",
   "publicBeta.proposedPilotScope": "Voorgestelde pilotomvang",
   "publicBeta.your30DayBetaJourney": "Jouw bètatraject van 30 dagen",
@@ -112,7 +112,7 @@ export const nlPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Bètaprijzen. Definitieve abonnementen kunnen na de besloten bèta veranderen.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "De uiteindelijke prijs kan variëren op basis van de websiteomvang, koppelingsconfiguratie en het ondersteuningsniveau. Handmatige facturering is gepland; betalingen blijven gepauzeerd in afwachting van commerciële goedkeuring. Een prijs voor de eerste bètadeelnemers is alleen beschikbaar voor de eerste pilotbedrijven.",
+    "De uiteindelijke prijs kan variëren op basis van de websiteomvang, koppelingsconfiguratie en het ondersteuningsniveau. Een prijs voor de eerste bètadeelnemers is alleen beschikbaar voor de eerste pilotbedrijven.",
   "publicBeta.whoThisIsFor": "Voor wie dit is",
   "publicBeta.whoThisIsNotFor": "Voor wie dit niet is",
   "publicBeta.outreachTemplatesInternal": "Outreachsjablonen (intern)",
