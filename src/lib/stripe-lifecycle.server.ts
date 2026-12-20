@@ -1123,7 +1123,12 @@ export async function validatedPrice(
     providerIntervalCount: recurring.interval_count,
   };
   const check = entry.kind === "base" ? validateBaseTerms(shared) : validateSeatTerms(shared);
-  return check.ok ? { ok: true } : { ok: false, reason: `terms_${check.reason}` };
+  if (!check.ok) return { ok: false, reason: `terms_${check.reason}` };
+  // An inclusive or unspecified price would take VAT out of the listed amount,
+  // or fail at the provider, instead of adding it on top.
+  return price.tax_behavior === "exclusive"
+    ? { ok: true }
+    : { ok: false, reason: "price_tax_behavior" };
 }
 
 /** The market of the owner's SAVED billing country. With a running subscription,
@@ -1494,6 +1499,16 @@ export async function createStripeLifecycleCheckout(
     client_reference_id: selection.requestId,
     integration_identifier: integrationIdentifier(config.integrationSuffix),
     "subscription_data[metadata][milo_user_id]": selection.userId,
+    // Listed prices are net: Stripe Tax adds VAT on top and applies reverse
+    // charge to a validated business tax ID. The address and name are saved on
+    // the existing customer because Stripe needs them to calculate tax.
+    // shortcut: a plan or seat reduction is refused for a taxed subscription (the
+    // schedule reader only knows the untaxed profile), make it tax-aware when
+    // customers need to downgrade in the app.
+    "automatic_tax[enabled]": "true",
+    "tax_id_collection[enabled]": "true",
+    "customer_update[address]": "auto",
+    "customer_update[name]": "auto",
   });
   if (selection.seatQuantity > 0 && prices.seat) {
     form.set("line_items[1][price]", prices.seat.priceId);

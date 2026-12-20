@@ -888,6 +888,7 @@ const testPrice = (over: Record<string, unknown> = {}) => ({
   unit_amount: 29_900,
   product: "prod_tpro",
   recurring: { interval: "month", interval_count: 1 },
+  tax_behavior: "exclusive",
   ...over,
 });
 
@@ -2148,10 +2149,13 @@ describe("caller-scoped checkout creation", () => {
       client_reference_id: REQUEST,
       integration_identifier: "milo_abcdefgh",
       "subscription_data[metadata][milo_user_id]": OWNER,
+      "automatic_tax[enabled]": "true",
+      "tax_id_collection[enabled]": "true",
+      "customer_update[address]": "auto",
+      "customer_update[name]": "auto",
     });
-    // Neither parameter may be sent on the current API.
+    // Removed from Checkout Sessions on the pinned API version.
     expect(post.body).not.toContain("payment_method_types");
-    expect(post.body).not.toContain("automatic_tax");
     // The session is OPEN, not completed: nothing is granted by creation.
     expect(rpcArgs("stripe_open_checkout_request")[0]).toMatchObject({
       p_session: "cs_test_1",
@@ -2253,6 +2257,8 @@ describe("caller-scoped checkout creation", () => {
   /* ------------------------- the amount Stripe would charge --------------- */
   it.each([
     ["another amount", { unit_amount: 19_900 }, "terms_provider_amount_unapproved"],
+    ["tax inside the price", { tax_behavior: "inclusive" }, "price_tax_behavior"],
+    ["no tax behaviour", { tax_behavior: "unspecified" }, "price_tax_behavior"],
     ["another currency", { currency: "usd" }, "terms_provider_currency_mismatch"],
     ["an archived price", { active: false }, "terms_price_inactive"],
     ["another price object", { id: "price_other" }, "price_identity"],
