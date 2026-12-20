@@ -90,7 +90,7 @@ export const roPublicBeta: Readonly<Record<string, string>> = {
     "O configurare ghidată de 30 de zile pentru a planifica, crea, publica și măsura creșterea site-ului afacerii dvs. mici.",
   "publicBeta.applyForBeta": "Aplicați pentru beta",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Disponibilitatea și aria pilotului se stabilesc individual. Lansarea plătită rămâne suspendată.",
+    "Disponibilitatea și aria pilotului se stabilesc individual.",
   "publicBeta.whatMiloHelpsYouDo": "Ce vă ajută Milo să faceți",
   "publicBeta.proposedPilotScope": "Aria propusă a pilotului",
   "publicBeta.your30DayBetaJourney": "Parcursul dvs. beta de 30 de zile",
@@ -111,7 +111,7 @@ export const roPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Prețuri beta. Planurile finale de abonament se pot schimba după versiunea beta privată.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Prețul final poate varia în funcție de dimensiunea site-ului, configurarea conectorului și nivelul de asistență. Este planificată facturarea manuală; plățile rămân suspendate până la aprobarea comercială. Un preț beta fondator este disponibil doar pentru primele afaceri pilot.",
+    "Prețul final poate varia în funcție de dimensiunea site-ului, configurarea conectorului și nivelul de asistență. Un preț beta fondator este disponibil doar pentru primele afaceri pilot.",
   "publicBeta.whoThisIsFor": "Pentru cine este",
   "publicBeta.whoThisIsNotFor": "Pentru cine nu este",
   "publicBeta.outreachTemplatesInternal": "Șabloane de contactare (interne)",

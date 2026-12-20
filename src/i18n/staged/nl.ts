@@ -166,7 +166,7 @@ export const NL_STAGED_BATCHES = [
     copy: nlPublicBeta,
     namespaces: ["publicBeta"],
     sourceRevision: "a939517",
-    sourceHash: "e670953b131c40fc4433b5ce6e5b256556bf37ea8709bc495b211efc361fb59e",
+    sourceHash: "56482357057b5a2078a2e2d77a1060842aac8ea507051ee06c1007c02372ccb3",
   },
   {
     name: "beta guidance",
@@ -187,7 +187,7 @@ export const NL_STAGED_BATCHES = [
     copy: nlPublicHome,
     namespaces: ["publicHome"],
     sourceRevision: "4b2e674",
-    sourceHash: "09e34a037936057698a84cecda0fb297d2fe94c43288d416ab04efcef466f384",
+    sourceHash: "f74b8f565042a1533cf486a698685bc2893e51d64b8596fbd336028324a9a1c2",
   },
   {
     name: "public pricing",

@@ -68,7 +68,6 @@ it.each(DISPLAY_REGIONS)(
     for (const key of [
       "appShell.tagline",
       "publicPricing.regionNote",
-      "publicPricing.hold",
       "publicPricing.setup",
       "publicPricing.care",
       "publicPricing.once",

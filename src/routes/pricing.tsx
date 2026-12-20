@@ -135,7 +135,6 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
         <p className="mt-4 text-lg text-muted-foreground">
           {t("publicPricing.intro", { count: PLAN_LIMITS.agency.maxProjects })}
         </p>
-        <p className="mt-3 text-sm text-muted-foreground">{t("publicPricing.hold")}</p>
         <div className="mt-7 inline-block text-left lg:absolute lg:right-6 lg:top-1 lg:mt-0">
           <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mb-1.5">
             {t("publicPricing.market")}

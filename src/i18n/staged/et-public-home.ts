@@ -87,7 +87,7 @@ export const etPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Selged paketid",
   "publicHome.pricingHeading": "Alusta väikselt. Kasva paketiga Agency kuni {count} projektini.",
   "publicHome.pricingBody":
-    "Vali praegu sobiv kasutusmaht. Tagasilingid jäävad eraldi lisamooduliks ja tellimuse tühistamine on sinu kontol nähtav. Uued tasulised tellimused on peatatud, kuni maksete seadistamine ja testimine on lõpetatud.",
+    "Vali praegu sobiv kasutusmaht. Tagasilingid jäävad eraldi lisamooduliks ja tellimuse tühistamine on sinu kontol nähtav.",
   "publicHome.seePricing": "Vaata hindu",
   "publicHome.plainAnswers": "Selged vastused",
   "publicHome.beforeStart": "Enne alustamist",
@@ -105,7 +105,7 @@ export const etPublicHome: Readonly<Record<string, string>> = {
     "Tagasilingid on eraldi lisamoodul, sest välised andmed ja paigutused tekitavad lisakulusid. Tasuline aktiveerimine ja turuostud on peatatud, kuni maksed ja tarnijad on heaks kiidetud. Partneritega ühenduse võtmine nõuab enne kasutamist ülevaatust.",
   "publicHome.faqCancelQ": "Kas saan tühistada tellimuse ilma toega ühendust võtmata?",
   "publicHome.faqCancelA":
-    "Olemasolevate seotud tellimuste jaoks on valikud Halda arveldamist ja Tühista tellimus saadaval jaotises Seaded → Arveldamine. Juurdepääs portaalile sõltub sellest arveldusühendusest. Uued tasulised tellimused on peatatud, kuni maksete seadistamine ja testimine on lõpetatud; kui olemasolevat tellimust ei saa seal hallata, võta ühendust toega.",
+    "Olemasolevate seotud tellimuste jaoks on valikud Halda arveldamist ja Tühista tellimus saadaval jaotises Seaded → Arveldamine. Juurdepääs portaalile sõltub sellest arveldusühendusest.",
   "publicHome.faqProjectsQ": "Mitut projekti saan hallata?",
   "publicHome.faqProjectsA":
     "Projektide limiit sõltub paketist, paketiga Agency kuni {count}. Igal projektil on oma veebisait, teenused, konkurendid, võimalused, sisu, integratsioonid ja analüütikakontekst.",

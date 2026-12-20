@@ -87,7 +87,7 @@ export const lvPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Saprotami plāni",
   "publicHome.pricingHeading": "Sāciet ar mazumiņu. Plānā Agency augiet līdz {count} projektiem.",
   "publicHome.pricingBody":
-    "Izvēlieties šodienai piemērotu lietojuma līmeni. Atpakaļsaites paliek skaidri nodalīts papildinājums, un atcelšana vienmēr ir redzama jūsu kontā. Jauni maksas abonementi ir apturēti, kamēr tiek pabeigta maksājumu iestatīšana un testēšana.",
+    "Izvēlieties šodienai piemērotu lietojuma līmeni. Atpakaļsaites paliek skaidri nodalīts papildinājums, un atcelšana vienmēr ir redzama jūsu kontā.",
   "publicHome.seePricing": "Skatīt cenas",
   "publicHome.plainAnswers": "Skaidras atbildes",
   "publicHome.beforeStart": "Pirms sākat",
@@ -105,7 +105,7 @@ export const lvPublicHome: Readonly<Record<string, string>> = {
     "Atpakaļsaites ir atsevišķs papildinājums, jo ārējie dati un izvietojumi rada papildu izmaksas. Maksas aktivizēšana un tirgus pirkumi ir apturēti, līdz tiks pabeigta maksājumu un piegādātāju pieņemšana. Uzrunāšana pirms izmantošanas ir jāpārskata.",
   "publicHome.faqCancelQ": "Vai varu atcelt abonementu, nesazinoties ar atbalsta dienestu?",
   "publicHome.faqCancelA":
-    "Esošiem saistītajiem abonementiem sadaļā Iestatījumi → Norēķini ir pieejamas iespējas Pārvaldīt norēķinus un Atcelt abonementu. Piekļuve portālam ir atkarīga no šī norēķinu savienojuma. Jauni maksas abonementi ir apturēti, kamēr tiek pabeigta maksājumu iestatīšana un testēšana; ja esošo abonementu tur nevar pārvaldīt, sazinieties ar atbalsta dienestu.",
+    "Esošiem saistītajiem abonementiem sadaļā Iestatījumi → Norēķini ir pieejamas iespējas Pārvaldīt norēķinus un Atcelt abonementu. Piekļuve portālam ir atkarīga no šī norēķinu savienojuma.",
   "publicHome.faqProjectsQ": "Cik projektus varu pārvaldīt?",
   "publicHome.faqProjectsA":
     "Projektu limits ir atkarīgs no jūsu plāna — līdz {count} plānā Agency. Katram projektam ir sava vietne, pakalpojumi, konkurenti, iespējas, saturs, integrācijas un analītikas konteksts.",

@@ -91,7 +91,7 @@ export const gaPublicBeta: Readonly<Record<string, string>> = {
     "Socrú treoraithe 30 lá chun cabhrú le do ghnó beag fás an tsuímh a phleanáil, a chruthú, a fhoilsiú agus a thomhas.",
   "publicBeta.applyForBeta": "Déan iarratas ar an mbéite",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Aontaítear infhaighteacht agus raon feidhme an phíolóta ina n-aonar. Tá an seoladh íoctha ar fionraí fós.",
+    "Aontaítear infhaighteacht agus raon feidhme an phíolóta ina n-aonar.",
   "publicBeta.whatMiloHelpsYouDo": "Cad a chabhraíonn Milo leat a dhéanamh",
   "publicBeta.proposedPilotScope": "Raon feidhme molta an phíolóta",
   "publicBeta.your30DayBetaJourney": "Do thuras béite 30 lá",
@@ -112,7 +112,7 @@ export const gaPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Praghsáil béite. D’fhéadfadh na pleananna síntiúis deiridh athrú tar éis na béite príobháidí.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "D’fhéadfadh an praghas deiridh a bheith éagsúil de réir mhéid an tsuímh, socrú an nascóra agus leibhéal na tacaíochta. Tá sonrasc de láimh beartaithe; tá íocaíochtaí ar fionraí go dtí go dtugtar ceadú tráchtála. Níl praghas béite na mbunaitheoirí ar fáil ach do na chéad ghnólachtaí píolótacha.",
+    "D’fhéadfadh an praghas deiridh a bheith éagsúil de réir mhéid an tsuímh, socrú an nascóra agus leibhéal na tacaíochta. Níl praghas béite na mbunaitheoirí ar fáil ach do na chéad ghnólachtaí píolótacha.",
   "publicBeta.whoThisIsFor": "Cé dó é seo",
   "publicBeta.whoThisIsNotFor": "Cé nach dó é seo",
   "publicBeta.outreachTemplatesInternal": "Teimpléid for-rochtana (inmheánach)",

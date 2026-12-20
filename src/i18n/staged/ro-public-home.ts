@@ -88,7 +88,7 @@ export const roPublicHome: Readonly<Record<string, string>> = {
   "publicHome.pricingHeading":
     "Începeți cu puțin. Creșteți până la {count} proiecte cu planul Agency.",
   "publicHome.pricingBody":
-    "Alegeți nivelul de utilizare potrivit pentru acum. Backlinkuri rămâne un supliment explicit, iar anularea rămâne vizibilă în contul dvs. Abonamentele plătite noi rămân suspendate până la finalizarea configurării și testării plăților.",
+    "Alegeți nivelul de utilizare potrivit pentru acum. Backlinkuri rămâne un supliment explicit, iar anularea rămâne vizibilă în contul dvs.",
   "publicHome.seePricing": "Vedeți prețurile",
   "publicHome.plainAnswers": "Răspunsuri clare",
   "publicHome.beforeStart": "Înainte să începeți",
@@ -106,7 +106,7 @@ export const roPublicHome: Readonly<Record<string, string>> = {
     "Backlinkuri este un supliment separat, deoarece datele externe și plasările generează costuri suplimentare. Activarea plătită și achizițiile din piața de linkuri rămân suspendate până la finalizarea configurării plăților și acceptarea furnizorilor. Contactarea necesită verificare înainte de utilizare.",
   "publicHome.faqCancelQ": "Pot anula fără să contactez asistența?",
   "publicHome.faqCancelA":
-    "Gestionați facturarea și Anulați abonamentul sunt disponibile în Setări → Facturare pentru abonamentele asociate existente. Accesul la portal depinde de această conexiune de facturare. Abonamentele plătite noi rămân suspendate până la finalizarea configurării și testării plăților; contactați asistența dacă abonamentul dvs. existent nu poate fi gestionat acolo.",
+    "Gestionați facturarea și Anulați abonamentul sunt disponibile în Setări → Facturare pentru abonamentele asociate existente. Accesul la portal depinde de această conexiune de facturare.",
   "publicHome.faqProjectsQ": "Câte proiecte pot gestiona?",
   "publicHome.faqProjectsA":
     "Limitele de proiecte depind de plan, până la {count} cu planul Agency. Fiecare proiect își păstrează propriul site, servicii, concurenți, oportunități, conținut, integrări și context de analiză.",

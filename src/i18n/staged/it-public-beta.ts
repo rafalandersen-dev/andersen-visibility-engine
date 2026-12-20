@@ -90,7 +90,7 @@ export const itPublicBeta: Readonly<Record<string, string>> = {
     "Una configurazione guidata di 30 giorni per pianificare, creare, pubblicare e misurare la crescita del sito della tua piccola impresa.",
   "publicBeta.applyForBeta": "Candidati alla beta",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Disponibilità e ambito del pilota vengono concordati individualmente. Il lancio a pagamento resta sospeso.",
+    "Disponibilità e ambito del pilota vengono concordati individualmente.",
   "publicBeta.whatMiloHelpsYouDo": "Cosa ti aiuta a fare Milo",
   "publicBeta.proposedPilotScope": "Ambito pilota proposto",
   "publicBeta.your30DayBetaJourney": "Il tuo percorso beta di 30 giorni",
@@ -111,7 +111,7 @@ export const itPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Prezzi beta. I piani di abbonamento finali possono cambiare dopo la beta privata.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "I prezzi finali possono variare in base alle dimensioni del sito, alla configurazione del connettore e al livello di assistenza. È prevista la fatturazione manuale; i pagamenti restano sospesi in attesa dell’approvazione commerciale. Il prezzo della beta iniziale è disponibile solo per le prime attività pilota.",
+    "I prezzi finali possono variare in base alle dimensioni del sito, alla configurazione del connettore e al livello di assistenza. Il prezzo della beta iniziale è disponibile solo per le prime attività pilota.",
   "publicBeta.whoThisIsFor": "A chi si rivolge",
   "publicBeta.whoThisIsNotFor": "A chi non si rivolge",
   "publicBeta.outreachTemplatesInternal": "Modelli di contatto (interni)",

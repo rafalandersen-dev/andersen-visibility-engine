@@ -86,7 +86,7 @@ export const frPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Des offres simples",
   "publicHome.pricingHeading": "Commencez petit. Passez à {count} projets avec Agency.",
   "publicHome.pricingBody":
-    "Choisissez le niveau d’utilisation adapté à vos besoins actuels. Les liens entrants restent une option distincte et la résiliation reste visible dans votre compte. Les nouveaux abonnements payants sont suspendus pendant la finalisation de la configuration et des tests de paiement.",
+    "Choisissez le niveau d’utilisation adapté à vos besoins actuels. Les liens entrants restent une option distincte et la résiliation reste visible dans votre compte.",
   "publicHome.seePricing": "Voir les tarifs",
   "publicHome.plainAnswers": "Des réponses claires",
   "publicHome.beforeStart": "Avant de commencer",
@@ -104,7 +104,7 @@ export const frPublicHome: Readonly<Record<string, string>> = {
     "Les liens entrants sont une option distincte, car les données et placements externes entraînent des coûts supplémentaires. L’activation payante et les achats restent suspendus dans l’attente de la validation des paiements et du fournisseur. Les prises de contact doivent être relues avant utilisation.",
   "publicHome.faqCancelQ": "Puis-je résilier sans contacter l’assistance ?",
   "publicHome.faqCancelA":
-    "Gérer la facturation et Résilier l’abonnement sont disponibles dans Paramètres → Facturation pour les abonnements existants liés. L’accès au portail dépend de cette connexion de facturation. Les nouveaux abonnements payants restent suspendus pendant la finalisation de la configuration et des tests de paiement. Contactez l’assistance si vous ne pouvez pas y gérer votre abonnement existant.",
+    "Gérer la facturation et Résilier l’abonnement sont disponibles dans Paramètres → Facturation pour les abonnements existants liés. L’accès au portail dépend de cette connexion de facturation.",
   "publicHome.faqProjectsQ": "Combien de projets puis-je gérer ?",
   "publicHome.faqProjectsA":
     "Les limites de projets dépendent de votre offre, jusqu’à {count} avec Agency. Chaque projet conserve son site, ses services, ses concurrents, ses opportunités, ses contenus, ses intégrations et son contexte d’analyse.",

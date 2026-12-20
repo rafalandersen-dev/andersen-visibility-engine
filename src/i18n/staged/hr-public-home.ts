@@ -87,7 +87,7 @@ export const hrPublicHome: Readonly<Record<string, string>> = {
   "publicHome.simplePlans": "Jednostavni paketi",
   "publicHome.pricingHeading": "Počnite s malim. Proširite na {count} projekata uz paket Agency.",
   "publicHome.pricingBody":
-    "Odaberite razinu korištenja koja vam danas odgovara. Povratne poveznice ostaju jasno izdvojen dodatak, a otkazivanje je vidljivo na vašem računu. Nove plaćene pretplate ostaju na čekanju dok se ne dovrše postavljanje i testiranje plaćanja.",
+    "Odaberite razinu korištenja koja vam danas odgovara. Povratne poveznice ostaju jasno izdvojen dodatak, a otkazivanje je vidljivo na vašem računu.",
   "publicHome.seePricing": "Pogledaj cijene",
   "publicHome.plainAnswers": "Jasni odgovori",
   "publicHome.beforeStart": "Prije početka",
@@ -105,7 +105,7 @@ export const hrPublicHome: Readonly<Record<string, string>> = {
     "Povratne poveznice zaseban su dodatak jer vanjski podaci i postavljanja poveznica stvaraju dodatne troškove. Plaćena aktivacija i kupnje na tržnici ostaju na čekanju do provjere plaćanja i prihvatljivosti dobavljača. Kontaktiranje zahtijeva pregled prije upotrebe.",
   "publicHome.faqCancelQ": "Mogu li otkazati bez kontaktiranja podrške?",
   "publicHome.faqCancelA":
-    "Upravljaj naplatom i Otkaži pretplatu dostupni su u Postavkama → Naplata za postojeće povezane pretplate. Pristup portalu ovisi o toj vezi za naplatu. Nove plaćene pretplate ostaju na čekanju dok se ne dovrše postavljanje i testiranje plaćanja; obratite se podršci ako tamo ne možete upravljati postojećom pretplatom.",
+    "Upravljaj naplatom i Otkaži pretplatu dostupni su u Postavkama → Naplata za postojeće povezane pretplate. Pristup portalu ovisi o toj vezi za naplatu.",
   "publicHome.faqProjectsQ": "Koliko projekata mogu voditi?",
   "publicHome.faqProjectsA":
     "Limiti projekata ovise o vašem paketu, do {count} uz paket Agency. Svaki projekt zadržava vlastiti kontekst web-mjesta, usluga, konkurenata, prilika, sadržaja, integracija i analitike.",

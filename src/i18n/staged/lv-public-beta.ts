@@ -89,7 +89,7 @@ export const lvPublicBeta: Readonly<Record<string, string>> = {
     "Vadīta 30 dienu iestatīšana, lai jūsu mazajam uzņēmumam plānotu, veidotu, publicētu un mērītu vietnes izaugsmi.",
   "publicBeta.applyForBeta": "Pieteikties beta versijai",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Pilotprojekta pieejamība un apjoms tiek saskaņoti individuāli. Maksas palaišana joprojām ir apturēta.",
+    "Pilotprojekta pieejamība un apjoms tiek saskaņoti individuāli.",
   "publicBeta.whatMiloHelpsYouDo": "Kā Milo jums palīdz",
   "publicBeta.proposedPilotScope": "Ierosinātais pilotprojekta apjoms",
   "publicBeta.your30DayBetaJourney": "Jūsu 30 dienu beta ceļš",
@@ -110,7 +110,7 @@ export const lvPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Beta cenas. Galīgie abonementu plāni pēc privātās beta versijas var mainīties.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Galīgā cena var atšķirties atkarībā no vietnes lieluma, savienotāja iestatīšanas un atbalsta līmeņa. Plānota manuāla rēķinu izrakstīšana; maksājumi ir apturēti līdz komerciālam apstiprinājumam. Dibinātāju beta cena pieejama tikai pirmajiem pilotprojektu uzņēmumiem.",
+    "Galīgā cena var atšķirties atkarībā no vietnes lieluma, savienotāja iestatīšanas un atbalsta līmeņa. Dibinātāju beta cena pieejama tikai pirmajiem pilotprojektu uzņēmumiem.",
   "publicBeta.whoThisIsFor": "Kam tas paredzēts",
   "publicBeta.whoThisIsNotFor": "Kam tas nav paredzēts",
   "publicBeta.outreachTemplatesInternal": "Uzrunāšanas veidnes (iekšējas)",

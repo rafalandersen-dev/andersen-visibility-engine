@@ -1032,7 +1032,6 @@ function BillingPage() {
       <div className="mt-8 space-y-1.5 text-xs text-muted-foreground max-w-3xl">
         <p>{t("billing.rulesNote")}</p>
         <p>{t("billing.taxNote")}</p>
-        <p>{t("billing.paddleNote")}</p>
         <p>{t("billing.noGuarantee")}</p>
       </div>
     </AppShell>

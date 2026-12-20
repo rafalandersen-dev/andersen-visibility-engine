@@ -99,7 +99,8 @@ it.each(UI_LANGUAGE_CODES)(
       expect(html).toContain(escaped(formatMoney(addOnPrice("European Union", addon), "EUR")));
     for (const key of ["intro", "projects", "upTo"])
       expect(html).toContain(escaped(translate(language, `publicPricing.${key}`, { count: 17 })));
-    for (const key of ["hold", "manageBody", "activationHold", "purchasesHold", "eligibility"])
+    expect(html).not.toContain(escaped(translate(language, "publicPricing.hold")));
+    for (const key of ["manageBody", "activationHold", "purchasesHold", "eligibility"])
       expect(html).toContain(escaped(translate(language, `publicPricing.${key}`)));
     expect(state.choose).not.toHaveBeenCalled();
     const signupLinks = [...html.matchAll(/<a\b[^>]*href="\/auth"[^>]*>/g)];

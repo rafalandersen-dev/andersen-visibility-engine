@@ -91,7 +91,7 @@ export const hrPublicBeta: Readonly<Record<string, string>> = {
     "Vođeno postavljanje tijekom 30 dana za planiranje, izradu, objavljivanje i mjerenje rasta web-mjesta vaše male tvrtke.",
   "publicBeta.applyForBeta": "Prijavi se za beta verziju",
   "publicBeta.pilotAvailabilityAndScopeAreAgreedIndividually":
-    "Dostupnost i opseg pilot-projekta dogovaraju se pojedinačno. Plaćeno pokretanje ostaje na čekanju.",
+    "Dostupnost i opseg pilot-projekta dogovaraju se pojedinačno.",
   "publicBeta.whatMiloHelpsYouDo": "U čemu vam Milo pomaže",
   "publicBeta.proposedPilotScope": "Predloženi opseg pilot-projekta",
   "publicBeta.your30DayBetaJourney": "Vaših 30 dana u beta verziji",
@@ -112,7 +112,7 @@ export const hrPublicBeta: Readonly<Record<string, string>> = {
   "publicBeta.betaPricingFinalSubscriptionPlansMayChange":
     "Beta cijene. Konačni pretplatnički paketi mogu se promijeniti nakon privatne beta verzije.",
   "publicBeta.finalPricingMayVaryBasedOnWebsite":
-    "Konačne cijene mogu ovisiti o veličini web-mjesta, postavljanju povezivača i razini podrške. Planirano je ručno izdavanje računa; plaćanja ostaju na čekanju do komercijalnog odobrenja. Početna beta cijena dostupna je samo prvim tvrtkama u pilot-projektu.",
+    "Konačne cijene mogu ovisiti o veličini web-mjesta, postavljanju povezivača i razini podrške. Početna beta cijena dostupna je samo prvim tvrtkama u pilot-projektu.",
   "publicBeta.whoThisIsFor": "Kome je ovo namijenjeno",
   "publicBeta.whoThisIsNotFor": "Kome ovo nije namijenjeno",
   "publicBeta.outreachTemplatesInternal": "Predlošci za kontaktiranje (interno)",

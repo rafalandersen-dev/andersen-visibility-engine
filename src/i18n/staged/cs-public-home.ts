@@ -88,7 +88,7 @@ export const csPublicHome: Readonly<Record<string, string>> = {
   "publicHome.pricingHeading":
     "Začněte v malém. S tarifem Agency rozšiřte práci až na {count} projektů.",
   "publicHome.pricingBody":
-    "Vyberte úroveň využití, která vám dnes vyhovuje. Backlinks zůstává výslovně samostatným doplňkem a zrušení je viditelné ve vašem účtu. Nová placená předplatná zůstávají pozastavena do dokončení nastavení a testování plateb.",
+    "Vyberte úroveň využití, která vám dnes vyhovuje. Backlinks zůstává výslovně samostatným doplňkem a zrušení je viditelné ve vašem účtu.",
   "publicHome.seePricing": "Zobrazit ceník",
   "publicHome.plainAnswers": "Jasné odpovědi",
   "publicHome.beforeStart": "Než začnete",
@@ -106,7 +106,7 @@ export const csPublicHome: Readonly<Record<string, string>> = {
     "Backlinks je samostatný doplněk, protože externí data a umístění vytvářejí další náklady. Placená aktivace a nákupy na tržišti zůstávají pozastaveny do ověření plateb a dodavatelů. Oslovování vyžaduje před použitím kontrolu.",
   "publicHome.faqCancelQ": "Mohu předplatné zrušit bez kontaktování podpory?",
   "publicHome.faqCancelA":
-    "Pro stávající propojená předplatná jsou v Nastavení → Fakturace dostupné akce Spravovat fakturaci a Zrušit předplatné. Přístup do portálu závisí na tomto fakturačním propojení. Nová placená předplatná zůstávají pozastavena do dokončení nastavení a testování plateb; pokud tam své stávající předplatné nemůžete spravovat, kontaktujte podporu.",
+    "Pro stávající propojená předplatná jsou v Nastavení → Fakturace dostupné akce Spravovat fakturaci a Zrušit předplatné. Přístup do portálu závisí na tomto fakturačním propojení.",
   "publicHome.faqProjectsQ": "Kolik projektů mohu spravovat?",
   "publicHome.faqProjectsA":
     "Limit projektů závisí na tarifu, u Agency až {count}. Každý projekt má vlastní web, služby, konkurenty, příležitosti, obsah, integrace a analytický kontext.",

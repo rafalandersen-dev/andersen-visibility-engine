@@ -82,10 +82,6 @@ function DemoScriptPage() {
             </li>
             <li className="flex gap-2">
               <span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-              {t("publicBeta.paidLaunchIsOnHoldWhileStripe")}
-            </li>
-            <li className="flex gap-2">
-              <span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
               {t("publicBeta.theWordpressAndShopifyConnectorsRequireLive")}
             </li>
             <li className="flex gap-2">

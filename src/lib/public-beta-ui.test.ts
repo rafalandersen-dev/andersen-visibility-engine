@@ -70,7 +70,7 @@ it.each(UI_LANGUAGE_CODES)(
     expect(html).toContain(`<main lang="${language}"`);
     expect(html).toContain(translate(language, "publicBeta.demoScript"));
     expect(html).not.toMatch(/(?:publicBeta|betaGuide|betaScreen|shell|publicAudit)\.[A-Za-z]/);
-    expect(html.match(/<li /g)).toHaveLength(16);
+    expect(html.match(/<li /g)).toHaveLength(15);
     expect(html).not.toContain('value="fr"');
     expect(state.choose).not.toHaveBeenCalled();
   },

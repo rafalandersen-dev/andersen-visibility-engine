@@ -88,7 +88,7 @@ export const dePublicHome: Readonly<Record<string, string>> = {
   "publicHome.pricingHeading":
     "Klein anfangen. Auf bis zu {count} Projekte im Agency-Tarif wachsen.",
   "publicHome.pricingBody":
-    "Wähle den heute passenden Nutzungsumfang. Backlinks bleibt eine ausdrückliche Zusatzleistung, und die Kündigung bleibt im Konto sichtbar. Neue kostenpflichtige Abonnements bleiben zurückgehalten, während Zahlungseinrichtung und Tests abgeschlossen werden.",
+    "Wähle den heute passenden Nutzungsumfang. Backlinks bleibt eine ausdrückliche Zusatzleistung, und die Kündigung bleibt im Konto sichtbar.",
   "publicHome.seePricing": "Preise ansehen",
   "publicHome.plainAnswers": "Klare Antworten",
   "publicHome.beforeStart": "Bevor du startest",
@@ -106,7 +106,7 @@ export const dePublicHome: Readonly<Record<string, string>> = {
     "Backlinks ist eine separate Zusatzleistung, weil externe Daten und Platzierungen zusätzliche Kosten verursachen. Kostenpflichtige Aktivierung und Marktplatzkäufe bleiben bis zur Zahlungs- und Anbieterabnahme zurückgehalten. Kontaktaufnahmen müssen vor der Nutzung geprüft werden.",
   "publicHome.faqCancelQ": "Kann ich ohne Supportkontakt kündigen?",
   "publicHome.faqCancelA":
-    "Abrechnung verwalten und Abonnement kündigen sind unter Einstellungen → Abrechnung für bestehende verknüpfte Abonnements verfügbar. Portalzugriff hängt von dieser Abrechnungsverbindung ab. Neue kostenpflichtige Abonnements bleiben während Zahlungseinrichtung und Tests zurückgehalten; kontaktiere den Support, wenn sich dein bestehendes Abonnement dort nicht verwalten lässt.",
+    "Abrechnung verwalten und Abonnement kündigen sind unter Einstellungen → Abrechnung für bestehende verknüpfte Abonnements verfügbar. Portalzugriff hängt von dieser Abrechnungsverbindung ab.",
   "publicHome.faqProjectsQ": "Wie viele Projekte kann ich verwalten?",
   "publicHome.faqProjectsA":
     "Projektlimits hängen von deinem Tarif ab, bis zu {count} im Agency-Tarif. Jedes Projekt behält seinen eigenen Kontext für Website, Dienstleistungen, Wettbewerber, Chancen, Inhalte, Integrationen und Analysen.",

@@ -119,7 +119,6 @@ export function MarketPage({ config }: { config: MarketConfig }) {
             {t("publicPricing.month")}
           </div>
         </div>
-        <p className="mt-3 text-sm text-foreground/85">{t("publicPricing.hold")}</p>
         <p className="mt-3 text-xs text-muted-foreground">{config.pricingNote}</p>
         <p className="mt-2 text-xs text-muted-foreground max-w-3xl">{config.eligibility}</p>
       </section>
