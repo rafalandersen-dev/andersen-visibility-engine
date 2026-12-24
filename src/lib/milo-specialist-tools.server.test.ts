@@ -1,3 +1,4 @@
+import { savedLabRow } from "./__fixtures__/pagespeed-lab";
 import { describe, expect, it, vi } from "vitest";
 import {
   runSpecialistTool,
@@ -544,6 +545,66 @@ describe("specialist tools reuse authoritative project operations", () => {
     ).rejects.toThrow();
     expect(deniedRuns).not.toHaveBeenCalled();
   });
+  it.each(["technical_evidence", "performance_test"] as const)(
+    "returns usable, bounded lab estimates through %s",
+    async (name) => {
+      const h = setup();
+      h.context.role = "performance";
+      h.context.allowProviderChecks = true;
+      const row = savedLabRow();
+      const saved = JSON.parse(row.observationJson);
+      const url = row.url + "?token=private";
+      const source = {
+        ...row,
+        url,
+        observationJson: JSON.stringify({
+          ...saved,
+          requestedUrl: url,
+          returnedRequested: url,
+          finalUrl: url,
+          rawDetails: "PRIVATE",
+        }),
+      };
+      Object.assign(h.deps, {
+        technicalRuns: async () => [],
+        googleIndex: async () => [],
+        performance: async () => ({
+          configured: { pagespeed: true, crux: false },
+          requests: [source],
+        }),
+        performanceTest: async () => source,
+      });
+      const output = await runSpecialistTool(
+        name === "performance_test" ? { name, url, device: "mobile" } : { name },
+        h.context,
+        h.deps,
+      );
+      const data = JSON.parse(JSON.parse(output.evidence).content);
+      const sample = name === "performance_test" ? data : data.performance.requests[0];
+      const observation = JSON.parse(sample.observation);
+      expect(observation).toMatchObject({
+        source: "pagespeed_lighthouse",
+        device: "mobile",
+        finalUrl: row.url,
+        fetchTime: saved.fetchTime,
+        observedAt: saved.observedAt,
+        performanceScore: 58,
+        metrics: saved.metrics,
+        estimatedSavingsMs: {
+          "image-delivery-insight": { LCP: 5950 },
+          "render-blocking-insight": { FCP: 1800 },
+          "unused-javascript": { FCP: 800, LCP: 650 },
+        },
+        image: "milo-plan-workspace.png",
+      });
+      expect(new TextEncoder().encode(sample.observation).byteLength).toBeLessThanOrEqual(
+        name === "performance_test" ? 1500 : 600,
+      );
+      expect(sample.url).toBe(row.url);
+      expect(output.evidence).not.toContain("token=private");
+      expect(output.evidence).not.toContain("PRIVATE");
+    },
+  );
   it("runs consented Google checks as the owner with the durable operation as request identity", async () => {
     const h = setup();
     h.context.role = "seo";

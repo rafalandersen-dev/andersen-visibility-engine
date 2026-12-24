@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { readPerformanceObservation, performancePageLabel } from "./technical-performance-view";
 import { projectTeamRpc } from "./project-team-membership.server";
 import { readTeamProject, type TeamReadRpc } from "./project-team-read.server";
 import { TeamAdmissionBusyError } from "./project-team-admission";
@@ -119,6 +120,49 @@ const production: SpecialistToolDeps = {
     (await import("./technical-crawl.server")).stepTechnicalRun(user, raw),
   generate: async (...args) => (await import("./ai.functions")).generateContentCore(...args),
 };
+/** Preserve the per-row evidence budget while sharing only validated lab data. */
+function specialistPerformanceObservation(
+  row: Parameters<typeof readPerformanceObservation>[0] & { status: string; error: string | null },
+  limit: number,
+) {
+  if (row.source !== "pagespeed")
+    return row.observationJson ? clipUtf8(row.observationJson, limit) : null;
+  if (row.status !== "succeeded" || row.error) return null;
+  const evidence = readPerformanceObservation(row);
+  if (evidence?.source !== "pagespeed_lighthouse") return null;
+  const { findings, ...saved } = evidence;
+  const finalUrl = performancePageLabel(saved.finalUrl);
+  const legacy = {
+    ...saved,
+    requestedUrl: performancePageLabel(saved.requestedUrl),
+    returnedRequested: performancePageLabel(saved.returnedRequested),
+    finalUrl,
+  };
+  if (!findings.length) return clipUtf8(JSON.stringify(legacy), limit);
+  const summary = {
+    source: saved.source,
+    device: saved.device,
+    fetchTime: saved.fetchTime,
+    observedAt: saved.observedAt,
+    performanceScore: saved.performanceScore,
+    metrics: saved.metrics,
+  };
+  const actions = {
+    estimatedSavingsMs: Object.fromEntries(findings.map((f) => [f.id, f.metricSavings])),
+    image: findings.find((f) => f.image)?.image?.name,
+  };
+  const full = JSON.stringify({ ...legacy, ...actions });
+  if (new TextEncoder().encode(full).length <= limit) return full;
+  const compact = JSON.stringify({ ...summary, finalUrl, ...actions });
+  if (new TextEncoder().encode(compact).length <= limit) return compact;
+  // The enclosing evidence already has the requested page. Never truncate a redirected page's identity.
+  if (saved.finalUrl === saved.requestedUrl) {
+    const samePage = JSON.stringify({ ...summary, finalUrlSameAsRequest: true, ...actions });
+    if (new TextEncoder().encode(samePage).length <= limit) return samePage;
+  }
+  return JSON.stringify({ ...summary, findingsOmitted: true });
+}
+
 const newestFirst = <T extends { createdAt: string }>(rows: T[]) =>
   [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 /** Sums a daily provider count only when every day reported it; a missing day
@@ -480,11 +524,16 @@ DATA: ${serializeSpecialistContext({ locale: context.proposal.locale, userTask: 
             ? "google_search_console_url_inspection"
             : "pagespeed_lab_test",
         requestId: row.requestId,
-        url: row.url,
+        url: "source" in row ? performancePageLabel(row.url) : row.url,
         status: row.status,
         error: row.error,
         updatedAt: row.updatedAt,
-        observation: row.observationJson ? clipUtf8(row.observationJson, 1500) : null,
+        observation:
+          "source" in row
+            ? specialistPerformanceObservation(row, 1500)
+            : row.observationJson
+              ? clipUtf8(row.observationJson, 1500)
+              : null,
         usedOwnerAccountQuota: true,
         limitations:
           tool.name === "google_index_inspection"
@@ -537,14 +586,14 @@ DATA: ${serializeSpecialistContext({ locale: context.proposal.locale, userTask: 
             requests: newestFirst(performance.requests)
               .slice(0, 10)
               .map((row) => ({
-                url: row.url,
+                url: row.source === "pagespeed" ? performancePageLabel(row.url) : row.url,
                 source: row.source,
                 scope: row.scope,
                 device: row.device,
                 status: row.status,
                 error: row.error,
                 updatedAt: row.updatedAt,
-                observation: row.observationJson ? clipUtf8(row.observationJson, 600) : null,
+                observation: specialistPerformanceObservation(row, 600),
               })),
           },
           limitations:

@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
-import { useT } from "@/i18n";
+import { useAppLanguage, useT } from "@/i18n";
+import { pageSpeedFindingCopy } from "@/i18n/pagespeed-findings";
+import { SeoFixPrompt } from "./SeoFixPrompt";
 import { saveWorkspaceNow } from "@/lib/store";
 import type { Project } from "@/lib/types";
 import type { PerformanceQuery } from "@/lib/technical-performance-transport.server";
 import {
   performancePageInWebsite,
+  performancePageLabel,
   readPerformanceObservation,
 } from "@/lib/technical-performance-view";
 import {
@@ -21,6 +24,7 @@ export function TechnicalPerformancePanel({ project }: { project: Project }) {
   ) : null;
 }
 function Measurements({ owner, project }: { owner: string; project: Project }) {
+  const language = useAppLanguage();
   const t = useT(),
     mounted = useRef(true),
     lock = useRef(false);
@@ -211,6 +215,7 @@ function Measurements({ owner, project }: { owner: string; project: Project }) {
           <details key={row.requestId} className="rounded-lg border p-3">
             <summary className="cursor-pointer break-words">
               {t(`perf.${row.source}`)} · {t(`perf.status_${row.status}`)} · {row.url}
+              {row.source === "pagespeed" && ` · ${t(`perf.${row.device}`)} · ${row.createdAt}`}
             </summary>
             <dl className="mt-3 grid gap-3 text-sm md:grid-cols-2">
               {entry("requested", row.createdAt)}
@@ -258,9 +263,22 @@ function Measurements({ owner, project }: { owner: string; project: Project }) {
                     {entry("score", evidence.performanceScore)}
                     {entry("labTime", evidence.fetchTime)}
                     {entry("finalUrl", evidence.finalUrl)}
-                    {entry("lcp", evidence.metrics.lcpMs)}
-                    {entry("cls", evidence.metrics.cls)}
-                    {entry("tbt", evidence.metrics.totalBlockingTimeMs)}
+                    {entry(
+                      "lcp",
+                      evidence.metrics.lcpMs?.toLocaleString(language, {
+                        maximumFractionDigits: 0,
+                      }),
+                    )}
+                    {entry(
+                      "cls",
+                      evidence.metrics.cls?.toLocaleString(language, { maximumFractionDigits: 3 }),
+                    )}
+                    {entry(
+                      "tbt",
+                      evidence.metrics.totalBlockingTimeMs?.toLocaleString(language, {
+                        maximumFractionDigits: 0,
+                      }),
+                    )}
                     {(!evidence.identityMatches || evidence.runtimeFailed) && (
                       <div>{t("perf.labUnavailable")}</div>
                     )}
@@ -268,9 +286,87 @@ function Measurements({ owner, project }: { owner: string; project: Project }) {
                 )}
               </dl>
             )}
+            {row.status === "succeeded" &&
+              !row.error &&
+              evidence?.source === "pagespeed_lighthouse" &&
+              evidence.findings.length > 0 &&
+              evidence.finalUrl &&
+              evidence.fetchTime && (
+                <PageSpeedActions
+                  run={evidence}
+                  url={evidence.finalUrl}
+                  fetchTime={evidence.fetchTime}
+                />
+              )}
           </details>
         );
       })}
     </section>
+  );
+}
+
+type LabObservation = Extract<
+  NonNullable<ReturnType<typeof readPerformanceObservation>>,
+  { source: "pagespeed_lighthouse" }
+>;
+
+function PageSpeedActions({
+  run,
+  url,
+  fetchTime,
+}: {
+  run: LabObservation;
+  url: string;
+  fetchTime: string;
+}) {
+  const language = useAppLanguage();
+  const t = useT();
+  const copy = pageSpeedFindingCopy[language];
+  const page = performancePageLabel(url);
+  const bytes = new Intl.NumberFormat(language, {
+    style: "unit",
+    unit: "byte",
+    unitDisplay: "long",
+  });
+  return (
+    <div className="mt-4 space-y-3">
+      <p className="text-sm text-muted-foreground">{copy.metricNames}</p>
+      <ul className="space-y-3">
+        {run.findings.map((finding) => {
+          const advice = copy.advice[finding.id];
+          const savings = Object.entries(finding.metricSavings)
+            .map(([name, value]) => `${name} ${value} ms`)
+            .join(" · ");
+          const image = finding.image
+            ? `${copy.image}: ${finding.image.name} · ${bytes.format(finding.image.wastedBytes)}`
+            : null;
+          const prompt = [
+            copy.draft,
+            `${t("perf.pagespeed")} · ${t(`perf.${run.device}`)}`,
+            `${copy.measuredPage}: ${page}`,
+            `${t("perf.labTime")}: ${new Date(fetchTime).toISOString()}`,
+            `${t("perf.observed")}: ${new Date(run.observedAt).toISOString()}`,
+            copy.metricNames,
+            `${copy.estimate}: ${savings}`,
+            image,
+            advice,
+            copy.retest,
+          ]
+            .filter(Boolean)
+            .join("\n");
+          return (
+            <li key={finding.id} className="rounded-lg border p-3 text-sm">
+              <p className="font-medium">{advice}</p>
+              {image && <p className="mt-1 break-words">{image}</p>}
+              <p className="mt-1">
+                {copy.estimate}: {savings}
+              </p>
+              <p className="mt-1 text-muted-foreground">{copy.retest}</p>
+              <SeoFixPrompt language={language} prompt={prompt} />
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }
