@@ -118,7 +118,7 @@ function PublicAuditPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main lang={lang} className="min-h-screen bg-background text-foreground">
       <header className="border-b border-border bg-background/85 backdrop-blur">
         <div className="mx-auto max-w-5xl flex items-center justify-between px-6 py-4">
           <Link to="/" className="flex flex-col">

@@ -6,6 +6,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { HREFLANG_ROUTES, LOCALE_ROUTES, SITE_ORIGIN, localeHref } from "./locales";
 import { MARKETS } from "./markets";
 import { translate } from "@/i18n/translate";
+import { UI_LANGUAGE_CODES } from "@/i18n/ui-languages";
 import type { OnboardingLanguage } from "./types";
 
 /**
@@ -286,6 +287,19 @@ it("dates the guide by review only, without an invented author or publication da
   expect((data.author as { "@type": string })["@type"]).toBe("Organization");
   expect(data.mainEntityOfPage).toBe(`${SITE_ORIGIN}/blog/local-seo-guide`);
 });
+
+it.each(UI_LANGUAGE_CODES)(
+  "marks the public audit content with its selected language %s",
+  (locale) => {
+    state.locale = locale;
+    const [main] = parseFragment(render(Audit)).childNodes;
+    expect(main).toMatchObject({
+      tagName: "main",
+      attrs: expect.arrayContaining([{ name: "lang", value: locale }]),
+    });
+    expect(text(main)).toContain(translate(locale, "publicAudit.title"));
+  },
+);
 
 it("links the guide from the home footer as an English resource in every UI language", () => {
   for (const locale of ["en", "pl", "sv", "da"] as OnboardingLanguage[]) {
