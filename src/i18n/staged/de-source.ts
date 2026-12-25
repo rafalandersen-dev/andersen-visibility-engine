@@ -67,4 +67,5 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   // record. Covers the 120-key Google+Bing + native-review-binding English source.
   "native intake": "509f421f0153f618c42973ed2deb6ccbbc889ea9cb9566c31b3e741d72a9d8eb",
   "ChatGPT channel": "e119796bfa8d63e8f48a160500d0f204ff1596f965cc4583eef2ff1f3e323364",
+  Workspace: "2496ea496e3ed42dbc946c9b1268662aaefebb706befdff4d6e44d7b95fe8a18",
 };

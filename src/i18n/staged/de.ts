@@ -1,3 +1,4 @@
+import { stagedWorkspace } from "./workspace-fallback";
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
 import { stagedConfiguration } from "./configuration-consent-fallback";
 import { deConversation } from "./de-conversation";
@@ -158,6 +159,7 @@ export const DE_STAGED_BATCHES = [
   { name: "manual capture", copy: stagedManualCapture(), namespaces: ["manualCapture"] },
   { name: "native intake", copy: stagedNativeIntake(), namespaces: ["nativeIntake"] },
   stagedChatGptChannel,
+  stagedWorkspace,
 ] as const;
 export const DE_STAGED_CATALOG: Readonly<Record<string, string>> = Object.assign(
   {},

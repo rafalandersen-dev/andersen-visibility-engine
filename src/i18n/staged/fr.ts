@@ -1,3 +1,4 @@
+import { stagedWorkspace } from "./workspace-fallback";
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
 import { stagedConfiguration } from "./configuration-consent-fallback";
 import { frConversation } from "./fr-conversation";
@@ -242,6 +243,7 @@ export const FR_STAGED_BATCHES = [
     sourceHash: STAGED_NATIVE_INTAKE_SOURCE_HASH,
   },
   stagedChatGptChannel,
+  stagedWorkspace,
 ] as const;
 
 export const FR_STAGED_CATALOG: Readonly<Record<string, string>> = Object.freeze(
