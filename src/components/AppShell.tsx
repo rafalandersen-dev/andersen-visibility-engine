@@ -207,6 +207,8 @@ export function AppShell({
   const conversation = appearance === "conversation";
   const location = useRouterState({ select: (state) => state.location });
   const pathname = location.pathname;
+  const compactHeader =
+    pathname === "/app/editor" || (pathname === "/app/plan" && location.search.view !== "discover");
   const projects = useStore((state) => state.projects);
   const activeProjectId = useStore((state) => state.activeProjectId);
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0];
@@ -304,6 +306,14 @@ export function AppShell({
     void signOutFlow.start();
   }
 
+  const saveIndicator = (
+    <WorkspaceSaveStatusBar
+      status={saveStatus}
+      retrying={retrying}
+      onRetry={retryWorkspaceSave}
+      t={t}
+    />
+  );
   const sidebar = (
     <SidebarContent
       t={t}
@@ -357,12 +367,7 @@ export function AppShell({
       </Sheet>
 
       <main className="min-w-0 flex-1" data-workspace-tabs={!sharedProject || undefined}>
-        <WorkspaceSaveStatusBar
-          status={saveStatus}
-          retrying={retrying}
-          onRetry={retryWorkspaceSave}
-          t={t}
-        />
+        {saveStatus.kind !== "saved" && saveIndicator}
         <SignOutDialog
           state={signOutState}
           onStay={signOutFlow.stay}
@@ -383,9 +388,12 @@ export function AppShell({
           >
             <ListBullets size={21} />
           </button>
-          <span className="min-w-0 flex-1 truncate text-sm font-medium">
-            {projectContextName ?? activeProject?.name ?? t("appShell.workspace")}
-          </span>
+          <div className="workspace-project min-w-0 flex-1">
+            <div className="truncate text-sm font-medium">
+              {projectContextName ?? activeProject?.name ?? t("appShell.workspace")}
+            </div>
+            {saveStatus.kind === "saved" && saveIndicator}
+          </div>
           <Link
             to="/app/notifications"
             aria-label={t("notifications.title")}
@@ -416,6 +424,7 @@ export function AppShell({
         <header
           className="milo-page-header bg-background"
           data-today={pathname === "/app/today" || undefined}
+          data-compact={compactHeader || undefined}
         >
           <div
             className={
@@ -425,7 +434,7 @@ export function AppShell({
             }
           >
             <div className="min-w-0 max-w-full">
-              {eyebrow || (!conversation && pathname !== "/app/today") ? (
+              {eyebrow || (!conversation && !compactHeader && pathname !== "/app/today") ? (
                 <div className="text-xs font-medium text-muted-foreground break-words [overflow-wrap:anywhere]">
                   {eyebrow ?? activeProject?.name ?? t("appShell.workspace")}
                 </div>
@@ -440,7 +449,9 @@ export function AppShell({
                 {title}
               </h1>
               {description ? (
-                <p className="mt-2 max-w-2xl text-sm leading-6 text-muted-foreground">
+                <p
+                  className={`mt-2 max-w-2xl text-sm leading-6 text-muted-foreground ${compactHeader ? "max-sm:sr-only" : ""}`}
+                >
                   {description}
                 </p>
               ) : null}
@@ -689,7 +700,9 @@ function SidebarContent({
         <details>
           <summary>
             {isOwner ? <Crown size={18} /> : <Briefcase size={18} />}
-            <span className="truncate">{accountEmail ?? t("shell.account")}</span>
+            <span className="min-w-0 truncate" title={accountEmail}>
+              {accountEmail ?? t("shell.account")}
+            </span>
             <CaretDown className="ml-auto" size={14} />
           </summary>
           <div className="px-3 py-2 text-xs">

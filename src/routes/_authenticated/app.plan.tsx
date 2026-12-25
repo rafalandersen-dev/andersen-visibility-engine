@@ -761,11 +761,15 @@ function PlanPage() {
       description={view === "discover" ? t("planScreen.discoverySubtitle") : t("plan.subtitle")}
       actions={
         <>
-          <Button variant="outline" onClick={() => setView("discover")}>
-            <MagnifyingGlass size={17} /> {t("today.discover")}
+          <Button variant="outline" onClick={() => setView("discover")} title={t("today.discover")}>
+            <Binoculars size={17} />
+            <span className="max-sm:sr-only">{t("today.discover")}</span>
+            <span aria-hidden="true" className="sm:hidden">
+              {t("shell.nav.discover")}
+            </span>
           </Button>
-          <Button onClick={openManualForm}>
-            <Plus size={17} /> {t("plan.new")}
+          <Button onClick={openManualForm} title={t("plan.new")}>
+            <Plus size={17} /> <span className="max-sm:sr-only">{t("plan.new")}</span>
           </Button>
         </>
       }
@@ -796,7 +800,7 @@ function PlanPage() {
             </div>
           )}
           {showSampleBanner ? (
-            <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#e2e6eb] bg-[#f2f5f8] px-4 py-2.5">
+            <div className="plan-sample mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#e2e6eb] bg-[#f2f5f8] px-4 py-2.5">
               <p className="text-[11px] text-[#5f6672]">
                 {t("planScreen.sample.note", { label: t("planScreen.sample.label") })}
               </p>
