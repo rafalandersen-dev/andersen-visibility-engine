@@ -219,7 +219,9 @@
 }
 .milo-sidebar select option { background: white; color: #1d252c; }
 .milo-sidebar :is(svg,summary > svg), .workspace-tabs svg { flex-shrink: 0; }
-.workspace-primary, .workspace-links { display: grid; gap: 3px; }
+.workspace-primary, .workspace-links { display: grid; grid-template-columns:minmax(0,1fr); gap: 3px; }
+.workspace-links details { min-width:0; }
+.workspace-project [data-workspace-save="saved"] { padding:0; font-size:11px; line-height:1.35; overflow-wrap:anywhere; }
 .workspace-primary a, .workspace-links :is(a,summary), .workspace-tabs a {
   display: flex;
   align-items: center;
@@ -283,6 +285,15 @@
 .workspace-tabs { display:none; }
 .milo-page-header[data-today] > div { align-items:center; gap:12px; padding-block:22px 10px; }
 .milo-page-header[data-today] h1 { margin:0; font-size:36px; font-weight:700; letter-spacing:-.05em; }
+.milo-page-header[data-compact] > div { align-items:center; gap:10px; padding-block:22px 10px; }
+.milo-page-header[data-compact] h1 { margin:0; font-size:36px; letter-spacing:-.045em; }
+@media (max-width:639px) {
+  .milo-page-header[data-compact] > div { padding:14px 16px 4px; }
+  .milo-page-header[data-compact] h1 { font-size:29px; }
+  .milo-page-header[data-compact] button { min-width:44px; min-height:44px; border-radius:14px; padding-inline:10px; }
+  .plan-sample { display:grid; grid-template-columns:minmax(0,1fr) minmax(auto,42%); gap:8px; padding:6px 10px; margin-top:8px; }
+  .plan-sample button { white-space:normal; height:auto; min-height:40px; padding:5px 8px; font-size:12px; }
+}
 .workspace-segments {
   display:flex;
   align-items:stretch;
