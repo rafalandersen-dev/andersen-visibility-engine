@@ -15,6 +15,11 @@ const project = (over: Partial<Project> = {}): Project =>
     businessName: "Biz",
     websiteUrl: "https://site.com",
     publishMode: "manualLive",
+    publishEndpoint: "https://site.com/draft",
+    livePublishEndpoint: "https://site.com/live",
+    publishSecretSet: true,
+    wordpress: { siteUrl: "https://site.com", username: "editor", applicationPasswordSet: true },
+    shopify: { shopDomain: "site.myshopify.com", defaultBlogId: "blog", adminAccessTokenSet: true },
     ...over,
   }) as Project;
 
@@ -35,6 +40,18 @@ describe("publishReadiness — mirrors the fire-time contract", () => {
     expect(publishReadiness(a, project(), [a])).toEqual({ ready: true, reasons: [] });
   });
 
+  it.each([
+    { publishSecretSet: false },
+    { publishEndpoint: " " },
+    { livePublishEndpoint: "" },
+    { connectorType: "wordpress", wordpress: undefined },
+    { connectorType: "shopify", shopify: undefined },
+  ] as Partial<Project>[])("rejects incomplete scheduled publishing setup %j", (missing) => {
+    const a = asset();
+    const result = publishReadiness(a, project(missing), [a]);
+    expect(result.ready).toBe(false);
+    expect(result.reasons.join(" ")).toMatch(/Project Setup/);
+  });
   it("Exported also counts as approved (fire-time accepts both)", () => {
     const a = asset({ status: "Exported" });
     expect(publishReadiness(a, project(), [a]).ready).toBe(true);

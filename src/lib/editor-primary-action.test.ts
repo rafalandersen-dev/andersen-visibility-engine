@@ -22,6 +22,8 @@ describe("editor approval result scope", () => {
 
   it.each([
     { asset: { ...checked.asset, markdown: "Updated article" } },
+    { asset: { ...checked.asset, publishSlug: "new-destination" } },
+    { asset: { ...checked.asset, wordpressPostId: 456 } },
     { asset: { ...checked.asset, id: "another-article" } },
     { project: { ...checked.project, publishEndpoint: "https://example.com/new-destination" } },
     { paths: ["/", "/new-page"] },

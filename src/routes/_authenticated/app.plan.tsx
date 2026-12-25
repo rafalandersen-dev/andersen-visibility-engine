@@ -1,35 +1,22 @@
+import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
 import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
 import { isAuditOpportunity, savedAuditAction } from "@/lib/public-audit-handoff";
 import { TechnicalEvidencePanel } from "@/components/TechnicalEvidencePanel";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { z } from "zod";
-import {
-  addDays,
-  addMonths,
-  eachDayOfInterval,
-  endOfMonth,
-  endOfWeek,
-  format,
-  isSameDay,
-  isSameMonth,
-  startOfMonth,
-  startOfWeek,
-  subDays,
-  subMonths,
-} from "date-fns";
+import { addDays, format } from "date-fns";
+import { CalendarView } from "@/components/WorkspaceCalendar";
+import { calendarDate, calendarKey, isOnCalendar, scheduleTime } from "@/lib/workspace-schedule";
 import {
   Archive,
   Binoculars,
   ArrowLeft,
   ArrowRight,
   CalendarBlank,
-  CaretLeft,
-  CaretRight,
   ChartLineUp,
   Check,
   CheckCircle,
-  Clock,
   DotsThree,
   FileText,
   Funnel,
@@ -40,7 +27,6 @@ import {
   Plus,
   Sparkle,
   UserCircle,
-  Warning,
   X,
 } from "@phosphor-icons/react";
 import { AppShell } from "@/components/AppShell";
@@ -66,7 +52,6 @@ import {
   getState,
   getWorkspaceSaveContext,
   hasUnsavedWorkspaceChanges,
-  reloadWorkspaceForUser,
   restoreOpportunity,
   saveWorkspaceNow,
   transitionOpportunity,
@@ -114,7 +99,7 @@ import {
   PIPELINE_STAGES,
   type PipelineStage,
 } from "@/lib/pipeline";
-import { formatDateTimeLocal, formatTimeLocal, parseDateTimeLocalInput } from "@/lib/format";
+import { formatDateTimeLocal } from "@/lib/format";
 import { formatPlanningDate as formatDate } from "@/lib/planning-date";
 import { StageChip } from "@/components/StageChip";
 import { OrphanLane } from "@/components/OrphanLane";
@@ -131,6 +116,11 @@ const searchSchema = z.object({
   scale: z.enum(["day", "week", "month"]).optional().catch("week"),
   selected: z.string().optional(),
   scheduleAsset: z.string().optional(),
+  day: z
+    .string()
+    .refine((value) => !!calendarDate(value))
+    .optional()
+    .catch(undefined),
   q: z.string().optional(),
 });
 
@@ -151,7 +141,7 @@ export const Route = createFileRoute("/_authenticated/app/plan")({
 
 type PlanView = "discover" | "list" | "board" | "calendar";
 type CalendarScale = "day" | "week" | "month";
-type OpportunityView = ReturnType<typeof opportunityView> & {
+export type OpportunityView = ReturnType<typeof opportunityView> & {
   /** Derived pipeline stage — the one vocabulary shared with every other surface. */
   pipeline: PipelineStage;
   /** Resolved go-live time, shown beside an armed chip. */
@@ -325,13 +315,7 @@ function PlanPage() {
   // here as an upcoming go-live (nor double with its ghost).
   // A scheduled UPDATE of a live article stays "live" in the pipeline (live
   // precedence is unchanged) but is still a real go-live date, so it joins here.
-  const goLives = useMemo(
-    () =>
-      content.filter(
-        (asset) => pipelineStage({ asset }) === "armed" || Boolean(scheduledUpdateAt(asset)),
-      ),
-    [content],
-  );
+  const goLives = useMemo(() => content.filter(isOnCalendar), [content]);
 
   // Drafts whose opportunity was deleted (deletedAt filters it out of
   // rawOpportunities) or never existed. They still publish, so they get a lane.
@@ -353,7 +337,12 @@ function PlanPage() {
   const ghostTargets = useMemo(
     () =>
       opportunities
-        .filter((opportunity) => opportunity.dueAt && GHOST_STAGES.includes(opportunity.pipeline))
+        .filter(
+          (opportunity) =>
+            opportunity.dueAt &&
+            GHOST_STAGES.includes(opportunity.pipeline) &&
+            assetsByOpportunity.get(opportunity.id)?.scheduledPublishStatus !== "review_required",
+        )
         .map((opportunity) => ({
           id: opportunity.id,
           title: opportunity.title,
@@ -388,75 +377,130 @@ function PlanPage() {
     [publishRisks],
   );
 
-  // A calendar drop never mutates directly — it opens this intent in a dialog.
-  // Ready → confirm arms the REAL go-live (same queue as the editor's control).
-  // Not ready → the dialog says exactly why and offers target-only.
   const [dropIntent, setDropIntent] = useState<{
     date: Date;
     opportunity?: OpportunityView;
     asset?: ContentAsset;
-    /** True when an armed go-live chip was dragged (move, not first arm). */
     reschedule: boolean;
     readiness: PublishReadiness;
+    epoch: number;
+    actor: string;
+    project: Project;
+    task?: Opportunity;
   } | null>(null);
   const [dropTime, setDropTime] = useState("");
   const [arming, setArming] = useState(false);
-
-  useEffect(() => {
-    if (!search.scheduleAsset || !hydrated) return;
-    const asset = content.find((item) => item.id === search.scheduleAsset);
-    if (asset && pipelineStage({ asset }) === "armed" && asset.scheduledPublishAt) {
-      const date = new Date(asset.scheduledPublishAt);
-      setDropTime(
-        defaultGoLiveLocal(date, new Date(), {
-          hours: date.getHours(),
-          minutes: date.getMinutes(),
-        }) ?? "",
-      );
-      setDropIntent({
-        date,
-        asset,
-        reschedule: true,
-        readiness: publishReadiness(asset, project, content),
-      });
-    }
-    navigate({ to: "/app/plan", search: { ...search, scheduleAsset: undefined }, replace: true });
-  }, [search.scheduleAsset, hydrated]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  function onCalendarDrop(event: React.DragEvent, date: Date) {
-    const assetId = event.dataTransfer.getData("text/asset-id");
-    if (assetId) {
-      const asset = content.find((item) => item.id === assetId);
-      if (!asset) return;
-      // A reschedule keeps the article's original time-of-day on the new date.
-      const previous = asset.scheduledPublishAt ? new Date(asset.scheduledPublishAt) : null;
-      setDropTime(
-        defaultGoLiveLocal(
-          date,
-          new Date(),
-          previous ? { hours: previous.getHours(), minutes: previous.getMinutes() } : undefined,
-        ) ?? "",
-      );
-      setDropIntent({
-        date,
-        asset,
-        reschedule: true,
-        readiness: publishReadiness(asset, project, content),
-      });
+  const armLock = useRef(false);
+  const { stale, refresh } = useScheduleRefresh();
+  function showDay(date: Date, next: CalendarScale = scale) {
+    navigate({
+      to: "/app/plan",
+      search: {
+        ...search,
+        view: "calendar",
+        scale: next,
+        day: calendarKey(date),
+        scheduleAsset: undefined,
+      },
+      replace: true,
+    });
+  }
+  function openCalendarAsset(id: string, date: Date) {
+    navigate({
+      to: "/app/editor",
+      search: {
+        id,
+        returnDay: calendarKey(date),
+        returnScale: scale,
+        panel:
+          content.find((a) => a.id === id)?.scheduledPublishStatus === "review_required"
+            ? "review"
+            : "publish",
+      },
+    });
+  }
+  function prepare(date: Date, asset?: ContentAsset, opportunity?: OpportunityView) {
+    if (stale) {
+      toast.info(t("flow.refresh"));
       return;
     }
-    const opportunityId = event.dataTransfer.getData("text/opportunity-id");
-    const opportunity = opportunities.find((item) => item.id === opportunityId);
-    if (!opportunity) return;
-    const linked = assetsByOpportunity.get(opportunity.id);
-    setDropTime(defaultGoLiveLocal(date) ?? "");
+    if (
+      !hydrated ||
+      !userId ||
+      userId !== user?.id ||
+      !project ||
+      project.id !== activeProjectId ||
+      armLock.current
+    )
+      return;
+    const reschedule = !opportunity;
+    if (reschedule && (!asset || !isOnCalendar(asset))) return;
+    if (
+      opportunity &&
+      (!GHOST_STAGES.includes(opportunity.pipeline) ||
+        asset?.scheduledPublishStatus === "review_required")
+    )
+      return;
+    const previous =
+      reschedule && asset?.scheduledPublishAt ? new Date(asset.scheduledPublishAt) : undefined;
+    setDropTime(
+      defaultGoLiveLocal(
+        date,
+        new Date(),
+        previous ? { hours: previous.getHours(), minutes: previous.getMinutes() } : undefined,
+      ) ?? calendarKey(date) + "T09:00",
+    );
     setDropIntent({
       date,
+      asset,
       opportunity,
-      asset: linked,
-      reschedule: false,
-      readiness: publishReadiness(linked, project, content),
+      reschedule,
+      readiness: publishReadiness(asset, project, content),
+      actor: userId,
+      epoch: getWorkspaceSaveContext().epoch,
+      project,
+      task: rawOpportunities.find((x) => x.id === opportunity?.id),
     });
+  }
+  function prepareTarget(item: OpportunityView, date: Date) {
+    prepare(date, assetsByOpportunity.get(item.id), item);
+  }
+  useEffect(() => {
+    if (!search.scheduleAsset || !hydrated || !userId || user?.id !== userId) return;
+    const asset = goLives.find((a) => a.id === search.scheduleAsset);
+    if (asset?.scheduledPublishAt && Number.isFinite(Date.parse(asset.scheduledPublishAt))) {
+      const date = new Date(asset.scheduledPublishAt);
+      prepare(date, asset);
+      showDay(date);
+    } else {
+      toast.error(t("flow.changed"));
+      navigate({ to: "/app/plan", search: { ...search, scheduleAsset: undefined }, replace: true });
+    }
+  }, [search.scheduleAsset, hydrated, userId, user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  function onCalendarDrop(event: React.DragEvent, date: Date) {
+    const id = event.dataTransfer.getData("text/asset-id");
+    if (id)
+      return prepare(
+        date,
+        goLives.find((asset) => asset.id === id),
+      );
+    const taskId = event.dataTransfer.getData("text/opportunity-id");
+    const item = opportunities.find((o) => o.id === taskId);
+    if (item) prepareTarget(item, date);
+  }
+  function currentIntent() {
+    const state = getState();
+    return (
+      !!dropIntent &&
+      state.hydrated &&
+      state.userId === dropIntent.actor &&
+      user?.id === dropIntent.actor &&
+      getWorkspaceSaveContext().epoch === dropIntent.epoch &&
+      state.activeProjectId === dropIntent.project.id &&
+      state.projects.includes(dropIntent.project) &&
+      (!dropIntent.asset || state.content.includes(dropIntent.asset))
+    );
   }
 
   /** The pre-dialog behavior, unchanged: a dropped date is a work TARGET. */
@@ -473,12 +517,21 @@ function PlanPage() {
   }
 
   function setTargetOnly() {
-    if (!dropIntent?.opportunity) return;
+    const date = calendarDate(dropTime.split("T")[0]);
+    if (!dropIntent?.opportunity || !date || armLock.current) return;
+    if (
+      !currentIntent() ||
+      !dropIntent.task ||
+      !getState().opportunities.includes(dropIntent.task)
+    ) {
+      toast.error(t("flow.changed"));
+      setDropIntent(null);
+      return;
+    }
     try {
-      applyTarget(dropIntent.opportunity, dropIntent.date);
-      toast.success(
-        t("planScreen.target.set", { date: formatDate(dropIntent.date, locale, false) }),
-      );
+      applyTarget(dropIntent.opportunity, date);
+      showDay(date);
+      toast.success(t("planScreen.target.set", { date: formatDate(date, locale, false) }));
       setDropIntent(null);
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("planScreen.target.failed"));
@@ -486,18 +539,46 @@ function PlanPage() {
   }
 
   async function armGoLive() {
-    if (!dropIntent?.asset || !dropTime) return;
-    const instant = parseDateTimeLocalInput(dropTime);
-    if (!instant) return;
+    if (!dropIntent?.asset || armLock.current || stale) return;
+    const { asset, opportunity, project, actor, task, reschedule } = dropIntent;
+    const check = () => {
+      const { instant, error } = scheduleTime(dropTime);
+      if (!instant) throw new Error(t("flow." + error));
+      if (
+        !currentIntent() ||
+        isOnCalendar(asset) !== reschedule ||
+        asset.scheduledPublishStatus === "review_required" ||
+        !publishReadiness(
+          asset,
+          project,
+          getState().content.filter((a) => a.projectId === project.id),
+        ).ready
+      )
+        throw new Error(t("flow.changed"));
+      return instant;
+    };
+    armLock.current = true;
     setArming(true);
     try {
-      // Persist the target FIRST: scheduleContentPublishFn writes its mirror into
-      // the server-side workspace blob, so a debounced save of a stale local blob
-      // afterwards would erase the mirror. Flush, then arm, then reload.
-      if (!dropIntent.reschedule && dropIntent.opportunity) {
-        applyTarget(dropIntent.opportunity, dropIntent.date);
-        await saveWorkspaceNow();
+      const proposed = check();
+      if (opportunity) {
+        if (!task || !getState().opportunities.includes(task)) throw new Error(t("flow.changed"));
+        applyTarget(opportunity, proposed);
       }
+      // Flush before scheduling so the outstanding workspace write cannot overwrite the queue mirror.
+      const savedTarget =
+        opportunity && getState().opportunities.find((o) => o.id === opportunity.id);
+      if (hasUnsavedWorkspaceChanges()) await saveWorkspaceNow();
+      if (
+        hasUnsavedWorkspaceChanges() ||
+        (opportunity &&
+          (!savedTarget ||
+            !getState().opportunities.includes(savedTarget) ||
+            savedTarget.dueAt !== calendarKey(proposed)))
+      )
+        throw new Error(t("flow.changed"));
+      const instant = check();
+      if (+instant !== +proposed) throw new Error(t("flow.changed"));
       await scheduleContentPublishFn({
         data: {
           assetId: dropIntent.asset.id,
@@ -505,15 +586,25 @@ function PlanPage() {
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
       });
-      const uid = getState().userId;
-      if (uid) await reloadWorkspaceForUser(uid);
+      const sameView = currentIntent();
+      setDropIntent(null);
+      if (sameView) showDay(instant);
+      if (!(await refresh()) || !sameView) return;
+      if (getState().userId !== actor || getState().activeProjectId !== project.id) return;
       toast.success(
         t(dropIntent.reschedule ? "planScreen.publication.moved" : "planScreen.publication.armed", {
           date: formatDateTimeLocal(instant.toISOString(), locale),
         }),
       );
-      setDropIntent(null);
     } catch (error) {
+      // The target may already be durable even if arming was refused. Reopen against the latest state.
+      if (opportunity && task && !getState().opportunities.includes(task)) {
+        setDropIntent(null);
+        if (getState().activeProjectId === project.id && getState().userId === actor) {
+          const day = calendarDate(dropTime.slice(0, 10));
+          if (day) showDay(day);
+        }
+      }
       toast.error(
         error instanceof Error && error.message === "publication_approval_required"
           ? t("approval.needed")
@@ -524,6 +615,7 @@ function PlanPage() {
               : t("planScreen.publication.failed"),
       );
     } finally {
+      armLock.current = false;
       setArming(false);
     }
   }
@@ -543,7 +635,7 @@ function PlanPage() {
     showArchived,
   );
   const view = search.view ?? "list";
-  const scale = search.scale ?? "week";
+  const scale: CalendarScale = search.scale ?? "week";
 
   // A rewrite of a live-but-draftless page can only be offered where updating in
   // place is inherently safe: manual publishing or a custom endpoint, where the
@@ -559,7 +651,7 @@ function PlanPage() {
   function setView(next: PlanView) {
     navigate({
       to: "/app/plan",
-      search: { view: next, scale, selected: undefined },
+      search: { view: next, scale, day: search.day, selected: undefined },
       replace: true,
     });
   }
@@ -567,7 +659,7 @@ function PlanPage() {
   function selectOpportunity(id?: string) {
     navigate({
       to: "/app/plan",
-      search: { view, scale, selected: id },
+      search: { view, scale, day: search.day, selected: id },
       replace: true,
     });
   }
@@ -605,7 +697,17 @@ function PlanPage() {
       case "armed":
       case "sent":
       case "needs_fixing":
-        if (asset) navigate({ to: "/app/editor", search: { id: asset.id } });
+        if (asset && view === "calendar")
+          navigate({
+            to: "/app/editor",
+            search: {
+              id: asset.id,
+              returnDay: calendarKey(calendarDate(search.day) ?? new Date()),
+              returnScale: scale,
+              panel: opportunity.pipeline === "writing" ? "write" : "review",
+            },
+          });
+        else if (asset) navigate({ to: "/app/editor", search: { id: asset.id } });
         else selectOpportunity(opportunity.id);
         return;
       case "live":
@@ -685,6 +787,14 @@ function PlanPage() {
             onQuery={setQuery}
             onToggleArchived={() => setShowArchived((value) => !value)}
           />
+          {stale && (
+            <div role="alert" className="article-proof">
+              <p>{t("flow.refresh")}</p>
+              <button className="flow-link" disabled={arming} onClick={() => void refresh()}>
+                {t("common.retry")}
+              </button>
+            </div>
+          )}
           {showSampleBanner ? (
             <div className="mx-3 mt-3 flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#e2e6eb] bg-[#f2f5f8] px-4 py-2.5">
               <p className="text-[11px] text-[#5f6672]">
@@ -758,24 +868,19 @@ function PlanPage() {
             <CalendarView
               opportunities={opportunities}
               goLives={goLives}
+              held={content.filter((a) => a.scheduledPublishStatus === "review_required")}
               scale={scale}
+              day={search.day}
               selectedId={selected?.id}
               riskOpportunityIds={riskOpportunityIds}
               riskAssetIds={riskAssetIds}
-              onScale={(next) =>
-                navigate({
-                  to: "/app/plan",
-                  search: { view: "calendar", scale: next, selected: search.selected },
-                  replace: true,
-                })
-              }
+              onDate={showDay}
               onSelect={selectOpportunity}
               onPrimaryAction={onPrimaryAction}
-              onOpenAsset={(assetId) => navigate({ to: "/app/editor", search: { id: assetId } })}
+              onOpenAsset={openCalendarAsset}
               onDrop={onCalendarDrop}
-              onReschedule={(id) =>
-                navigate({ to: "/app/plan", search: { view: "calendar", scheduleAsset: id } })
-              }
+              onReschedule={(asset, date) => prepare(date, asset)}
+              onTarget={prepareTarget}
             />
           ) : (
             <BoardView
@@ -815,7 +920,11 @@ function PlanPage() {
       />
 
       <ScheduleDropDialog
-        intent={dropIntent}
+        intent={
+          dropIntent?.project.id === activeProjectId && dropIntent?.actor === userId && hydrated
+            ? dropIntent
+            : null
+        }
         time={dropTime}
         arming={arming}
         onTime={setDropTime}
@@ -823,7 +932,17 @@ function PlanPage() {
         onTargetOnly={setTargetOnly}
         onOpenEditor={(assetId) => {
           setDropIntent(null);
-          navigate({ to: "/app/editor", search: { id: assetId } });
+          navigate({
+            to: "/app/editor",
+            search: {
+              id: assetId,
+              returnDay: calendarKey(
+                calendarDate(dropTime.split("T")[0]) ?? dropIntent?.date ?? new Date(),
+              ),
+              returnScale: scale,
+              panel: "review",
+            },
+          });
         }}
         onClose={() => (!arming ? setDropIntent(null) : undefined)}
       />
@@ -831,14 +950,6 @@ function PlanPage() {
   );
 }
 
-/**
- * The calendar drop dialog. A drop is inert until confirmed here: a READY
- * article arms the real go-live queue at the picked time (default 09:00 local);
- * a NOT-ready one is told exactly why — the same reasons the fire-time gate
- * would refuse it for — and can only take a soft target. Moving an armed chip
- * reschedules it; if its asset regressed after arming, the warning says the
- * publish will fail unless fixed (the server enforces this regardless).
- */
 function ScheduleDropDialog({
   intent,
   time,
@@ -869,15 +980,14 @@ function ScheduleDropDialog({
   if (!intent) return null;
   const { readiness, reschedule } = intent;
   const title = intent.asset?.title ?? intent.opportunity?.title ?? "";
-  const day = formatDate(intent.date, locale);
-  const validTime = Boolean(parseDateTimeLocalInput(time));
-  const invalidTime = time !== "" && !validTime;
-  // A cleared field is editable; only an actually exhausted day has no slot.
-  const dayUnavailable = time === "" && defaultGoLiveLocal(intent.date) === null;
-  const canArm = Boolean(intent.asset) && validTime && (readiness.ready || reschedule);
+  const [dateKey, clock] = time.split("T");
+  const target = calendarDate(dateKey);
+  const day = target ? formatDate(target, locale) : "—";
+  const { instant, error } = scheduleTime(time);
+  const canArm = Boolean(intent.asset && readiness.ready && instant);
   return (
     <Dialog open onOpenChange={(open) => (!open ? onClose() : undefined)}>
-      <DialogContent className="max-w-md">
+      <DialogContent className="max-w-md max-h-[90dvh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
             {reschedule
@@ -898,41 +1008,52 @@ function ScheduleDropDialog({
             {readiness.reasons.map((reason) => (
               <li key={reason}>• {reason}</li>
             ))}
-            {reschedule ? <li className="font-medium">{t("calsched.rescheduleWarn")}</li> : null}
           </ul>
         ) : null}
 
-        {(readiness.ready || reschedule) && intent.asset ? (
-          dayUnavailable ? (
-            <p className="text-xs text-amber-700">{t("calsched.pastDay")}</p>
-          ) : (
+        <div className="flow-times">
+          {reschedule && intent.asset?.scheduledPublishAt && (
+            <p>
+              {t("flow.current")} · {formatDateTimeLocal(intent.asset.scheduledPublishAt, locale)}
+            </p>
+          )}
+          {(!reschedule || readiness.ready) && (
             <div>
-              <Label htmlFor="calendar-go-live-time" className="text-xs text-muted-foreground">
-                {t("calsched.timeLabel")}
-              </Label>
+              <Label htmlFor="plan-date">{t("flow.date")}</Label>
               <Input
-                id="calendar-go-live-time"
-                type="datetime-local"
-                aria-invalid={invalidTime}
-                aria-describedby={invalidTime ? "calendar-go-live-error" : undefined}
-                className="mt-1 h-9 w-60 text-sm"
-                value={time}
-                onChange={(event) => onTime(event.target.value)}
+                id="plan-date"
+                type="date"
+                disabled={arming}
+                value={dateKey}
+                onChange={(e) => onTime(e.target.value + "T" + (clock ?? ""))}
               />
-              {invalidTime ? (
-                <p
-                  id="calendar-go-live-error"
-                  role="alert"
-                  className="mt-1 text-xs text-destructive"
-                >
-                  {t("weekly.invalidTime")}
-                </p>
-              ) : null}
             </div>
-          )
-        ) : null}
-
-        <DialogFooter className="gap-2">
+          )}
+          {readiness.ready && intent.asset && (
+            <>
+              <div>
+                <Label htmlFor="plan-time">{t("calsched.timeLabel")}</Label>
+                <Input
+                  id="plan-time"
+                  type="time"
+                  value={clock ?? ""}
+                  disabled={arming}
+                  aria-invalid={!!error}
+                  aria-describedby="plan-error"
+                  onChange={(e) => onTime(dateKey + "T" + e.target.value)}
+                />
+              </div>
+              <p>
+                {t("workspace.deviceTime")} · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+              </p>
+              <p id="plan-error" role="status" className={error ? "text-destructive" : ""}>
+                {error ? t("flow." + error) : t("flow.serverCheck")}
+              </p>
+            </>
+          )}
+          {!reschedule && <p>{t("flow.only")}</p>}
+        </div>
+        <DialogFooter className="gap-2 sm:flex-wrap">
           <Button variant="ghost" onClick={onClose} disabled={arming}>
             {t("calsched.cancel")}
           </Button>
@@ -945,14 +1066,16 @@ function ScheduleDropDialog({
             <Button
               variant={readiness.ready ? "outline" : "default"}
               onClick={onTargetOnly}
-              disabled={arming}
+              disabled={arming || !target}
             >
               {readiness.ready
                 ? t("calsched.targetOnly")
-                : t("calsched.setTarget", { date: formatDate(intent.date, locale, false) })}
+                : t("calsched.setTarget", {
+                    date: target ? formatDate(target, locale, false) : day,
+                  })}
             </Button>
           ) : null}
-          {(readiness.ready || reschedule) && intent.asset ? (
+          {readiness.ready && intent.asset ? (
             <Button onClick={onArm} disabled={!canArm || arming}>
               {arming ? "…" : reschedule ? t("calsched.move") : t("calsched.arm")}
             </Button>
@@ -1341,8 +1464,8 @@ function PlanToolbar({
 }) {
   const t = useT();
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#e2e6eb] bg-[#fafbfc] px-5 py-3 md:px-9">
-      <div className="flex items-center gap-1">
+    <div className="plan-toolbar flow-line">
+      <div className="flow-switch">
         <ViewTab
           active={view === "list"}
           icon={ListBullets}
@@ -1366,11 +1489,11 @@ function PlanToolbar({
         <button
           type="button"
           onClick={onToggleArchived}
-          className={`flex h-10 items-center gap-2 rounded-md border px-3 text-sm ${showArchived ? "border-[#076ee5] bg-[#f4ead4] text-[#765719]" : "border-[#e2e6eb] bg-[#ffffff] text-[#667181]"}`}
+          className={`flex min-h-10 items-center gap-2 rounded-md border px-3 text-sm ${showArchived ? "border-[#076ee5] bg-[#f4ead4] text-[#765719]" : "border-[#e2e6eb] bg-[#ffffff] text-[#667181]"}`}
         >
           <Archive size={15} /> {showArchived ? t("plan.active") : t("plan.archived")}
         </button>
-        <label className="flex h-10 w-[260px] max-w-[55vw] items-center gap-2 rounded-md border border-[#e2e6eb] bg-white px-3 text-[#6f7985]">
+        <label className="flex h-10 w-[235px] min-w-0 flex-1 sm:flex-auto items-center gap-2 rounded-md border border-[#e2e6eb] bg-white px-3 text-[#6f7985]">
           <MagnifyingGlass size={15} />
           <input
             value={query}
@@ -1397,12 +1520,7 @@ function ViewTab({
   onClick: () => void;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={active}
-      className={`flex h-10 items-center gap-2 rounded-md border px-3 text-sm transition ${active ? "border-[#e2e6eb] bg-white text-[#202221] shadow-sm" : "border-transparent text-[#667181] hover:bg-white/60"}`}
-    >
+    <button type="button" onClick={onClick} aria-pressed={active}>
       <Icon size={15} /> {label}
     </button>
   );
@@ -1886,414 +2004,6 @@ function ArchivedView({
           </div>
         ) : null}
       </div>
-    </div>
-  );
-}
-
-function CalendarView({
-  opportunities,
-  goLives,
-  scale,
-  selectedId,
-  riskOpportunityIds,
-  riskAssetIds,
-  onScale,
-  onSelect,
-  onPrimaryAction,
-  onOpenAsset,
-  onDrop,
-  onReschedule,
-}: {
-  opportunities: OpportunityView[];
-  /** Armed assets, keyed on the asset — the real go-live layer, incl. orphans. */
-  goLives: ContentAsset[];
-  scale: CalendarScale;
-  selectedId?: string;
-  /** Dated within 7 days but NOT ready — drives the amber/red chip badges. */
-  riskOpportunityIds: Set<string>;
-  riskAssetIds: Set<string>;
-  onScale: (scale: CalendarScale) => void;
-  onSelect: (id?: string) => void;
-  onPrimaryAction: (opportunity: OpportunityView) => void;
-  onOpenAsset: (assetId: string) => void;
-  /** Owned by PlanPage: opens the schedule dialog (arm / target / reschedule). */
-  onDrop: (event: React.DragEvent, date: Date) => void;
-  onReschedule: (id: string) => void;
-}) {
-  const t = useT();
-  const locale = useAppLanguage();
-  const today = new Date();
-  const initial = today.getDay() === 0 ? addDays(today, 1) : today;
-  const [anchor, setAnchor] = useState(initial);
-  // Two layers. Ghosts are dueAt TARGETS in a pre-armed stage. Restricting to
-  // those stages (rather than merely "not armed") is deliberate: a live, sent or
-  // needs_fixing opportunity can carry a stale dueAt, and rendering it as a dashed
-  // "Target — not scheduled" would mislabel already-done work as unscheduled — and
-  // would put a live_missing card's rewrite affordance on the calendar, outside
-  // the board's connector gate.
-  const ghosts = opportunities.filter(
-    (opportunity) => opportunity.dueAt && GHOST_STAGES.includes(opportunity.pipeline),
-  );
-  const unscheduled = opportunities.filter(
-    (opportunity) => !opportunity.dueAt && opportunity.pipeline === "queued",
-  );
-
-  function move(direction: -1 | 1) {
-    if (scale === "month")
-      setAnchor((date) => (direction < 0 ? subMonths(date, 1) : addMonths(date, 1)));
-    else
-      setAnchor((date) =>
-        direction < 0
-          ? subDays(date, scale === "week" ? 7 : 1)
-          : addDays(date, scale === "week" ? 7 : 1),
-      );
-  }
-
-  // Dropping a card on a day opens PlanPage's schedule dialog: a READY article
-  // can arm its real go-live there (default 09:00 local); anything else sets a
-  // target with the reasons it can't publish spelled out. Nothing mutates on the
-  // drop itself.
-  function retargetOn(event: React.DragEvent, date: Date) {
-    event.preventDefault();
-    onDrop(event, date);
-  }
-
-  const weekStart = startOfWeek(anchor, { weekStartsOn: 1 });
-  const dayDates =
-    scale === "day"
-      ? [anchor]
-      : eachDayOfInterval({ start: weekStart, end: addDays(weekStart, 6) });
-  const monthStart = startOfWeek(startOfMonth(anchor), { weekStartsOn: 1 });
-  const monthEnd = endOfWeek(endOfMonth(anchor), { weekStartsOn: 1 });
-  const monthDates = eachDayOfInterval({ start: monthStart, end: monthEnd });
-  const nextPublication = [...goLives].sort((a, b) =>
-    (a.scheduledPublishAt ?? "").localeCompare(b.scheduledPublishAt ?? ""),
-  )[0];
-  const heading =
-    scale === "week"
-      ? `${new Intl.DateTimeFormat(locale, { day: "numeric", ...(isSameMonth(weekStart, addDays(weekStart, 6)) ? {} : { month: "short" as const }) }).format(weekStart)}–${new Intl.DateTimeFormat(locale, { day: "numeric", month: "long", year: "numeric" }).format(addDays(weekStart, 6))}`
-      : new Intl.DateTimeFormat(
-          locale,
-          scale === "month"
-            ? { month: "long", year: "numeric" }
-            : { day: "numeric", month: "long", year: "numeric" },
-        ).format(anchor);
-
-  return (
-    <div
-      className={`relative grid min-h-[calc(100vh-156px)] gap-4 p-5 md:p-8 ${unscheduled.length ? "xl:grid-cols-[minmax(0,1fr)_230px]" : "grid-cols-1"} ${selectedId ? "xl:pr-[388px]" : ""}`}
-    >
-      <section className="overflow-hidden rounded-lg border border-[#e2e6eb] bg-[#ffffff]">
-        <div className="flex min-h-14 flex-wrap items-center justify-between gap-3 border-b border-[#e2e6eb] px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => move(-1)}
-              aria-label={t("plan.previous")}
-              className="grid h-9 w-9 place-items-center rounded-md border border-[#e2e6eb]"
-            >
-              <CaretLeft size={16} />
-            </button>
-            <button
-              type="button"
-              onClick={() => move(1)}
-              aria-label={t("plan.next")}
-              className="grid h-9 w-9 place-items-center rounded-md border border-[#e2e6eb]"
-            >
-              <CaretRight size={16} />
-            </button>
-            <strong className="ml-1 font-display text-sm">{heading}</strong>
-          </div>
-          <div className="flex items-center gap-2">
-            <div className="flex rounded-md border border-[#e2e6eb] p-0.5">
-              {(["day", "week", "month"] as CalendarScale[]).map((item) => (
-                <button
-                  key={item}
-                  type="button"
-                  onClick={() => onScale(item)}
-                  className={`min-h-9 rounded px-2.5 text-sm capitalize ${scale === item ? "bg-white shadow-sm" : "text-[#64707e]"}`}
-                >
-                  {t(`plan.${item}`)}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => setAnchor(new Date())}
-              className="h-8 rounded-md border border-[#e2e6eb] px-3 text-sm"
-            >
-              {t("plan.today")}
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          {scale === "month" ? (
-            <div className="grid min-w-[980px] grid-cols-7">
-              {monthDates.map((date) => (
-                <CalendarDay
-                  key={date.toISOString()}
-                  date={date}
-                  ghosts={ghosts}
-                  goLives={goLives}
-                  selectedId={selectedId}
-                  riskOpportunityIds={riskOpportunityIds}
-                  riskAssetIds={riskAssetIds}
-                  onSelect={onSelect}
-                  onPrimaryAction={onPrimaryAction}
-                  onOpenAsset={onOpenAsset}
-                  onDrop={retargetOn}
-                  compact
-                  muted={!isSameMonth(date, anchor)}
-                />
-              ))}
-            </div>
-          ) : (
-            <div
-              className={`grid ${scale === "day" ? "grid-cols-1" : "min-w-[980px] grid-cols-7"}`}
-            >
-              {dayDates.map((date) => (
-                <CalendarDay
-                  key={date.toISOString()}
-                  date={date}
-                  ghosts={ghosts}
-                  goLives={goLives}
-                  selectedId={selectedId}
-                  riskOpportunityIds={riskOpportunityIds}
-                  riskAssetIds={riskAssetIds}
-                  onSelect={onSelect}
-                  onPrimaryAction={onPrimaryAction}
-                  onOpenAsset={onOpenAsset}
-                  onDrop={retargetOn}
-                />
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="border-t border-border px-4 py-3 text-xs text-muted-foreground">
-          {Intl.DateTimeFormat().resolvedOptions().timeZone}
-        </div>
-      </section>
-
-      {unscheduled.length > 0 && (
-        <aside className="rounded-lg border border-[#e2e6eb] bg-[#ffffff] p-3">
-          <div className="flex items-center justify-between">
-            <h3 className="font-display text-base">{t("plan.unscheduled")}</h3>
-            <span className="text-sm text-[#697282]">{unscheduled.length}</span>
-          </div>
-          <p className="mt-2 text-sm leading-4 text-[#697282]">
-            {t("planScreen.calendar.trayHint")}
-          </p>
-          <div className="mt-4 grid gap-2">
-            {unscheduled.map((opportunity) => (
-              <button
-                key={opportunity.id}
-                type="button"
-                draggable
-                onDragStart={(event) =>
-                  event.dataTransfer.setData("text/opportunity-id", opportunity.id)
-                }
-                onClick={() => onSelect(opportunity.id)}
-                className="border-t-[3px] border-[#076ee5] bg-[#fafbfc] px-2.5 py-3 text-left"
-              >
-                <strong className="flex items-center gap-1.5 text-sm leading-4">
-                  <span className="min-w-0 [overflow-wrap:anywhere]">{opportunity.title}</span>
-                  <SampleBadge id={opportunity.id} />
-                </strong>
-                <span className="mt-2 block text-xs text-[#697282]">
-                  {t("planScreen.calendar.source", {
-                    source: opportunitySourceLabel(opportunity, t),
-                  })}
-                </span>
-              </button>
-            ))}
-            {unscheduled.length === 0 ? (
-              <div className="rounded-md border border-dashed border-[#e2e6eb] px-3 py-6 text-center text-sm text-[#697282]">
-                {t("planScreen.calendar.empty")}
-              </div>
-            ) : null}
-          </div>
-          <div className="mt-5 flex items-center gap-2 border-t border-[#e2e6eb] pt-3 text-sm text-[#697282]">
-            <Globe size={14} /> {Intl.DateTimeFormat().resolvedOptions().timeZone}
-          </div>
-        </aside>
-      )}
-      {nextPublication && (
-        <section className="col-span-full rounded-xl border border-border bg-card p-5">
-          <h3 className="mb-4 text-sm font-semibold">{t("today.next")}</h3>
-          <div className="flex flex-wrap items-center gap-5">
-            {contentCover(nextPublication) && (
-              <img
-                src={contentCover(nextPublication)}
-                alt=""
-                className="h-24 w-32 rounded-lg object-cover"
-              />
-            )}
-            <div className="min-w-0 flex-1">
-              <StageChip stage="armed" />
-              <h4 className="mt-2 text-base font-semibold">{nextPublication.title}</h4>
-              <p className="mt-1 text-xs text-muted-foreground">
-                {new Intl.DateTimeFormat(locale, {
-                  day: "numeric",
-                  month: "long",
-                  hour: "2-digit",
-                  minute: "2-digit",
-                }).format(new Date(nextPublication.scheduledPublishAt!))}
-              </p>
-            </div>
-            <div className="grid gap-2">
-              <Button variant="outline" onClick={() => onOpenAsset(nextPublication.id)}>
-                {t("today.review")}
-              </Button>
-              <Button
-                variant="ghost"
-                className="text-primary"
-                onClick={() => onReschedule(nextPublication.id)}
-              >
-                {t("today.changeDate")}
-              </Button>
-            </div>
-          </div>
-        </section>
-      )}
-    </div>
-  );
-}
-
-function CalendarDay({
-  date,
-  ghosts,
-  goLives,
-  selectedId,
-  riskOpportunityIds,
-  riskAssetIds,
-  onSelect,
-  onPrimaryAction,
-  onOpenAsset,
-  onDrop,
-  compact = false,
-  muted = false,
-}: {
-  date: Date;
-  ghosts: OpportunityView[];
-  goLives: ContentAsset[];
-  selectedId?: string;
-  riskOpportunityIds: Set<string>;
-  riskAssetIds: Set<string>;
-  onSelect: (id?: string) => void;
-  onPrimaryAction: (opportunity: OpportunityView) => void;
-  onOpenAsset: (assetId: string) => void;
-  onDrop: (event: React.DragEvent, date: Date) => void;
-  compact?: boolean;
-  muted?: boolean;
-}) {
-  const t = useT();
-  const locale = useAppLanguage();
-  const dayGhosts = ghosts.filter(
-    (opportunity) =>
-      opportunity.dueAt && isSameDay(new Date(`${opportunity.dueAt.slice(0, 10)}T12:00:00`), date),
-  );
-  const dayGoLives = goLives.filter(
-    (asset) =>
-      // Bucket on the LOCAL calendar day of the instant, matching the chip's
-      // formatTimeLocal and the datetime-local picker the user typed the slot
-      // into — a 09:00 CEST go-live must sit on the day the user meant, with
-      // the chip showing 09:00 (isSameDay compares local components).
-      asset.scheduledPublishAt && isSameDay(new Date(asset.scheduledPublishAt), date),
-  );
-  return (
-    <div
-      onDragOver={(event) => event.preventDefault()}
-      onDrop={(event) => onDrop(event, date)}
-      className={`${compact ? "min-h-[170px]" : "min-h-[470px]"} border-b border-r border-[#e2e6eb] px-2 pb-3 ${muted ? "bg-[#f2f5f8]/50 text-[#a29d94]" : ""}`}
-    >
-      <header className="-mx-2 mb-3 grid place-items-center border-b border-[#e2e6eb] px-2 py-2">
-        <span className="text-xs uppercase text-[#697282]">
-          {new Intl.DateTimeFormat(locale, { weekday: "short" }).format(date)}
-        </span>
-        <strong className="font-display text-base">{format(date, "d")}</strong>
-      </header>
-
-      {/* SOLID layer — armed go-lives. The real, scheduled events. Draggable:
-          dropping one on another day opens the reschedule dialog (cancel +
-          re-arm through the same queue). Click still opens the editor. */}
-      {dayGoLives.map((asset) => (
-        <button
-          key={asset.id}
-          type="button"
-          draggable
-          onDragStart={(event) => event.dataTransfer.setData("text/asset-id", asset.id)}
-          onClick={() => onOpenAsset(asset.id)}
-          className={`mb-3 grid w-full cursor-grab gap-2 rounded-lg border p-3 text-left transition ${
-            riskAssetIds.has(asset.id)
-              ? "border-red-500/60 bg-red-500/10 hover:border-red-600"
-              : "border-amber-500/60 bg-amber-500/10 hover:border-amber-600"
-          }`}
-        >
-          <span className="flex flex-wrap items-center gap-1 text-xs font-medium text-amber-800">
-            <Clock size={10} />
-            {asset.scheduledPublishAt ? formatTimeLocal(asset.scheduledPublishAt) : ""} ·{" "}
-            {t("plan.goesLive")}
-          </span>
-          <strong className="text-sm leading-[1.4] text-[#3a2f18]">{asset.title}</strong>
-          {/* Armed but regressed since arming — the cron WILL refuse this at fire
-              time; say so here instead of the morning after. */}
-          {riskAssetIds.has(asset.id) ? (
-            <span className="flex items-center gap-1 text-xs font-semibold uppercase tracking-[0.08em] text-red-700">
-              <Warning size={10} weight="fill" /> {t("calsched.badge.willFail")}
-            </span>
-          ) : null}
-        </button>
-      ))}
-
-      {/* GHOST layer — dueAt targets, not yet armed. Dashed, draggable to retarget. */}
-      {dayGhosts.map((opportunity) => (
-        <div
-          key={opportunity.id}
-          role="button"
-          tabIndex={0}
-          draggable
-          onDragStart={(event) => event.dataTransfer.setData("text/opportunity-id", opportunity.id)}
-          onClick={() => onSelect(opportunity.id)}
-          onKeyDown={(event) => {
-            // Ignore key events bubbling up from the nested action button, or a
-            // keyboard user activating that button also opens the drawer.
-            if (event.target !== event.currentTarget) return;
-            if (event.key === "Enter" || event.key === " ") {
-              event.preventDefault();
-              onSelect(opportunity.id);
-            }
-          }}
-          className={`mb-2 grid w-full cursor-pointer gap-1 rounded-md border border-dashed bg-[#ffffff]/70 p-2 text-left ${selectedId === opportunity.id ? "border-[#076ee5] ring-1 ring-[#076ee5]" : "border-[#cdc5b7]"}`}
-        >
-          <span className="text-xs font-medium uppercase tracking-[0.1em] text-[#9a927f]">
-            {t("plan.target")}
-          </span>
-          <strong className="flex items-center gap-1 text-sm leading-[1.4]">
-            <span className="min-w-0 [overflow-wrap:anywhere]">{opportunity.title}</span>
-            <SampleBadge id={opportunity.id} />
-          </strong>
-          {/* Dated within the week but not ready to publish — the in-app alert's
-              on-calendar counterpart. */}
-          {riskOpportunityIds.has(opportunity.id) ? (
-            <span className="flex items-center gap-1 text-xs font-semibold uppercase tracking-[0.08em] text-amber-700">
-              <Warning size={10} weight="fill" /> {t("calsched.badge.notReady")}
-            </span>
-          ) : null}
-          {!compact ? (
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onPrimaryAction(opportunity);
-              }}
-              className="mt-0.5 max-w-full rounded-[4px] border border-[#ded8ce] bg-[#f2f5f8] px-1.5 py-0.5 text-xs font-medium text-[#5c6470] hover:border-[#c2b7a7] hover:bg-[#f1ece1]"
-            >
-              {t(nextAction(opportunity.pipeline))}
-            </button>
-          ) : null}
-        </div>
-      ))}
     </div>
   );
 }

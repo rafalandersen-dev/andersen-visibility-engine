@@ -1,6 +1,7 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
+import { countPendingForBadge } from "@/lib/pending-actions.ui";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
 import { useAppLanguage, useT } from "@/i18n";
@@ -40,6 +41,7 @@ export const Route = createFileRoute("/_authenticated/app/today")({
 
 function Dashboard() {
   const navigate = useNavigate();
+  const activity = useRouterState({ select: (router) => router.location.hash === "activity" });
   const state = useStore((state) => state);
   const { isOwner } = useAuth();
   const t = useT();
@@ -67,15 +69,23 @@ function Dashboard() {
     content,
   );
   const next = focus?.asset;
-  const cover = next && contentCover(next);
-  const tasks = upNext(work.rows.map(({ item, stage }) => ({ item, stage })));
+  const tasks = upNext(
+    work.rows
+      .filter(({ item, asset }) => item.id !== focus?.item?.id && (!asset || asset.id !== next?.id))
+      .map(({ item, stage }) => ({ item, stage })),
+  );
   const suggestions = state.discoverySuggestions.filter(
     (item) => item.projectId === active.id && item.status === "suggested",
   );
-  const pending = state.pendingActions.filter(
-    (item) => item.projectId === active.id && item.status === "pending",
+  const pending = countPendingForBadge(
+    state.pendingActions.filter((item) => item.projectId === active.id),
+    Date.now(),
   );
-  const recent = [...content].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)).slice(0, 4);
+  const showQueue = Boolean(tasks.length || pending || suggestions.length);
+  const recent = content
+    .slice()
+    .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+    .slice(0, 4);
   const checklist = computeLaunchChecklist({
     project: active,
     services: state.services.filter((item) => item.projectId === active.id),
@@ -102,6 +112,12 @@ function Dashboard() {
     assets: content,
     project: active,
   });
+  // The slot still exists if the connector is blocked. Do not promise delivery.
+  const focusLabel =
+    focus?.stage === "armed" &&
+    !risks.some((risk) => risk.kind === "armed" && risk.assetId === next?.id)
+      ? t("today.next")
+      : t("today.attention");
   const date = (value: string, options: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat(locale, options).format(new Date(value));
   const languageName = (language: string) => {
@@ -114,42 +130,33 @@ function Dashboard() {
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
   return (
     <AppShell
-      title={t("today.title")}
-      eyebrow={new Intl.DateTimeFormat(locale, {
-        weekday: "long",
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      }).format(new Date())}
-      description={t("today.subtitle")}
+      title={t("shell.nav.home")}
       actions={
-        <form
-          onSubmit={(event) => {
-            event.preventDefault();
-            const q = String(new FormData(event.currentTarget).get("q") ?? "").trim();
-            navigate({ to: "/app/plan", search: { view: "list", q } });
-          }}
-          className="flex h-11 w-[270px] max-w-full items-center gap-2 rounded-xl border border-border bg-card px-3"
-        >
-          <MagnifyingGlass size={18} className="shrink-0 text-muted-foreground" />
-          <input
-            name="q"
-            aria-label={t("plan.search")}
-            placeholder={t("plan.search")}
-            className="min-w-0 flex-1 bg-transparent text-sm outline-none"
-          />
-          <button
-            type="submit"
-            aria-label={t("today.openPlan")}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary"
+        <div className="workspace-segments">
+          <Link
+            to="/app/today"
+            hash="overview"
+            data-selected={!activity || undefined}
+            aria-current={!activity ? "location" : undefined}
           >
-            <ArrowRight size={16} />
-          </button>
-        </form>
+            {t("workspace.overview")}
+          </Link>
+          <Link to="/app/actions" search={{ scope: "active" }}>
+            {t("workspace.approvals")}
+            {pending > 0 && <span> · {pending}</span>}
+          </Link>
+          <Link
+            to="/app/today"
+            hash="activity"
+            data-selected={activity || undefined}
+            aria-current={activity ? "location" : undefined}
+          >
+            {t("workspace.activity")}
+          </Link>
+        </div>
       }
     >
-      <div className="milo-cockpit">
-        <SavedAuditActions language={locale} />
+      <div className="milo-cockpit" id="overview">
         <PublishRiskBanner
           className="mb-5"
           risks={risks}
@@ -161,30 +168,14 @@ function Dashboard() {
                 : undefined
           }
         />
+
         {focus ? (
-          <section
-            className="milo-cockpit-hero"
-            aria-label={t(focus.stage === "armed" ? "today.next" : "today.attention")}
-          >
-            {cover ? (
-              <img src={cover} alt="" className="milo-cockpit-image" />
-            ) : (
-              <div className="milo-cockpit-excerpt">
-                <p>
-                  {next?.metaDescription ||
-                    next?.markdown.replace(/[#*_`]/g, "").slice(0, 240) ||
-                    next?.title ||
-                    focus.item?.title}
-                </p>
-              </div>
-            )}
+          <section className="milo-cockpit-hero" aria-label={focusLabel}>
             <div className="milo-cockpit-copy">
-              <div className="text-xs font-medium text-muted-foreground">
-                {t(focus.stage === "armed" ? "today.next" : "today.attention")}
-              </div>
+              <div className="workspace-focus-label">{focusLabel}</div>
               <h2>{next?.title ?? focus.item?.title}</h2>
               <StageChip stage={focus.stage} />
-              <dl className="mt-5 space-y-2 text-sm text-muted-foreground">
+              <dl className="mt-3 space-y-1 text-sm text-[#4c5961]">
                 {focus.stage === "armed" && next?.scheduledPublishAt && (
                   <div className="flex gap-2">
                     <CalendarBlank size={18} className="shrink-0" />
@@ -203,11 +194,18 @@ function Dashboard() {
                 <div className="flex flex-wrap gap-x-2">
                   <dt className="sr-only">{t("onboarding.contentLanguage")}</dt>
                   <dd>{languageName(next?.language ?? projectContentLanguage(active))}</dd>
-                  {focus.stage === "armed" && <dd>· {timezone}</dd>}
+                  {focus.stage === "armed" && (
+                    <dd>
+                      · {t("workspace.deviceTime")} · {timezone}
+                    </dd>
+                  )}
                 </div>
               </dl>
-              <div className="mt-7 flex flex-wrap gap-3">
-                <Button asChild className="h-11 px-6">
+              <div className="mt-5 flex w-full flex-wrap gap-2">
+                <Button
+                  asChild
+                  className="h-auto min-h-11 max-w-full whitespace-normal rounded-full px-5 py-2.5 text-center"
+                >
                   {next ? (
                     <Link to="/app/editor" search={{ id: next.id }}>
                       {t(nextAction(focus.stage))}
@@ -221,7 +219,11 @@ function Dashboard() {
                   )}
                 </Button>
                 {focus.stage === "armed" && next && (
-                  <Button asChild variant="ghost" className="h-11 text-primary">
+                  <Button
+                    asChild
+                    variant="ghost"
+                    className="h-auto min-h-11 max-w-full whitespace-normal rounded-full text-primary"
+                  >
                     <Link to="/app/plan" search={{ view: "calendar", scheduleAsset: next.id }}>
                       {t("today.changeDate")}
                     </Link>
@@ -230,8 +232,8 @@ function Dashboard() {
               </div>
             </div>
           </section>
-        ) : (
-          <section className="rounded-2xl border border-border bg-card p-8 md:p-12">
+        ) : !showQueue && risks.length === 0 ? (
+          <section className="rounded-2xl bg-[#f6eee0] p-6 md:p-9">
             <FileText size={32} className="text-primary" />
             <h2 className="mt-5 text-2xl font-semibold tracking-tight">{t("today.emptyTitle")}</h2>
             <p className="mt-3 max-w-lg text-muted-foreground">{t("today.emptyBody")}</p>
@@ -242,160 +244,206 @@ function Dashboard() {
               </Link>
             </Button>
           </section>
-        )}
-        <section className="mt-9" aria-labelledby="next-in-plan">
-          <div className="mb-4 flex flex-wrap items-center justify-between gap-4">
-            <h2 id="next-in-plan" className="text-xl font-semibold tracking-tight">
-              {t("today.more")}
-            </h2>
-            <div className="flex items-center gap-1 rounded-lg border border-border bg-secondary/30 p-1 text-sm text-muted-foreground">
+        ) : null}
+        <div className="mt-5 empty:hidden">
+          <SavedAuditActions language={locale} />
+        </div>
+        {showQueue && (
+          <section className="workspace-queue">
+            <h2 className="text-xl font-semibold tracking-tight">{t("today.attention")}</h2>
+            {pending > 0 && (
               <Link
-                to="/app/plan"
-                search={{ view: "list" }}
-                className="inline-flex items-center gap-2 rounded-md px-3 py-2 hover:bg-card hover:text-primary"
+                to="/app/actions"
+                search={{ scope: "active" }}
+                className="mt-3 flex items-center justify-between gap-4 border-t border-border pt-4 text-sm"
               >
-                <ListBullets size={17} />
-                {t("plan.list")}
+                <span>
+                  {t("today.proposals")} <strong>({pending})</strong>
+                </span>
+                <ArrowRight size={18} />
               </Link>
+            )}
+            {suggestions.length > 0 && (
               <Link
                 to="/app/plan"
-                search={{ view: "calendar" }}
-                className="inline-flex items-center gap-2 rounded-md px-3 py-2 hover:bg-card hover:text-primary"
+                search={{ view: "discover" }}
+                className="mt-3 flex items-center justify-between gap-4 border-t border-border pt-4 text-sm"
               >
-                <CalendarBlank size={17} />
-                {t("plan.calendar")}
+                <span>
+                  {t("today.suggestions")} <strong>({suggestions.length})</strong>
+                </span>
+                <ArrowRight size={18} />
+              </Link>
+            )}
+            {tasks.map(({ item, stage, actionKey }) => (
+              <Link
+                key={item.id}
+                to="/app/plan"
+                search={{ selected: item.id }}
+                className="mt-3 flex flex-wrap items-center gap-3 border-t border-border pt-4"
+              >
+                <span className="min-w-0 flex-1 text-sm font-medium">{item.title}</span>
+                <StageChip stage={stage} />
+                <span className="text-xs text-primary">{t(actionKey)}</span>
+                <CaretRight size={16} />
+              </Link>
+            ))}
+          </section>
+        )}
+        <div className="workspace-columns">
+          <section id="activity" aria-labelledby="activity-heading">
+            <div className="mb-4 flex min-h-11 flex-wrap items-center justify-between gap-2">
+              <h2 id="activity-heading" className="text-xl font-semibold tracking-tight">
+                {t("workspace.updated")}
+              </h2>
+              <Link
+                to="/app/editor"
+                className="inline-flex min-h-11 items-center gap-1 text-sm text-primary"
+              >
+                {t("shell.nav.content")} <ArrowRight size={16} aria-hidden />
               </Link>
             </div>
-          </div>
-          {work.scheduled
-            .filter((asset) => asset.id !== next?.id)
-            .slice(0, 3)
-            .map((asset) => (
+            {recent.map((asset) => (
               <Link
                 key={asset.id}
                 to="/app/editor"
                 search={{ id: asset.id }}
-                className="milo-next-row group"
+                className="workspace-recent"
               >
-                <span className="text-sm text-muted-foreground">
-                  {date(asset.scheduledPublishAt!, { day: "numeric", month: "short" })}
+                <FileText size={22} aria-hidden />
+                <span>
+                  <strong className="block text-sm font-medium">{asset.title}</strong>
+                  <time className="text-xs text-muted-foreground" dateTime={asset.updatedAt}>
+                    {date(asset.updatedAt, { day: "numeric", month: "short", year: "numeric" })}
+                  </time>
                 </span>
-                {contentCover(asset) ? (
-                  <img src={contentCover(asset)} alt="" />
-                ) : (
-                  <FileText size={28} className="text-muted-foreground max-md:hidden" />
-                )}
-                <span className="min-w-0">
-                  <strong className="block text-sm font-medium group-hover:text-primary">
-                    {asset.title}
-                  </strong>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {languageName(asset.language ?? projectContentLanguage(active))} ·{" "}
-                    {date(asset.scheduledPublishAt!, { hour: "2-digit", minute: "2-digit" })}
-                  </span>
-                </span>
-                <span className="milo-next-status">
-                  <StageChip stage="armed" />
-                </span>
-                <CaretRight size={17} className="text-muted-foreground" />
+                <CaretRight size={16} aria-hidden />
               </Link>
             ))}
-          <div className="flex flex-wrap gap-x-8 gap-y-3 border-t border-border py-5 text-sm text-muted-foreground">
-            <Link
-              to="/app/plan"
-              search={{ view: "calendar" }}
-              className="inline-flex items-center gap-2 hover:text-primary"
-            >
-              <CalendarBlank size={17} />
-              <strong className="text-foreground">{work.scheduled.length}</strong>
-              {t("today.scheduled")}
-            </Link>
-            <Link to="/app/editor" className="inline-flex items-center gap-2 hover:text-primary">
-              <CheckCircle size={17} />
-              <strong className="text-foreground">{work.published}</strong>
-              {t("today.published")}
-            </Link>
-          </div>
-        </section>
-        <section className="mt-4 rounded-xl border border-border bg-card p-5 md:p-6">
-          <h2 className="text-base font-semibold">{t("today.attention")}</h2>
-          {pending.length > 0 && (
-            <Link
-              to="/app/actions"
-              className="mt-4 flex items-center justify-between gap-4 border-t border-border pt-4 text-sm"
-            >
-              <span>
-                {t("today.proposals")} <strong>({pending.length})</strong>
-              </span>
-              <ArrowRight size={18} />
-            </Link>
-          )}
-          {suggestions.length > 0 && (
-            <Link
-              to="/app/plan"
-              search={{ view: "discover" }}
-              className="mt-4 flex items-center justify-between gap-4 border-t border-border pt-4 text-sm"
-            >
-              <span>
-                {t("today.suggestions")} <strong>({suggestions.length})</strong>
-              </span>
-              <ArrowRight size={18} />
-            </Link>
-          )}
-          {tasks.map(({ item, stage, actionKey }) => (
-            <Link
-              key={item.id}
-              to="/app/plan"
-              search={{ selected: item.id }}
-              className="mt-4 flex flex-wrap items-center gap-3 border-t border-border pt-4"
-            >
-              <span className="min-w-0 flex-1 text-sm font-medium">{item.title}</span>
-              <StageChip stage={stage} />
-              <span className="text-xs text-primary">{t(actionKey)}</span>
-              <CaretRight size={16} />
-            </Link>
-          ))}
-          {!tasks.length && !pending.length && !suggestions.length && (
-            <p className="mt-3 text-sm text-muted-foreground">{t("today.allDone")}</p>
-          )}
-        </section>
-        <details className="mt-6 rounded-xl border border-border bg-card p-5">
-          <summary className="cursor-pointer text-sm font-medium">{t("today.details")}</summary>
-          <div className="mt-5 grid gap-6 md:grid-cols-2">
-            <div>
-              <Link to="/app/launch-checklist" className="text-sm font-medium text-primary">
-                {t("today.setup")}
-                <ArrowRight className="ml-2 inline" size={16} />
-              </Link>
-              <p className="mt-2 text-sm text-muted-foreground">
-                {checklist.progress.requiredDone} / {checklist.progress.requiredTotal} ·{" "}
-                {checklist.progress.percent}%
-              </p>
-              <Link to="/app/analytics" className="mt-4 inline-block text-sm text-primary">
-                {t("shell.nav.insights")}
-              </Link>
+            {!recent.length && (
+              <p className="text-sm text-muted-foreground">{t("today.noActivity")}</p>
+            )}
+          </section>
+          <section className="min-w-0" aria-labelledby="next-in-plan">
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+              <h2 id="next-in-plan" className="text-xl font-semibold tracking-tight">
+                {t("today.more")}
+              </h2>
+              <div className="flex max-w-full flex-wrap items-center gap-1 rounded-lg border border-border bg-secondary/30 p-1 text-sm text-muted-foreground">
+                <Link
+                  to="/app/plan"
+                  search={{ view: "list" }}
+                  className="inline-flex items-center gap-2 rounded-md px-3 py-2.5 hover:bg-card hover:text-primary"
+                >
+                  <ListBullets size={17} />
+                  {t("plan.list")}
+                </Link>
+                <Link
+                  to="/app/plan"
+                  search={{ view: "calendar" }}
+                  className="inline-flex items-center gap-2 rounded-md px-3 py-2.5 hover:bg-card hover:text-primary"
+                >
+                  <CalendarBlank size={17} />
+                  {t("plan.calendar")}
+                </Link>
+              </div>
             </div>
-            <div>
-              <h3 className="text-sm font-medium">{t("today.activity")}</h3>
-              {recent.map((asset) => (
+            {work.scheduled
+              .filter((asset) => asset.id !== next?.id)
+              .slice(0, 3)
+              .map((asset) => (
                 <Link
                   key={asset.id}
                   to="/app/editor"
                   search={{ id: asset.id }}
-                  className="mt-3 block text-sm"
+                  className="milo-next-row group"
                 >
-                  <span>{asset.title}</span>
-                  <span className="mt-1 block text-xs text-muted-foreground">
-                    {date(asset.updatedAt, { day: "numeric", month: "short" })}
+                  <span className="text-sm text-muted-foreground">
+                    {date(asset.scheduledPublishAt!, { day: "numeric", month: "short" })}
                   </span>
+                  {contentCover(asset) ? (
+                    <img src={contentCover(asset)} alt="" />
+                  ) : (
+                    <FileText size={28} className="text-muted-foreground max-md:hidden" />
+                  )}
+                  <span className="min-w-0">
+                    <strong className="block text-sm font-medium group-hover:text-primary">
+                      {asset.title}
+                    </strong>
+                    <span className="mt-1 block text-xs text-muted-foreground">
+                      {languageName(asset.language ?? projectContentLanguage(active))} ·{" "}
+                      {date(asset.scheduledPublishAt!, { hour: "2-digit", minute: "2-digit" })} ·{" "}
+                      {timezone}
+                    </span>
+                  </span>
+                  <span className="milo-next-status">
+                    <StageChip stage="armed" />
+                  </span>
+                  <CaretRight size={17} className="text-muted-foreground" />
                 </Link>
               ))}
-              {!recent.length && (
-                <p className="mt-3 text-sm text-muted-foreground">{t("today.noActivity")}</p>
-              )}
+            <div className="flex flex-wrap gap-x-6 gap-y-2 border-t border-border py-3 text-sm text-muted-foreground">
+              <Link
+                to="/app/plan"
+                search={{ view: "calendar" }}
+                className="inline-flex min-h-11 items-center gap-2 hover:text-primary"
+              >
+                <CalendarBlank size={17} />
+                <strong className="text-foreground">{work.scheduled.length}</strong>
+                {t("today.scheduled")}
+              </Link>
+              <Link
+                to="/app/editor"
+                className="inline-flex min-h-11 items-center gap-2 hover:text-primary"
+              >
+                <CheckCircle size={17} />
+                <strong className="text-foreground">{work.published}</strong>
+                {t("today.published")}
+              </Link>
             </div>
-          </div>
-        </details>
+          </section>
+        </div>
+        <div className="workspace-footer">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              const q = String(new FormData(event.currentTarget).get("q") ?? "").trim();
+              navigate({ to: "/app/plan", search: { view: "list", q } });
+            }}
+            className="workspace-search"
+          >
+            <MagnifyingGlass size={18} className="shrink-0 text-muted-foreground" />
+            <input
+              name="q"
+              aria-label={t("plan.search")}
+              placeholder={t("plan.search")}
+              className="min-w-0 flex-1 bg-transparent text-sm outline-none"
+            />
+            <button
+              type="submit"
+              aria-label={t("today.openPlan")}
+              className="grid h-11 w-11 shrink-0 place-items-center rounded-md text-muted-foreground hover:bg-secondary"
+            >
+              <ArrowRight size={16} />
+            </button>
+          </form>
+          <Link
+            to="/app/analytics"
+            className="inline-flex min-h-11 items-center gap-2 text-sm text-primary"
+          >
+            {t("workspace.results")} <ArrowRight size={16} aria-hidden />
+          </Link>
+          <Link
+            to="/app/launch-checklist"
+            className="inline-flex min-h-11 flex-wrap items-center gap-2 text-sm"
+          >
+            {t("today.setup")}
+            <span className="text-muted-foreground">
+              {checklist.progress.requiredDone} / {checklist.progress.requiredTotal} ·{" "}
+              {checklist.progress.percent}%
+            </span>
+          </Link>
+        </div>
       </div>
     </AppShell>
   );

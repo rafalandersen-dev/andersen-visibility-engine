@@ -47,3 +47,6 @@ export function editorPrimaryAction(
   if (asset.status === "In Review") return "approve";
   return approval === "current" ? "reviewPublication" : "approve";
 }
+
+export const needsReview = (asset: ContentAsset) =>
+  asset.status === "In Review" || asset.scheduledPublishStatus === "review_required";
