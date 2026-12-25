@@ -1,6 +1,7 @@
+import { confirmEditorProjectSwitch } from "@/hooks/useEditorExitGuard";
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet";
 import { Link, useNavigate, useRouterState } from "@tanstack/react-router";
-import { useEffect, useMemo, useState, useRef, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useState, useRef, type ReactNode } from "react";
 import {
   Bell,
   Briefcase,
@@ -29,7 +30,9 @@ import {
   Storefront,
   Tray,
   UsersThree,
-  X,
+  Clock,
+  ClockCounterClockwise,
+  CheckCircle,
 } from "@phosphor-icons/react";
 import {
   useStore,
@@ -63,138 +66,117 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 
-const NAV = [
+// One set of destinations for the desktop rail, drawer and compact tabs.
+// Keep secondary URLs and route-specific controls intact.
+const PRIMARY = [
+  { to: "/app/today", key: "shell.nav.home", icon: House, paths: ["/app/today", "/app/actions"] },
   {
-    id: "home",
-    tKey: "chat.title",
-    to: "/app",
-    icon: ChatCircleDots,
-    exact: true,
-    paths: ["/app"],
-    children: [],
-  },
-  {
-    id: "today",
-    tKey: "shell.nav.home",
-    to: "/app/today",
-    icon: House,
-    paths: ["/app/today"],
-    children: [],
-  },
-  {
-    id: "specialists",
-    tKey: "team.title",
-    to: "/app/specialists",
-    icon: UsersThree,
-    paths: ["/app/specialists"],
-    children: [],
-  },
-  {
-    id: "notifications",
-    tKey: "notifications.title",
-    to: "/app/notifications",
-    icon: Bell,
-    paths: ["/app/notifications"],
-    children: [],
-  },
-  {
-    id: "plan",
-    tKey: "shell.nav.plan",
     to: "/app/plan",
+    key: "shell.nav.plan",
     icon: CalendarDots,
     paths: [
       "/app/plan",
-      "/app/opportunities",
       "/app/calendar",
+      "/app/opportunities",
+      "/app/outreach",
+      "/app/link-marketplace",
+    ],
+  },
+  {
+    to: "/app/editor",
+    key: "shell.nav.content",
+    icon: FileText,
+    paths: ["/app/editor", "/app/ai-evaluation", "/app/generations"],
+  },
+  {
+    to: "/app/analytics",
+    key: "workspace.results",
+    icon: ChartLineUp,
+    paths: [
+      "/app/analytics",
+      "/app/report",
       "/app/audit",
       "/app/competitors",
       "/app/authority",
+      "/app/backlinks",
       "/app/ai-visibility",
-      "/app/actions",
-    ],
-    children: [
-      { tKey: "shell.nav.planWorkspace", to: "/app/plan", icon: ListBullets },
-      {
-        tKey: "shell.nav.discover",
-        to: "/app/plan",
-        search: { view: "discover" },
-        icon: Binoculars,
-      },
-      { tKey: "shell.nav.onpage", to: "/app/audit", icon: Gauge },
-      { tKey: "shell.nav.competitors", to: "/app/competitors", icon: UsersThree },
-      { tKey: "shell.nav.authority", to: "/app/authority", icon: Medal },
-      { tKey: "shell.nav.aiReadiness", to: "/app/ai-visibility", icon: Binoculars },
-      { tKey: "shell.nav.proposals", to: "/app/actions", icon: Tray, pendingBadge: true },
-    ],
-  },
-  {
-    id: "content",
-    tKey: "shell.nav.content",
-    to: "/app/editor",
-    icon: FileText,
-    paths: ["/app/editor", "/app/ai-evaluation", "/app/generations"],
-    children: [
-      { tKey: "shell.nav.contentLibrary", to: "/app/editor", icon: FileText },
-      { tKey: "generationResults.title", to: "/app/generations", icon: Tray },
-      { tKey: "shell.nav.aiEvaluation", to: "/app/ai-evaluation", icon: Flask },
-    ],
-  },
-  {
-    id: "backlinks",
-    tKey: "shell.nav.backlinks",
-    to: "/app/backlinks",
-    icon: LinkSimple,
-    badgeKey: "shell.addOn",
-    paths: ["/app/backlinks", "/app/link-marketplace", "/app/outreach"],
-    children: [
-      { tKey: "shell.nav.linkIntelligence", to: "/app/backlinks", icon: LinkSimple },
-      { tKey: "shell.nav.marketplace", to: "/app/link-marketplace", icon: Storefront },
-      { tKey: "shell.nav.outreach", to: "/app/outreach", icon: PaperPlaneTilt },
-    ],
-  },
-  {
-    id: "insights",
-    tKey: "shell.nav.insights",
-    to: "/app/analytics",
-    icon: ChartLineUp,
-    paths: ["/app/analytics", "/app/report"],
-    children: [
-      { tKey: "shell.nav.premiumAnalytics", to: "/app/analytics", icon: ChartLineUp },
-      { tKey: "shell.nav.monthlyReport", to: "/app/report", icon: FileText },
-    ],
-  },
-  {
-    id: "settings",
-    tKey: "shell.nav.settings",
-    to: "/app/setup",
-    icon: GearSix,
-    paths: [
-      "/app/collaborators",
-      "/app/conversations",
-      "/app/setup",
-      "/app/services",
-      "/app/connect",
-      "/app/billing",
-      "/app/launch-checklist",
-      "/app/beta-validation",
-    ],
-    children: [
-      { tKey: "collaboration.title", to: "/app/collaborators", icon: UsersThree },
-      { tKey: "chat.account.title", to: "/app/conversations", icon: ChatCircleDots },
-      { tKey: "shell.nav.projectSetup", to: "/app/setup", icon: PencilSimple },
-      { tKey: "shell.nav.services", to: "/app/services", icon: Package },
-      { tKey: "shell.nav.connectedApps", to: "/app/connect", icon: PlugsConnected },
-      { tKey: "shell.nav.billing", to: "/app/billing", icon: CreditCard },
-      { tKey: "shell.nav.launchChecklist", to: "/app/launch-checklist", icon: Rocket },
-      {
-        tKey: "shell.nav.betaValidation",
-        to: "/app/beta-validation",
-        icon: Flask,
-        ownerOnly: true,
-      },
+      "/app/citation-review",
     ],
   },
 ] as const;
+
+const LINKS = {
+  "/app/plan": [
+    ["plan.list", "/app/plan", ListBullets, "list"],
+    ["plan.board", "/app/plan", ListBullets, "board"],
+    ["shell.nav.discover", "/app/plan", Binoculars, "discover"],
+    ["shell.nav.outreach", "/app/outreach", PaperPlaneTilt],
+    ["shell.nav.marketplace", "/app/link-marketplace", Storefront],
+  ],
+  "/app/editor": [
+    ["shell.nav.contentLibrary", "/app/editor", FileText],
+    ["generationResults.title", "/app/generations", Tray],
+    ["shell.nav.aiEvaluation", "/app/ai-evaluation", Flask],
+  ],
+  "/app/analytics": [
+    ["shell.nav.premiumAnalytics", "/app/analytics", ChartLineUp],
+    ["shell.nav.onpage", "/app/audit", Gauge],
+    ["shell.nav.aiReadiness", "/app/ai-visibility", Binoculars],
+    ["shell.nav.competitors", "/app/competitors", UsersThree],
+    ["shell.nav.authority", "/app/authority", Medal],
+    ["shell.nav.linkIntelligence", "/app/backlinks", LinkSimple],
+    ["shell.nav.monthlyReport", "/app/report", FileText],
+  ],
+  team: [
+    ["team.title", "/app/specialists", UsersThree],
+    ["chat.account.title", "/app/conversations", ChatCircleDots],
+  ],
+  settings: [
+    ["shell.nav.projectSetup", "/app/setup", PencilSimple],
+    ["shell.nav.services", "/app/services", Package],
+    ["shell.nav.connectedApps", "/app/connect", PlugsConnected],
+    ["collaboration.title", "/app/collaborators", UsersThree],
+    ["shell.nav.billing", "/app/billing", CreditCard],
+    ["shell.nav.launchChecklist", "/app/launch-checklist", Rocket],
+    ["shell.nav.betaValidation", "/app/beta-validation", Flask],
+  ],
+} as const;
+
+type NavGroup = keyof typeof LINKS;
+type NavLink = (typeof LINKS)[NavGroup][number];
+
+function PrimaryNav({
+  pathname,
+  t,
+  onNavigate,
+  compact = false,
+}: {
+  pathname: string;
+  t: (key: string) => string;
+  onNavigate?: () => void;
+  compact?: boolean;
+}) {
+  return (
+    <nav
+      className={compact ? "workspace-tabs print:hidden" : "workspace-primary"}
+      aria-label={t("shell.primaryNav")}
+    >
+      {PRIMARY.map(({ to, key, icon: Icon, paths }) => (
+        <Link
+          key={to}
+          to={to}
+          search={to === "/app/plan" ? { view: "calendar" } : {}}
+          activeOptions={{ exact: true }}
+          onClick={onNavigate}
+          data-section-active={paths.some((path) => path === pathname) || undefined}
+        >
+          <Icon aria-hidden size={20} />
+          <span>{t(key)}</span>
+        </Link>
+      ))}
+    </nav>
+  );
+}
 
 export function AppShell({
   title,
@@ -227,9 +209,22 @@ export function AppShell({
   const pathname = location.pathname;
   const projects = useStore((state) => state.projects);
   const activeProjectId = useStore((state) => state.activeProjectId);
-  const pendingCount = useStore((state) => countPendingForBadge(state.pendingActions, Date.now()));
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0];
   const { user, isOwner, signOut } = useAuth();
+  // A custom picker can be showing a different project until the route resolves.
+  // Never infer its identity from the display name or a previous project selection.
+  const ownsContext =
+    !sharedProject &&
+    !!activeProject &&
+    (!projectPicker ||
+      (location.search.project === activeProject.id &&
+        (!location.search.owner || location.search.owner === user?.id)));
+  const pendingCount = useStore((state) =>
+    countPendingForBadge(
+      state.pendingActions.filter((item) => item.projectId === activeProject?.id),
+      Date.now(),
+    ),
+  );
   const navigate = useNavigate();
   const t = useT();
   const language = useAppLanguage();
@@ -314,7 +309,7 @@ export function AppShell({
       t={t}
       key={pathname}
       pathname={pathname}
-      discovery={location.search.view === "discover"}
+      planView={location.search.view ?? "list"}
       projects={projects}
       activeProjectId={activeProjectId}
       activeProjectName={projectContextName ?? activeProject?.name}
@@ -322,7 +317,7 @@ export function AppShell({
       sharedProject={sharedProject}
       accountEmail={user?.email}
       isOwner={isOwner}
-      pendingCount={pendingCount}
+      pendingCount={ownsContext ? pendingCount : undefined}
       onNavigate={() => setMobileOpen(false)}
       onSignOut={handleSignOut}
       onAddProject={() => {
@@ -339,7 +334,7 @@ export function AppShell({
   return (
     <div
       lang={language}
-      className={`milo-app ${conversation ? "milo-conversation-skin " : ""}flex min-h-screen bg-background text-foreground`}
+      className={`milo-app milo-workspace ${conversation ? "milo-conversation-skin " : ""}flex min-h-screen bg-background text-foreground`}
     >
       <aside className="hidden h-screen w-[238px] shrink-0 lg:block lg:sticky lg:top-0">
         {sidebar}
@@ -354,14 +349,14 @@ export function AppShell({
             event.preventDefault();
             menuButton.current?.focus();
           }}
-          className="milo-app w-[280px] max-w-[86vw] border-0 bg-[#17212b] p-0 [&>button]:text-white [&>button]:h-8 [&>button]:w-8 [&>button]:grid [&>button]:place-items-center"
+          className="milo-app w-[304px] max-w-[92vw] border-0 bg-[#eef1f3] p-0 [&>button]:text-foreground [&>button]:h-11 [&>button]:w-11 [&>button]:grid [&>button]:place-items-center"
         >
           <SheetTitle className="sr-only">{t("shell.primaryNav")}</SheetTitle>
           {sidebar}
         </SheetContent>
       </Sheet>
 
-      <main className="min-w-0 flex-1">
+      <main className="min-w-0 flex-1" data-workspace-tabs={!sharedProject || undefined}>
         <WorkspaceSaveStatusBar
           status={saveStatus}
           retrying={retrying}
@@ -377,25 +372,51 @@ export function AppShell({
           onLeavePending={() => void signOutFlow.leavePending()}
           t={t}
         />
-        {/* Print pages at paper width fall below the lg breakpoint, so without
-            print:hidden this bar would top every printed report page. */}
-        <div className="flex h-14 items-center justify-between border-b border-border bg-background px-4 backdrop-blur lg:hidden print:hidden">
+        <div className="workspace-toolbar print:hidden">
           <button
             type="button"
             ref={menuButton}
             onClick={() => setMobileOpen(true)}
             aria-expanded={mobileOpen}
-            className="inline-flex items-center gap-2 rounded-md border border-border bg-card px-3 py-2 text-sm"
+            aria-label={t("shell.menu")}
+            className="lg:hidden"
           >
-            <ListBullets size={17} /> {t("shell.menu")}
+            <ListBullets size={21} />
           </button>
-          <div className="font-display text-lg">Milo Growth</div>
-          <Link to="/app/billing" className="text-xs text-muted-foreground">
-            {t("shell.billing")}
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">
+            {projectContextName ?? activeProject?.name ?? t("appShell.workspace")}
+          </span>
+          <Link
+            to="/app/notifications"
+            aria-label={t("notifications.title")}
+            title={t("notifications.title")}
+          >
+            <Bell size={20} />
           </Link>
+          {(sharedProject || (ownsContext && user)) && (
+            <Link
+              to="/app"
+              className="workspace-ask"
+              search={
+                sharedProject
+                  ? { owner: sharedProject.ownerId, project: sharedProject.projectId }
+                  : user && activeProject
+                    ? { owner: user.id, project: activeProject.id }
+                    : {}
+              }
+              aria-label={t("workspace.ask")}
+            >
+              <ChatCircleDots size={20} />
+              <span>{t("workspace.ask")}</span>
+            </Link>
+          )}
         </div>
+        {!sharedProject && <PrimaryNav compact t={t} pathname={pathname} />}
 
-        <header className="milo-page-header bg-background">
+        <header
+          className="milo-page-header bg-background"
+          data-today={pathname === "/app/today" || undefined}
+        >
           <div
             className={
               conversation
@@ -404,7 +425,7 @@ export function AppShell({
             }
           >
             <div className="min-w-0 max-w-full">
-              {!conversation || eyebrow ? (
+              {eyebrow || (!conversation && pathname !== "/app/today") ? (
                 <div className="text-xs font-medium text-muted-foreground break-words [overflow-wrap:anywhere]">
                   {eyebrow ?? activeProject?.name ?? t("appShell.workspace")}
                 </div>
@@ -426,7 +447,7 @@ export function AppShell({
             </div>
             {actions ? (
               <div
-                className={`flex flex-wrap items-center gap-2 ${conversation ? "w-full min-w-0 max-w-full sm:w-auto" : ""}`}
+                className={`flex min-w-0 max-w-full flex-wrap items-center gap-2 ${conversation ? "w-full min-w-0 max-w-full sm:w-auto" : ""}`}
               >
                 {actions}
               </div>
@@ -467,7 +488,7 @@ export function AppShell({
 function SidebarContent({
   t,
   pathname,
-  discovery,
+  planView,
   projects,
   activeProjectId,
   activeProjectName,
@@ -483,7 +504,7 @@ function SidebarContent({
 }: {
   t: (key: string, vars?: Record<string, string | number>) => string;
   pathname: string;
-  discovery: boolean;
+  planView: string;
   projects: Array<{ id: string; name: string }>;
   activeProjectId: string;
   activeProjectName?: string;
@@ -491,26 +512,47 @@ function SidebarContent({
   sharedProject?: { ownerId: string; projectId: string };
   accountEmail?: string;
   isOwner: boolean;
-  pendingCount: number;
+  pendingCount?: number;
   onNavigate: () => void;
   onSignOut: () => void;
   onAddProject: () => void;
   onEditProject: () => void;
 }) {
   const language = useAppLanguage();
+  const localeId = useId();
+  const current = PRIMARY.find((entry) => entry.paths.some((path) => path === pathname))?.to;
+  function secondary(group: NavGroup) {
+    return LINKS[group].map((item: NavLink) => {
+      const [key, to, Icon, view] = item;
+      if (to === "/app/beta-validation" && !isOwner) return null;
+      const selected = pathname === to && (!view || view === planView);
+      return (
+        <Link
+          key={key}
+          to={to}
+          onClick={onNavigate}
+          search={view ? { view } : {}}
+          data-section-active={selected || undefined}
+        >
+          <Icon size={17} aria-hidden />
+          {t(key)}
+        </Link>
+      );
+    });
+  }
   return (
-    <div className="milo-sidebar flex h-full flex-col overflow-y-auto bg-[#17212b] px-4 pb-5 pt-8 text-[#eef0ee]">
+    <div className="milo-sidebar flex h-full flex-col overflow-y-auto px-4 pb-5 pt-6">
       <Link
         to="/app"
         search={
           sharedProject ? { owner: sharedProject.ownerId, project: sharedProject.projectId } : {}
         }
         onClick={onNavigate}
-        className="mx-3 pb-5"
+        className="mx-3 pb-1"
       >
         <div className="flex items-baseline gap-2 tracking-[-0.04em]">
           <span className="text-[32px] font-bold">milo</span>
-          <span className="text-xl font-normal text-[#c6d7e8]">Growth</span>
+          <span className="text-lg font-normal">Growth</span>
         </div>
       </Link>
 
@@ -519,9 +561,9 @@ function SidebarContent({
           <DropdownMenuTrigger asChild>
             <button
               type="button"
-              className="my-4 grid w-full grid-cols-[auto_1fr_auto] items-center gap-2.5 rounded-[7px] border border-white/[.04] bg-white/[.075] p-3 text-left text-[13px] outline-none transition hover:bg-white/[.11] focus-visible:ring-2 focus-visible:ring-[#62adff]"
+              className="my-4 grid w-full grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2.5 rounded-xl bg-white p-3 text-left text-[13px] font-medium shadow-xs hover:bg-white/80"
             >
-              <Briefcase size={18} weight="duotone" className="text-[#a7b8ca]" />
+              <Briefcase size={18} weight="duotone" className="text-[#175fba]" />
               <span className="min-w-0">
                 <span className="block truncate">
                   {activeProjectName ?? t("shell.chooseProject")}
@@ -543,6 +585,7 @@ function SidebarContent({
               <DropdownMenuItem
                 key={project.id}
                 onSelect={() => {
+                  if (project.id !== activeProjectId && !confirmEditorProjectSwitch()) return;
                   setActiveProject(project.id);
                   onNavigate();
                 }}
@@ -569,147 +612,121 @@ function SidebarContent({
         </DropdownMenu>
       )}
 
-      <nav className="grid gap-1" aria-label={t("shell.primaryNav")}>
-        {NAV.filter(
-          (item) => !sharedProject || item.id === "home" || item.id === "notifications",
-        ).map((item) => {
-          const active =
-            "exact" in item && item.exact
-              ? pathname === item.to
-              : item.paths.some((path) => pathname.startsWith(path));
-          const Icon = item.icon;
-          return (
-            <div key={item.id}>
-              <Link
-                to={item.to}
-                search={
-                  sharedProject && item.id === "home"
-                    ? { owner: sharedProject.ownerId, project: sharedProject.projectId }
-                    : undefined
-                }
-                onClick={onNavigate}
-                className={
-                  "flex w-full items-center gap-3 rounded-[7px] px-3.5 py-2.5 text-left text-[14px] transition " +
-                  (active
-                    ? "bg-[#0878ed] text-white"
-                    : "text-[#ccd1d2] hover:bg-white/[.05] hover:text-white")
-                }
-              >
-                <Icon
-                  size={20}
-                  weight="regular"
-                  className={active ? "text-white" : "text-[#a7b8ca]"}
-                />
-                <span className="flex-1">{t(item.tKey)}</span>
-                {"badgeKey" in item ? (
-                  <span className="rounded bg-white/[.12] px-1.5 py-0.5 text-[10px] text-white">
-                    {t(item.badgeKey)}
-                  </span>
-                ) : null}
-              </Link>
-
-              {active && item.children.length > 0 ? (
-                <div className="ml-[24px] mt-1 grid gap-0.5 border-l border-white/[.09] pl-3">
-                  {item.children
-                    .filter((child) => !("ownerOnly" in child) || !child.ownerOnly || isOwner)
-                    .map((child) => {
-                      const ChildIcon = child.icon;
-                      const childActive =
-                        pathname === child.to &&
-                        (child.to !== "/app/plan" || ("search" in child ? discovery : !discovery));
-                      return (
-                        <Link
-                          key={`${child.tKey}-${JSON.stringify("search" in child ? child.search : {})}`}
-                          to={child.to}
-                          search={("search" in child ? child.search : undefined) as never}
-                          onClick={onNavigate}
-                          className={
-                            "flex items-center gap-2 rounded px-2.5 py-2 text-[12px] leading-5 transition " +
-                            (childActive
-                              ? "bg-white/[.08] text-white"
-                              : "text-[#9fa9ad] hover:bg-white/[.04] hover:text-[#eef0ee]")
-                          }
-                        >
-                          <ChildIcon size={14} />
-                          <span className="flex-1">{t(child.tKey)}</span>
-                          {"pendingBadge" in child && child.pendingBadge && pendingCount > 0 ? (
-                            <span className="rounded-full bg-[#d2a23f]/20 px-1.5 text-[9px] text-[#e5bd64]">
-                              {pendingCount}
-                            </span>
-                          ) : null}
-                        </Link>
-                      );
-                    })}
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
-      </nav>
-
-      <div className="mt-auto px-3 pt-6 text-[#c2c8c9]">
-        <div className="text-[10px] text-[#8e999e]">{t("shell.activeProject")}</div>
-        <div className="mt-1 truncate text-[12px] text-[#eef0ee]">{activeProjectName ?? "—"}</div>
-        <Link
-          to="/app/billing"
-          onClick={onNavigate}
-          className="mt-4 block rounded-md p-2 transition hover:bg-white/[.05]"
-        >
-          <div className="flex justify-between text-[10px] text-[#9ba5a9]">
-            <span>{t("shell.projects")}</span>
-            <span>
-              {projects.length} / {isOwner ? "∞" : MAX_PROJECTS_PER_USER}
-            </span>
-          </div>
-          <div className="mt-2 h-1 overflow-hidden rounded-full bg-white/[.12]">
-            <span
-              className="block h-full rounded-full bg-[#68aaf8]"
-              style={{
-                width: `${Math.min(100, (projects.length / MAX_PROJECTS_PER_USER) * 100)}%`,
-              }}
-            />
-          </div>
-        </Link>
-        <div className="mt-4 text-[10px] text-[#8e999e]">{t("shell.account")}</div>
-        <div className="mt-1 flex items-center gap-1.5 truncate text-[12px] text-[#eef0ee]">
-          {isOwner ? <Crown size={14} className="text-[#a7b8ca]" /> : null}
-          <span className="truncate">{accountEmail ?? "—"}</span>
-        </div>
-        <Link
-          to="/app/billing"
-          onClick={onNavigate}
-          className="mt-3 flex items-center gap-2 text-[11px] text-[#d7dcdd] hover:text-white"
-        >
-          <CreditCard size={16} className="text-[#a7b8ca]" /> {t("shell.manageSubscription")}
-        </Link>
-        <div className="mt-4">
-          <label className="text-[10px] text-[#8e999e]" htmlFor="ui-locale">
-            {t("shell.language")}
-          </label>
-          <select
-            id="ui-locale"
-            className="mt-1 w-full rounded-md border border-white/[.12] bg-white/[.06] px-2 py-1.5 text-[12px] text-[#eef0ee]"
-            value={getUiLocaleOverride() ?? ""}
-            onChange={(e) =>
-              setUiLocaleOverride(
-                (e.target.value || null) as Parameters<typeof setUiLocaleOverride>[0],
-              )
-            }
+      {sharedProject ? (
+        <nav className="workspace-primary" aria-label={t("shell.primaryNav")}>
+          <Link
+            to="/app"
+            search={{ owner: sharedProject.ownerId, project: sharedProject.projectId }}
+            onClick={onNavigate}
           >
-            <option value="">{t("shell.languageProjectDefault")}</option>
-            <option value="en">English</option>
-            <option value="pl">Polski</option>
-            <option value="sv">Svenska</option>
-            <option value="da">Dansk</option>
-          </select>
-        </div>
-        <button
-          type="button"
-          onClick={onSignOut}
-          className="mt-4 flex items-center gap-2 border-0 bg-transparent p-0 text-[12px] text-[#d7dcdd] hover:text-white"
-        >
-          <SignOut size={17} className="text-[#a7b8ca]" /> {t("shell.signOut")}
-        </button>
+            <ChatCircleDots size={20} />
+            {t("chat.title")}
+          </Link>
+          <Link to="/app/notifications" onClick={onNavigate}>
+            <Bell size={20} />
+            {t("notifications.title")}
+          </Link>
+        </nav>
+      ) : (
+        <>
+          <PrimaryNav t={t} pathname={pathname} onNavigate={onNavigate} />
+          {current && current !== "/app/today" && (
+            <div className="workspace-links workspace-secondary">{secondary(current)}</div>
+          )}
+          <div className="workspace-links workspace-shortcuts">
+            <h2>{t("workspace.shortcuts")}</h2>
+            {pendingCount !== undefined && (
+              <>
+                <Link to="/app/actions" search={{ scope: "active" }} onClick={onNavigate}>
+                  <CheckCircle size={18} />
+                  {t("workspace.approvals")}
+                  {pendingCount > 0 && (
+                    <span className="ml-auto rounded-md bg-white px-2 text-xs text-[#175fba]">
+                      {pendingCount}
+                    </span>
+                  )}
+                </Link>
+                <Link
+                  to="/app/plan"
+                  search={{ view: "calendar" }}
+                  onClick={onNavigate}
+                  data-section-active={
+                    (pathname === "/app/plan" && planView === "calendar") || undefined
+                  }
+                >
+                  <Clock size={18} />
+                  {t("workspace.schedule")}
+                </Link>
+                <Link to="/app/today" hash="activity" onClick={onNavigate}>
+                  <ClockCounterClockwise size={18} />
+                  {t("today.activity")}
+                </Link>
+              </>
+            )}
+            <details open={LINKS.team.some(([, to]) => to === pathname) || undefined}>
+              <summary>
+                <UsersThree size={18} />
+                {t("team.title")}
+                <CaretDown size={14} className="ml-auto" />
+              </summary>
+              {secondary("team")}
+            </details>
+          </div>
+        </>
+      )}
+
+      <div className="workspace-links mt-auto pt-6">
+        {!sharedProject && (
+          <details open={LINKS.settings.some(([, to]) => to === pathname) || undefined}>
+            <summary>
+              <GearSix size={18} />
+              {t("shell.nav.settings")}
+              <CaretDown size={14} className="ml-auto" />
+            </summary>
+            {secondary("settings")}
+          </details>
+        )}
+        <details>
+          <summary>
+            {isOwner ? <Crown size={18} /> : <Briefcase size={18} />}
+            <span className="truncate">{accountEmail ?? t("shell.account")}</span>
+            <CaretDown className="ml-auto" size={14} />
+          </summary>
+          <div className="px-3 py-2 text-xs">
+            {t("shell.projects")} · {projects.length} / {isOwner ? "∞" : MAX_PROJECTS_PER_USER}
+          </div>
+          <Link to="/app/billing" onClick={onNavigate}>
+            <CreditCard size={16} /> {t("shell.manageSubscription")}
+          </Link>
+          <div className="mt-4">
+            <label className="text-xs" htmlFor={localeId}>
+              {t("shell.language")}
+            </label>
+            <select
+              id={localeId}
+              className="mt-1 min-h-11 w-full rounded-md border bg-white px-2 py-1.5 text-sm"
+              value={getUiLocaleOverride() ?? ""}
+              onChange={(e) =>
+                setUiLocaleOverride(
+                  (e.target.value || null) as Parameters<typeof setUiLocaleOverride>[0],
+                )
+              }
+            >
+              <option value="">{t("shell.languageProjectDefault")}</option>
+              <option value="en">English</option>
+              <option value="pl">Polski</option>
+              <option value="sv">Svenska</option>
+              <option value="da">Dansk</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            onClick={onSignOut}
+            className="mt-2 flex min-h-11 items-center gap-2 px-2 text-sm"
+          >
+            <SignOut size={17} /> {t("shell.signOut")}
+          </button>
+        </details>
       </div>
     </div>
   );

@@ -12,6 +12,7 @@
  *
  * Pure — no I/O, no store access; `now` injectable for tests.
  */
+import { connectorConfigured } from "./launch";
 import type { ContentAsset, Project } from "./types";
 import { publishBlockers } from "./checklist";
 import { effectivePublishMode } from "./publish-targets";
@@ -24,6 +25,16 @@ import { scheduledUpdateRefusal } from "./scheduled-published-updates";
  */
 const TICK_MS = 5 * 60_000;
 const DEFAULT_LEAD_MS = 15 * 60_000;
+
+// Scheduled custom publications send the draft first, even for an update.
+export function scheduleConnectorReady(project: Project): boolean {
+  if (!connectorConfigured(project)) return false;
+  if (project.connectorType === "wordpress")
+    return Boolean(project.wordpress?.siteUrl?.trim() && project.wordpress.username?.trim());
+  if (project.connectorType === "shopify")
+    return Boolean(project.shopify?.shopDomain?.trim() && project.shopify.defaultBlogId);
+  return !!project.publishEndpoint?.trim() && !!project.livePublishEndpoint?.trim();
+}
 
 export interface PublishReadiness {
   ready: boolean;
@@ -54,6 +65,8 @@ export function publishReadiness(
   }
   if (!project || effectivePublishMode(project) === "draftOnly") {
     reasons.push("No live publish mode is set — configure one in Project Setup.");
+  } else if (!scheduleConnectorReady(project)) {
+    reasons.push("Finish connecting your website in Project Setup before scheduling publication.");
   }
   if (project) {
     for (const blocker of publishBlockers(asset, project, corpus)) {

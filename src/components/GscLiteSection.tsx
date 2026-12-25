@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useId, useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -72,6 +72,8 @@ export function GscLiteSection({ project, onsite }: { project: Project; onsite?:
 function GscLiteContent({ project, onsite }: { project: Project; onsite?: OnsitePerf[] }) {
   const t = useT();
   const content = useStore((s) => s.content.filter((c) => c.projectId === project.id));
+  const fileId = useId();
+  const labelId = useId();
   const fileRef = useRef<HTMLInputElement>(null);
   const [label, setLabel] = useState("");
   const [property, setProperty] = useState(project.gscOAuth?.selectedSite?.siteUrl ?? "");
@@ -197,25 +199,33 @@ function GscLiteContent({ project, onsite }: { project: Project; onsite?: Onsite
 
       {/* Import controls */}
       <div className="mt-3 flex flex-wrap items-end gap-3">
-        <div>
-          <label className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
+        <div className="min-w-0 max-w-full">
+          <label
+            htmlFor={fileId}
+            className="text-xs uppercase tracking-[0.16em] text-muted-foreground"
+          >
             {t("gsc.file")}
           </label>
           <input
+            id={fileId}
             ref={fileRef}
             type="file"
             accept=".csv,text/csv"
             disabled={importing}
             onChange={() => setPreview(null)}
-            className="mt-1.5 block text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-secondary/60 file:px-3 file:py-1.5 file:text-sm"
+            className="mt-1.5 block w-full min-w-0 max-w-full text-sm file:mr-3 file:rounded-md file:border file:border-border file:bg-secondary/60 file:px-3 file:py-1.5 file:text-sm"
           />
         </div>
-        <div>
-          <label className="text-xs uppercase tracking-[0.16em] text-muted-foreground">
+        <div className="min-w-0 max-w-full">
+          <label
+            htmlFor={labelId}
+            className="text-xs uppercase tracking-[0.16em] text-muted-foreground"
+          >
             {t("gsc.label")}
           </label>
           <Input
-            className="mt-1.5 w-48"
+            id={labelId}
+            className="mt-1.5 w-48 max-w-full"
             value={label}
             disabled={importing}
             onChange={(e) => setLabel(e.target.value)}

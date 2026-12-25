@@ -1,3 +1,4 @@
+import { stagedWorkspace } from "./workspace-fallback";
 import { stagedConsentFallback } from "./configuration-consent-fallback";
 import { stagedChatGptChannel } from "./chatgpt-channel-fallback";
 import { createHash } from "node:crypto";
@@ -78,7 +79,7 @@ it("keeps staged Irish outside runtime and assigns each authored key once", () =
   const keys = GA_STAGED_BATCHES.flatMap((batch) => Object.keys(batch.copy));
   expect(new Set(keys).size).toBe(keys.length);
   expect(Object.keys(GA_STAGED_CATALOG).sort()).toEqual(keys.sort());
-  expect(keys).toHaveLength(5204);
+  expect(keys).toHaveLength(5260);
   expect(Object.isFrozen(GA_STAGED_CATALOG)).toBe(true);
 });
 it("covers the complete current English interface key set", () => {
@@ -135,6 +136,9 @@ it("does not copy English text into authored Irish values", () => {
   );
   expect([...nativeIntake].sort()).toEqual(Object.keys(nativeIntakeCopy.en).sort());
   expect(nativeIntake.size).toBe(120);
+  expect(Object.keys(stagedWorkspace.copy)).toHaveLength(56);
+  for (const [key, text] of Object.entries(stagedWorkspace.copy))
+    expect(GA_STAGED_CATALOG[key], key).toBe(text);
   const unchanged = Object.entries(GA_STAGED_CATALOG).filter(
     ([key, value]) =>
       value === UI_CATALOGS.en[key] &&
@@ -147,7 +151,8 @@ it("does not copy English text into authored Irish values", () => {
       !manualCapture.has(key) &&
       !nativeIntake.has(key) &&
       !Object.hasOwn(stagedConsentFallback, key) &&
-      !Object.hasOwn(stagedChatGptChannel.copy, key),
+      !Object.hasOwn(stagedChatGptChannel.copy, key) &&
+      !Object.hasOwn(stagedWorkspace.copy, key),
   );
   expect(unchanged.map(([key]) => key)).toEqual([]);
   for (const key of properNames) expect(GA_STAGED_CATALOG[key]).toBe(UI_CATALOGS.en[key]);

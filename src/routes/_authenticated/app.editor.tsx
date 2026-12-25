@@ -1,3 +1,14 @@
+import { scheduleConnectorReady } from "@/lib/calendar-schedule";
+import { scheduledUpdateRefusal } from "@/lib/scheduled-published-updates";
+import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
+import { useEditorExitGuard } from "@/hooks/useEditorExitGuard";
+import {
+  ContentLibrary,
+  WorkflowBar,
+  ReviewProof,
+  type EditorPanel,
+} from "@/components/EditorWorkflow";
+import { calendarDate, scheduleTime } from "@/lib/workspace-schedule";
 import { draftSelectionChanged } from "@/lib/draft-selection";
 import { ArticleImageThumbnail } from "@/components/ArticleImageThumbnail";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -38,7 +49,8 @@ import {
   updateOpportunity,
   approveProjectInternalPath,
   getState,
-  reloadWorkspaceForUser,
+  getWorkspaceSaveContext,
+  hasUnsavedWorkspaceChanges,
   useWorkspaceSaveStatus,
 } from "@/lib/store";
 import { confirmWorkspaceSave } from "@/lib/editor-save";
@@ -147,12 +159,7 @@ import type {
   HookType,
   HookProposal,
 } from "@/lib/types";
-import {
-  formatDateTime,
-  formatDateTimeLocal,
-  formatDateTimeLocalInput,
-  parseDateTimeLocalInput,
-} from "@/lib/format";
+import { formatDateTime, formatDateTimeLocal, formatDateTimeLocalInput } from "@/lib/format";
 // P0.3 — Preview and Export use the SAME canonical converter as publishing, so
 // what you see is what publishes (tables, links, bold, ordered lists included).
 // P0.4 — resolve internal links against the same inventory the publisher uses,
@@ -211,7 +218,16 @@ import { toast } from "sonner";
 import { z } from "zod";
 
 export const Route = createFileRoute("/_authenticated/app/editor")({
-  validateSearch: z.object({ id: z.string().optional() }),
+  validateSearch: z.object({
+    id: z.string().optional(),
+    returnDay: z
+      .string()
+      .refine((day) => !!calendarDate(day))
+      .optional()
+      .catch(undefined),
+    returnScale: z.enum(["day", "week", "month"]).optional().catch(undefined),
+    panel: z.enum(["write", "review", "publish"]).optional().catch(undefined),
+  }),
   head: () => ({
     meta: [
       { title: "Content Editor — Milo Growth" },
@@ -245,7 +261,7 @@ function EditorPage() {
 
   async function selectAsset(id: string | undefined, replace = false) {
     if (id === search.id) return;
-    await navigate({ to: "/app/editor", search: { id }, replace });
+    await navigate({ to: "/app/editor", search: { id }, replace, ignoreBlocker: replace });
   }
 
   async function confirmDelete() {
@@ -289,42 +305,20 @@ function EditorPage() {
 
   return (
     <AppShell title={t("editor.title")} description={t("editor.subtitle")}>
-      <div className="milo-editor-layout grid min-w-0 lg:grid-cols-[260px_minmax(0,1fr)] gap-6">
-        <aside className="rounded-xl border border-border bg-card p-3 h-fit max-h-[50vh] overflow-y-auto lg:sticky lg:top-6 lg:max-h-[calc(100vh-48px)]">
-          <div className="px-2 py-1 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-            {t("editor.assets")}
-          </div>
-          <ul className="mt-1 space-y-0.5">
-            {assets.length === 0 ? (
-              <li className="px-2 py-6 text-xs text-muted-foreground">{t("editorScreen.empty")}</li>
-            ) : (
-              assets.map((a) => (
-                <li key={a.id}>
-                  <button
-                    onClick={() => void selectAsset(a.id)}
-                    aria-current={selectedId === a.id ? "true" : undefined}
-                    className={
-                      "w-full text-left rounded-md px-3 py-2 transition-colors " +
-                      (selectedId === a.id ? "bg-accent/25" : "hover:bg-secondary/60")
-                    }
-                  >
-                    <div className="text-sm font-medium line-clamp-2 [overflow-wrap:anywhere]">
-                      {a.title}
-                    </div>
-                    <div className="text-[10px] uppercase tracking-[0.14em] text-muted-foreground mt-0.5">
-                      {a.assetType ? `${t(`editorScreen.assetType.${a.assetType}`)} · ` : ""}
-                      {t(`status.${a.status}`)}
-                    </div>
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
-        </aside>
-
+      <div className="milo-editor-layout grid min-w-0 lg:grid-cols-[220px_minmax(0,1fr)] xl:grid-cols-[252px_minmax(0,1fr)] gap-4 xl:gap-6">
+        <ContentLibrary
+          key={activeProjectId}
+          assets={assets}
+          selectedId={selectedId}
+          onSelect={(id) => void selectAsset(id)}
+        />
         {asset ? (
           <div className="min-w-0">
-            <Editor key={asset.id} asset={asset} onRequestDelete={() => setDeleteId(asset.id)} />
+            <Editor
+              key={asset.projectId + ":" + asset.id}
+              asset={asset}
+              onRequestDelete={() => setDeleteId(asset.id)}
+            />
           </div>
         ) : search.id && requested.status !== "present" ? (
           <div
@@ -391,6 +385,31 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   const t = useT();
   const locale = useAppLanguage();
   const { user } = useAuth();
+  const search = Route.useSearch();
+  const [panel, setPanel] = useState<EditorPanel>(
+    search.panel ??
+      (asset.scheduledPublishStatus === "review_required" || asset.status === "In Review"
+        ? "review"
+        : "write"),
+  );
+  const [changeTime, setChangeTime] = useState(false);
+  const panelTarget = useRef<EditorPanel | null>(null);
+  function openPanel(next: EditorPanel) {
+    if (panel === next) return;
+    panelTarget.current = next;
+    setPanel(next);
+  }
+  useEffect(() => {
+    if (!panelTarget.current) return;
+    panelTarget.current = null;
+    document
+      .getElementById(panel === "publish" ? "publication-controls" : "article-" + panel)
+      ?.focus({ preventScroll: true });
+    document.getElementById("article-start")?.scrollIntoView({ block: "start" });
+  }, [panel]);
+  useEffect(() => {
+    if (search.panel) setPanel(search.panel);
+  }, [search.panel]);
   const [f, setF] = useState<ContentAsset>(asset);
   const [approvalRevision, setApprovalRevision] = useState(0);
   const [approvalSnapshot, setApprovalSnapshot] = useState<PublicationApprovalSnapshot | null>(
@@ -1054,15 +1073,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   // "saved" in that window; see confirmSave above for the toast half of the fix.
   const workspaceSaveStatus = useWorkspaceSaveStatus();
 
-  useEffect(() => {
-    if (!isDirty) return;
-    const warn = (e: BeforeUnloadEvent) => {
-      e.preventDefault();
-      e.returnValue = "";
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [isDirty]);
+  useEditorExitGuard(isDirty, t("flow.discard"));
 
   /**
    * Merge the form's own fields onto the CURRENT stored record.
@@ -1145,7 +1156,8 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     a.download = `${f.slug || "asset"}.${type}`;
     a.click();
     URL.revokeObjectURL(url);
-    void confirmSave("Exported");
+    // A file download must never alter publication eligibility.
+    if (isDirty) void confirmSave();
   };
 
   const copy = async () => {
@@ -1171,9 +1183,12 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   // Exact-version approval only ever covers the asset/project/paths/revision/user
   // actually checked — see editorApprovalState. No project means there is nothing
   // to check yet, so the primary action falls back to the editorial path.
+  // The destination and remote object ID may change without bumping updatedAt.
+  // Read the saved asset when clean so both approval checks see that change.
+  const approvalAsset = isDirty ? f : live;
   const approvalState = project
     ? editorApprovalState(approvalSnapshot, {
-        asset: f,
+        asset: approvalAsset,
         project,
         paths: activePaths,
         revision: approvalRevision,
@@ -1187,7 +1202,35 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   // updatedAt), but the editorial status comes from the form the user is reading.
   const primaryAction = editorPrimaryAction({ ...live, status: f.status }, isDirty, approvalState);
 
-  const goLiveInstant = parseDateTimeLocalInput(goLiveLocal);
+  const { instant: goLiveInstant, error: timeError } = scheduleTime(goLiveLocal);
+  const { stale, refresh } = useScheduleRefresh();
+  const confirmed = workspaceSaveStatus.kind === "saved";
+  const editorialReady = live.status === "Approved" || live.status === "Exported";
+  const versionReady =
+    editorialReady && approvalState === "current" && confirmed && !isDirty && !stale;
+  const acting = !!busy || sending || scheduling || publishingLive;
+  const epoch = getWorkspaceSaveContext().epoch;
+  function inSession() {
+    const state = getState();
+    return (
+      mountedRef.current &&
+      state.hydrated &&
+      !!user?.id &&
+      state.userId === user.id &&
+      state.activeProjectId === asset.projectId &&
+      getWorkspaceSaveContext().epoch === epoch
+    );
+  }
+  function canScheduleNow() {
+    return (
+      inSession() &&
+      !acting &&
+      versionReady &&
+      !publishBlocked &&
+      !hasUnsavedWorkspaceChanges() &&
+      getState().content.includes(live)
+    );
+  }
   const goLiveValid = Boolean(goLiveInstant && !Number.isNaN(goLiveInstant.getTime()));
   // Local rendering: the label must echo the wall-clock time the user just
   // typed into the datetime-local input, not its UTC translation.
@@ -1205,33 +1248,40 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   // An already-live article may schedule an UPDATE of the same destination: the
   // current page stays live until the slot, and the server binds the queue row to
   // this exact approved version (see scheduled-published-updates).
-  const canSchedule = live.status === "Approved" && publishMode !== "draftOnly";
-
-  async function refreshWorkspace() {
-    const uid = getState().userId;
-    if (uid) await reloadWorkspaceForUser(uid);
-  }
+  const scheduleConnected = !!project && scheduleConnectorReady(project);
+  const updateIssue = project ? scheduledUpdateRefusal(live, project) : null;
+  const canSchedule =
+    editorialReady && publishMode !== "draftOnly" && scheduleConnected && !updateIssue;
 
   async function armSchedule() {
     if (isDirty) {
       toast.info(t("approval.needed"));
       return;
     }
-    if (!goLiveValid) return;
+    const slot = scheduleTime(goLiveLocal);
+    if (!slot.instant || +slot.instant !== Number(goLiveInstant)) {
+      toast.error(t("flow." + (slot.error ?? "changed")));
+      return;
+    }
+    if (!canScheduleNow() || !canSchedule) {
+      toast.info(t("flow.wait"));
+      return;
+    }
     setScheduling(true);
     try {
       await scheduleContentPublishFn({
         data: {
           assetId: asset.id,
-          publishAt: goLiveInstant!.toISOString(),
+          publishAt: slot.instant.toISOString(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
       });
       // The mirror is written SERVER-side by the scheduling fn, so the client has
       // to re-read the workspace or the editor would keep showing the old state.
-      await refreshWorkspace();
+      if (!(await refresh()) || !inSession()) return;
       toast.success(t("editor.schedule.armed", { when: goLiveLabel }));
       setGoLiveLocal("");
+      setChangeTime(false);
     } catch (e) {
       toast.error(
         e instanceof Error && e.message === "publication_approval_required"
@@ -1248,13 +1298,24 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   }
 
   async function resumeReviewedSchedule() {
-    if (isDirty || !live.scheduledPublishAt) return;
+    if (
+      !canScheduleNow() ||
+      !canSchedule ||
+      live.scheduledPublishStatus !== "review_required" ||
+      !live.scheduledPublishAt
+    )
+      return;
+    if (!(Date.parse(live.scheduledPublishAt) >= Date.now() + SCHEDULE_TICK_MS)) {
+      toast.error(t("flow.soon"));
+      setChangeTime(true);
+      return;
+    }
     setScheduling(true);
     try {
       await scheduleContentPublishFn({
         data: { assetId: asset.id, publishAt: live.scheduledPublishAt },
       });
-      await refreshWorkspace();
+      if (!(await refresh()) || !inSession()) return;
       toast.success(t("approval.resumed"));
     } catch (e) {
       toast.error(
@@ -1270,6 +1331,16 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   }
 
   async function cancelSchedule() {
+    if (
+      !inSession() ||
+      stale ||
+      isDirty ||
+      !confirmed ||
+      acting ||
+      !getState().content.includes(live) ||
+      !window.confirm(t("flow.cancelSlot"))
+    )
+      return;
     setScheduling(true);
     try {
       const res = await cancelScheduledPublishFn({ data: { assetId: asset.id } });
@@ -1278,7 +1349,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         toast.error(t("editor.schedule.inFlight"));
         return;
       }
-      await refreshWorkspace();
+      if (!(await refresh()) || !inSession()) return;
+      setChangeTime(false);
+      setGoLiveLocal("");
       toast.success(t("editor.schedule.cancelled"));
     } catch (e) {
       toast.error(e instanceof Error ? e.message : t("editorScreen.cancelScheduleFailed"));
@@ -1293,11 +1366,36 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     setSendOpen(true);
   }
 
+  const newDestination = !!(
+    project &&
+    draftSelectionChanged(asset, project, {
+      slug: (publishSlug || asset.publishSlug || asset.slug || "").trim(),
+      destinationType:
+        isWordPress || isShopify
+          ? (asset.publishDestinationType ?? project.defaultDestinationType ?? "blogPost")
+          : destType,
+    })
+  );
+  const canSend =
+    !!project &&
+    !acting &&
+    !isDirty &&
+    confirmed &&
+    !publishBlocked &&
+    !stale &&
+    (newDestination || versionReady);
   async function doSend() {
+    if (!canSend || !inSession() || !getState().content.includes(live)) return;
     setSending(true);
     try {
-      flushPendingEdits();
+      const sendingSnapshot = flushPendingEdits();
       await saveWorkspaceNow();
+      if (
+        !inSession() ||
+        hasUnsavedWorkspaceChanges() ||
+        !getState().content.includes(sendingSnapshot)
+      )
+        throw new Error(t("flow.lost"));
       await sendContentToWebsite(asset.id, destType, publishSlug);
       toast.success(t("editorScreen.sent"));
       setSendOpen(false);
@@ -1325,12 +1423,32 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
    * and publishing are different verbs and this one never distributes.
    */
   async function approve(approved = true) {
-    if (!project || busy) return;
+    if (
+      !project ||
+      acting ||
+      isDirty ||
+      !confirmed ||
+      !inSession() ||
+      !getState().content.includes(live) ||
+      hasUnsavedWorkspaceChanges() ||
+      (approved
+        ? !(approvalState === "needed" || (approvalState === "current" && !editorialReady))
+        : approvalState !== "current")
+    )
+      return;
     setBusy("approval");
     try {
       const reviewed = save(approved ? "Approved" : "In Review");
       const expectedVersion = await publicationVersion(reviewed, project, activePaths);
       await saveWorkspaceNow();
+      if (
+        !inSession() ||
+        hasUnsavedWorkspaceChanges() ||
+        !getState().content.includes(reviewed) ||
+        !getState().projects.includes(project) ||
+        (latestFormRef.current !== f && editorFormDirty(latestFormRef.current, reviewed))
+      )
+        throw new Error("review_context_changed");
       await setPublicationApprovalFn({
         data: {
           projectId: project.id,
@@ -1341,15 +1459,30 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       });
       setApprovalRevision((v) => v + 1);
       toast.success(t(approved ? "approval.saved" : "approval.withdrawn"));
-    } catch {
-      toast.error(t("approval.failed"));
+    } catch (error) {
+      setApprovalRevision((v) => v + 1);
+      toast.error(
+        t(
+          error instanceof Error && error.message === "review_context_changed"
+            ? "flow.lost"
+            : "approval.failed",
+        ),
+      );
     } finally {
       setBusy(null);
     }
   }
 
   async function doPublishLive() {
-    if (isDirty) {
+    if (
+      !versionReady ||
+      acting ||
+      !inSession() ||
+      publishBlocked ||
+      !liveConfigured ||
+      live.publishStatus !== "sent" ||
+      !getState().content.includes(live)
+    ) {
       setLiveConfirmOpen(false);
       toast.info(t("approval.needed"));
       return;
@@ -1379,18 +1512,36 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   }
 
   return (
-    <div className="rounded-lg border border-border bg-card">
+    <div className="article-workspace" id="article-start">
+      {search.returnDay && (
+        <Link
+          className="flow-link article-return"
+          to="/app/plan"
+          search={{ view: "calendar", day: search.returnDay, scale: search.returnScale ?? "week" }}
+        >
+          ← {t("flow.back")}
+        </Link>
+      )}
       {/* Asset metadata header (Content Engine 2.0) */}
-      <div className="px-5 py-4 border-b border-border">
-        <div className="flex flex-wrap items-center gap-2">
+      <header className="article-heading">
+        <div className="flow-line">
           {f.assetType ? (
             <span className="text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 rounded-full border bg-accent/30 border-accent/40 text-accent-foreground">
               {t(`editorScreen.assetType.${f.assetType}`)}
             </span>
           ) : null}
-          <h2 className="font-display text-lg text-foreground">{f.title}</h2>
+          <StageChip
+            stage={editorStage}
+            detail={
+              live.scheduledPublishAt
+                ? formatDateTimeLocal(live.scheduledPublishAt, locale)
+                : undefined
+            }
+          />
+          {isDirty && <span className="text-xs text-amber-800">{t("editorScreen.unsaved")}</span>}
         </div>
-        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+        <h2>{f.title}</h2>
+        <div className="article-meta">
           {f.sourceOpportunityTitle ? (
             <span>
               {t("editorScreen.create.source", { source: f.sourceOpportunityTitle })}
@@ -1424,96 +1575,82 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               {t("onboarding.summary.language")}: {f.language}
             </span>
           ) : null}
-          <span>{formatDateTime(f.createdAt ?? f.updatedAt, locale)}</span>
+          <span>{formatDateTimeLocal(f.createdAt ?? f.updatedAt, locale)}</span>
           <span>
-            {t("editor.status")}: {t(`status.${f.status}`)}
-          </span>
-          {/* Same chip the Plan board renders, so "where is this" reads
-              identically on both screens. It knows things the status alone does
-              not: armed, sent to the site, failed, already live. */}
-          <StageChip
-            stage={editorStage}
-            detail={
-              live.scheduledPublishAt
-                ? formatDateTimeLocal(live.scheduledPublishAt, locale)
-                : undefined
-            }
-          />
-        </div>
-        <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-2 text-xs text-foreground/80">
-          <Sparkles className="h-3.5 w-3.5 shrink-0 text-gold/80 mt-0.5" />
-          <span>
-            {t("editor.aiReviewNote")} {t("approval.help")}
+            {t("flow.contentStatus")} · {t(`status.${f.status}`)}
           </span>
         </div>
-      </div>
-
-      {project && (
-        <div className="px-5 py-2">
+      </header>
+      {stale && (
+        <div role="alert" className="article-proof">
+          <p>{t("flow.refresh")}</p>
+          <button
+            className="flow-link"
+            disabled={!confirmed || isDirty || acting}
+            onClick={() => void refresh()}
+          >
+            {t("common.retry")}
+          </button>
+        </div>
+      )}
+      <WorkflowBar
+        panel={panel}
+        held={live.scheduledPublishStatus === "review_required"}
+        primary={primaryAction}
+        busy={acting}
+        onPanel={openPanel}
+        onSave={() => void confirmSave()}
+        onSubmit={() => {
+          void confirmSave("In Review");
+          openPanel("review");
+        }}
+      />
+      <ReviewProof
+        panel={panel}
+        dirty={isDirty}
+        confirmed={confirmed}
+        busy={acting}
+        approval={approvalState}
+        editorialReady={editorialReady}
+        onDecide={approve}
+        onPanel={openPanel}
+      >
+        {project && (
           <PublicationApprovalStatus
-            asset={f}
+            asset={approvalAsset}
             project={project}
             paths={activePaths}
             dirty={isDirty}
             revision={approvalRevision}
             onStateChange={setApprovalSnapshot}
           />
-        </div>
-      )}
-      {/* One deterministic next step, in priority order: unsaved edits always win
-          (Save); otherwise advance the editorial workflow (Mark in review,
-          Approve); once distribution has started or an exact-version approval
-          already covers this asset, point at the real publication controls below
-          instead of duplicating or short-circuiting them. Every save here goes
-          through confirmSave, so success is only reported once the server has
-          durably confirmed the write. */}
-      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4">
-        <span
-          className={
-            isDirty ? "text-xs font-medium text-amber-600" : "text-xs text-muted-foreground"
-          }
-        >
-          {isDirty
-            ? t("editorScreen.unsaved")
-            : `${t("editor.status")}: ${t(`status.${f.status}`)}`}
-        </span>
-        {primaryAction === "save" ? (
-          <Button size="sm" onClick={() => void confirmSave()}>
-            <Save className="h-3.5 w-3.5" /> {t("common.save")}
-          </Button>
-        ) : primaryAction === "markInReview" ? (
-          <Button size="sm" onClick={() => void confirmSave("In Review")}>
-            {t("editor.action.markInReview")}
-          </Button>
-        ) : primaryAction === "approve" ? (
-          <Button size="sm" onClick={() => approve()} disabled={Boolean(busy)}>
-            <Check className="h-3.5 w-3.5" /> {t("editor.action.approve")}
-          </Button>
-        ) : (
-          <Button size="sm" asChild>
-            <a href="#publication-controls">{t("editor.action.reviewPublication")}</a>
-          </Button>
         )}
-      </div>
+        {approvalState === "unavailable" && project && (
+          <button
+            className="flow-link"
+            disabled={acting}
+            onClick={() => setApprovalRevision((v) => v + 1)}
+          >
+            {t("common.retry")}
+          </button>
+        )}
+      </ReviewProof>
       {/* Everything else stays reachable, but out of the way — <details> is
           natively keyboard-operable (focusable summary, Enter/Space toggles) with
           no extra ARIA wiring needed. */}
-      <details className="px-5 pb-4 border-b border-border">
+      <details className="article-tools" hidden={panel !== "write"}>
         <summary className="w-fit cursor-pointer rounded-sm text-xs text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2">
           {t("editor.action.moreActions")}
         </summary>
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-3">
-            <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-              {t("editor.status")}
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs text-muted-foreground">{t("flow.contentStatus")}</span>
             <Select
               value={f.status}
-              // Plain status write. Selecting "Approved" here used to invoke approve(),
-              // which published live with no confirmation — an irreversible act on a
-              // control that reads as reversible. Approving never distributes now, so
-              // this is a straightforward save either way.
-              onValueChange={(v) => void confirmSave(v as ContentStatus)}
+              // Publication-eligible states can only be reached through Review.
+              onValueChange={(v) => {
+                if (v === "Draft" || v === "In Review" || v === "Rejected") void confirmSave(v);
+              }}
             >
               <SelectTrigger className="h-8 w-36 text-xs">
                 <SelectValue />
@@ -1522,7 +1659,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 {(
                   ["Draft", "In Review", "Approved", "Rejected", "Exported"] as ContentStatus[]
                 ).map((s) => (
-                  <SelectItem key={s} value={s}>
+                  <SelectItem key={s} value={s} disabled={s === "Approved" || s === "Exported"}>
                     {t(`status.${s}`)}
                   </SelectItem>
                 ))}
@@ -1541,17 +1678,6 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             <Button size="sm" variant="outline" onClick={() => void confirmSave("In Review")}>
               {t("editor.action.markInReview")}
             </Button>
-            <Button size="sm" variant="outline" onClick={() => approve()} disabled={Boolean(busy)}>
-              <Check className="h-3.5 w-3.5" /> {t("editor.action.approve")}
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              onClick={() => approve(false)}
-              disabled={Boolean(busy)}
-            >
-              {t("approval.withdraw")}
-            </Button>
             <Button size="sm" variant="ghost" onClick={() => void confirmSave("Rejected")}>
               <FileX className="h-3.5 w-3.5" /> {t("editor.action.reject")}
             </Button>
@@ -1567,39 +1693,98 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         </div>
       </details>
 
-      {/* Link-safety resolver — every unresolved internal link must be given one
+      <section id="article-review" tabIndex={-1} hidden={panel !== "review"}>
+        {live.scheduledPublishStatus === "review_required" && (
+          <button className="flow-link" onClick={() => openPanel("publish")}>
+            {t("flow.actionHold")} · {t("editor.action.reviewPublication")}
+          </button>
+        )}
+        <div className="article-review-info">
+          <Sparkles size={16} /> <p>{t("editor.aiReviewNote")}</p>
+        </div>
+        {panel === "review" && (
+          <>
+            <style>{PREVIEW_STYLE}</style>
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={t("flow.read")}
+              className="milo-preview article-reader"
+              dangerouslySetInnerHTML={{
+                __html: assembled?.html ?? markdownToHtml(f.markdown, renderOpts),
+              }}
+            />
+          </>
+        )}
+        <h3 className="px-5 pt-4 font-semibold">{t("flow.checks")}</h3>
+        {/* Link-safety resolver — every unresolved internal link must be given one
           explicit state before this article can be sent or published anywhere. */}
-      {hasUnresolvedLinks ? (
-        <div className="px-5 py-3 border-b border-border">
-          <LinkSafetyPanel
-            links={unresolvedLinks}
-            replaceOptions={activePaths}
-            onApprove={approveLinkPath}
-            onReplace={replaceLink}
-            onTextOnly={linkToText}
-            onRemove={removeLink}
-          />
-        </div>
-      ) : null}
+        {hasUnresolvedLinks ? (
+          <div className="px-5 py-3 border-b border-border">
+            <LinkSafetyPanel
+              links={unresolvedLinks}
+              replaceOptions={activePaths}
+              onApprove={approveLinkPath}
+              onReplace={replaceLink}
+              onTextOnly={linkToText}
+              onRemove={removeLink}
+            />
+          </div>
+        ) : null}
 
-      {/* Publishing checklist (P1.1 J) — deterministic states from the canonical
+        {/* Publishing checklist (P1.1 J) — deterministic states from the canonical
           asset. Hard blockers disable the publish buttons; warnings are advisory. */}
-      {project ? (
-        <div id="publishing-checklist" className="px-5 py-3 border-b border-border">
-          <PublishingChecklist items={checklist} schema={schemaCapability} />
-        </div>
-      ) : null}
+        {project ? (
+          <div id="publishing-checklist" className="px-5 py-3 border-b border-border">
+            <PublishingChecklist items={checklist} schema={schemaCapability} />
+          </div>
+        ) : null}
 
+        {/* Milo Score — publishing readiness (Content Quality Engine v1) */}
+        <div className="px-5 py-4 border-b border-border">
+          <MiloScorePanel asset={live} onBeforeAiAction={flushPendingEdits} />
+        </div>
+
+        <div className="flow-line px-5 py-3">
+          <button className="flow-link" onClick={() => openPanel("write")}>
+            {t("flow.write")}
+          </button>
+          <button
+            className="flow-link"
+            onClick={() => document.getElementById("article-proof")?.focus()}
+          >
+            {t("flow.toReview")} ↑
+          </button>
+        </div>
+      </section>
       {/* Publishing v1 — send approved content to the connected website as a draft */}
-      {/* tabIndex -1: the "Review publication" primary action links here by id — a
+      {/* tabIndex -1: the "Review publication" primary action focuses this id — a
           focusable (but not tab-stoppable) target, so activating that link moves
           focus to these controls for keyboard/screen-reader users rather than only
           scrolling the viewport. The visible ring says where focus landed. */}
       <div
         id="publication-controls"
+        hidden={panel !== "publish"}
         tabIndex={-1}
         className="scroll-mt-4 px-5 py-3 border-b border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
+        {publishBlocked && (
+          <button className="flow-link" onClick={() => openPanel("review")}>
+            {t("editor.schedule.blockedCta")} · {publishBlockers.length}
+          </button>
+        )}
+        {publishMode !== "draftOnly" && publishConfigured && !scheduleConnected && (
+          <p role="status" className="pb-3 text-sm">
+            <Link to="/app/setup" className="underline">
+              {t("flow.setup")}
+            </Link>
+          </p>
+        )}
+        {updateIssue && (
+          <p role="status" className="pb-3 text-sm text-amber-800">
+            {updateIssue}
+          </p>
+        )}
         {!publishConfigured ? (
           <p className="text-sm text-muted-foreground inline-flex items-center gap-1.5">
             <Globe className="h-3.5 w-3.5 text-gold/80" />
@@ -1610,7 +1795,12 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         ) : (
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-              <Button size="sm" variant="outline" onClick={openSend} disabled={publishBlocked}>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={openSend}
+                disabled={publishBlocked || acting || isDirty || !confirmed || stale}
+              >
                 <Send className="h-3.5 w-3.5" />
                 {live.publishStatus === "sent"
                   ? t("editor.publish.reSendToWebsite")
@@ -1669,7 +1859,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 <Button
                   size="sm"
                   onClick={() => setLiveConfirmOpen(true)}
-                  disabled={!liveConfigured || publishingLive || publishBlocked || isDirty}
+                  disabled={!liveConfigured || acting || publishBlocked || !versionReady}
                 >
                   {publishingLive ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1741,21 +1931,28 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                   : "—",
               })}
             </p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"
                 onClick={resumeReviewedSchedule}
                 disabled={
-                  isDirty ||
-                  scheduling ||
+                  !versionReady ||
+                  acting ||
+                  publishBlocked ||
+                  !canSchedule ||
                   !live.scheduledPublishAt ||
-                  Date.parse(live.scheduledPublishAt) < Date.now() + 5 * 60000
+                  !(Date.parse(live.scheduledPublishAt) >= Date.now() + SCHEDULE_TICK_MS)
                 }
               >
                 {t("approval.resumeTime")}
               </Button>
-              <Button size="sm" variant="ghost" onClick={cancelSchedule} disabled={scheduling}>
-                {t("common.cancel")}
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={cancelSchedule}
+                disabled={acting || stale || isDirty || !confirmed}
+              >
+                {t("editor.schedule.cancel")}
               </Button>
             </div>
           </div>
@@ -1797,7 +1994,12 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                       when: formatDateTimeLocal(live.scheduledPublishAt, locale),
                     })}
               </span>
-              <Button size="sm" variant="ghost" onClick={cancelSchedule} disabled={scheduling}>
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={cancelSchedule}
+                disabled={acting || stale || isDirty || !confirmed}
+              >
                 {t("editor.schedule.cancel")}
               </Button>
             </div>
@@ -1805,10 +2007,28 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               <p className="mt-1 text-xs text-amber-700">{live.scheduledPublishError}</p>
             ) : null}
           </div>
-        ) : canSchedule ? (
-          <div className="mt-3 rounded-md border border-border bg-card px-3 py-3">
+        ) : null}
+        {canSchedule &&
+          (live.scheduledPublishStatus === "pending" ||
+            live.scheduledPublishStatus === "review_required") && (
+            <button
+              className="flow-link"
+              aria-expanded={changeTime}
+              disabled={acting}
+              onClick={() => setChangeTime(!changeTime)}
+            >
+              {t("flow.replace")}
+            </button>
+          )}
+        {canSchedule &&
+        ((live.scheduledPublishStatus !== "pending" &&
+          live.scheduledPublishStatus !== "review_required") ||
+          changeTime) ? (
+          <div className="article-slot">
             <div className="text-xs font-medium text-foreground">{t("editor.schedule.title")}</div>
-            <p className="mt-0.5 text-xs text-muted-foreground">{t("editor.schedule.hint")}</p>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {t("workspace.deviceTime")} · {Intl.DateTimeFormat().resolvedOptions().timeZone}
+            </p>
             <div className="mt-2 flex flex-wrap items-end gap-2">
               <div>
                 <Label htmlFor={goLiveId} className="text-[10px] uppercase tracking-[0.14em]">
@@ -1817,7 +2037,8 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 <Input
                   id={goLiveId}
                   type="datetime-local"
-                  className="h-8 w-56 text-xs"
+                  className="min-h-11 w-full min-w-0 text-sm"
+                  disabled={acting}
                   value={goLiveLocal}
                   min={minGoLiveLocal}
                   aria-invalid={Boolean(goLiveLocal && !goLiveValid)}
@@ -1830,7 +2051,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                     className="mt-1 text-xs text-destructive"
                     role="alert"
                   >
-                    {t("weekly.invalidTime")}
+                    {t("flow." + timeError)}
                   </p>
                 ) : null}
               </div>
@@ -1839,7 +2060,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               <Button
                 size="sm"
                 onClick={armSchedule}
-                disabled={!goLiveValid || scheduling || publishBlocked || isDirty}
+                disabled={!goLiveValid || acting || publishBlocked || !versionReady}
               >
                 {scheduling ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -1864,11 +2085,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 <button
                   type="button"
                   className="mt-1 underline"
-                  onClick={() =>
-                    document
-                      .getElementById("publishing-checklist")
-                      ?.scrollIntoView({ behavior: "smooth", block: "start" })
-                  }
+                  onClick={() => openPanel("review")}
                 >
                   {t("editor.schedule.blockedCta")}
                 </button>
@@ -1876,11 +2093,6 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             ) : null}
           </div>
         ) : null}
-      </div>
-
-      {/* Milo Score — publishing readiness (Content Quality Engine v1) */}
-      <div className="px-5 py-4 border-b border-border">
-        <MiloScorePanel asset={live} onBeforeAiAction={flushPendingEdits} />
       </div>
 
       <CreateContentDialog
@@ -1957,7 +2169,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             <Button variant="ghost" onClick={() => setSendOpen(false)} disabled={sending}>
               {t("common.cancel")}
             </Button>
-            <Button onClick={doSend} disabled={sending}>
+            {!newDestination && !versionReady && (
+              <span className="text-xs">{t("approval.needed")}</span>
+            )}
+            <Button onClick={doSend} disabled={!canSend}>
               {sending ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
               ) : (
@@ -1965,16 +2180,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               )}
               {sending
                 ? t("editor.sendModal.sending")
-                : project &&
-                    draftSelectionChanged(asset, project, {
-                      slug: (publishSlug || asset.publishSlug || asset.slug || "").trim(),
-                      destinationType:
-                        isWordPress || isShopify
-                          ? (asset.publishDestinationType ??
-                            project.defaultDestinationType ??
-                            "blogPost")
-                          : destType,
-                    })
+                : newDestination
                   ? t("approval.saveDestination")
                   : t("editor.sendModal.send")}
             </Button>
@@ -2011,7 +2217,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 e.preventDefault();
                 doPublishLive();
               }}
-              disabled={publishingLive || isDirty}
+              disabled={acting || !versionReady || publishBlocked}
             >
               {publishingLive ? t("editor.liveModal.publishing") : t("editor.liveModal.publish")}
             </AlertDialogAction>
@@ -2019,34 +2225,41 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         </AlertDialogContent>
       </AlertDialog>
 
-      {effectiveVisualState(f) === "needsVisualUpgrade" ? (
-        <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-4 py-3 text-xs">
-          <span className="text-foreground/80">{t("visual.upgradePrompt")}</span>
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setF((prev) => beginVisualUpgrade(prev))}
-          >
-            {t("visual.upgradeAction")}
-          </Button>
-        </div>
-      ) : null}
-      {effectiveVisualState(f) === "upgrading" || effectiveVisualState(f) === "current"
-        ? (() => {
-            const vc = visualCompleteness(f);
-            return (
-              <div className="mx-5 mt-3 text-xs text-muted-foreground">
-                {t("visual.completeness")}:{" "}
-                <strong className="text-foreground">{vc.score}/100</strong>
-                {vc.missing.length ? (
-                  <> · {vc.missing.map((m) => t(`visual.missing.${m}`)).join(" · ")}</>
-                ) : null}
-              </div>
-            );
-          })()
-        : null}
-
-      <Tabs defaultValue="content" className="px-5 pt-3">
+      <div hidden={panel !== "write"}>
+        {effectiveVisualState(f) === "needsVisualUpgrade" ? (
+          <div className="mx-5 mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-secondary/40 px-4 py-3 text-xs">
+            <span className="text-foreground/80">{t("visual.upgradePrompt")}</span>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setF((prev) => beginVisualUpgrade(prev))}
+            >
+              {t("visual.upgradeAction")}
+            </Button>
+          </div>
+        ) : null}
+        {effectiveVisualState(f) === "upgrading" || effectiveVisualState(f) === "current"
+          ? (() => {
+              const vc = visualCompleteness(f);
+              return (
+                <div className="mx-5 mt-3 text-xs text-muted-foreground">
+                  {t("visual.completeness")}:{" "}
+                  <strong className="text-foreground">{vc.score}/100</strong>
+                  {vc.missing.length ? (
+                    <> · {vc.missing.map((m) => t(`visual.missing.${m}`)).join(" · ")}</>
+                  ) : null}
+                </div>
+              );
+            })()
+          : null}
+      </div>
+      <Tabs
+        id="article-write"
+        tabIndex={-1}
+        hidden={panel !== "write"}
+        defaultValue="content"
+        className="px-5 pt-3"
+      >
         <TabsList className="h-auto max-w-full flex-wrap justify-start">
           <TabsTrigger value="content">{t("editorScreen.tab.content")}</TabsTrigger>
           <TabsTrigger value="meta">{t("editorScreen.tab.metadata")}</TabsTrigger>
@@ -2056,6 +2269,25 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         </TabsList>
 
         <TabsContent value="content" className="space-y-4 py-5">
+          <Field label={t("editorScreen.field.title")}>
+            {(id) => (
+              <Input id={id} value={f.title} onChange={(e) => upd("title", e.target.value)} />
+            )}
+          </Field>
+          <Field label={t("editorScreen.field.h1")}>
+            {(id) => <Input id={id} value={f.h1} onChange={(e) => upd("h1", e.target.value)} />}
+          </Field>
+          <Field label={t("editorScreen.field.markdown")}>
+            {(id) => (
+              <Textarea
+                id={id}
+                rows={16}
+                className="article-body"
+                value={f.markdown}
+                onChange={(e) => upd("markdown", e.target.value)}
+              />
+            )}
+          </Field>
           <EditorialLesson
             key={asset.projectId + ":" + asset.id}
             projectId={asset.projectId}
@@ -2240,25 +2472,6 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             )}
           </div>
 
-          <Field label={t("editorScreen.field.title")}>
-            {(id) => (
-              <Input id={id} value={f.title} onChange={(e) => upd("title", e.target.value)} />
-            )}
-          </Field>
-          <Field label={t("editorScreen.field.h1")}>
-            {(id) => <Input id={id} value={f.h1} onChange={(e) => upd("h1", e.target.value)} />}
-          </Field>
-          <Field label={t("editorScreen.field.markdown")}>
-            {(id) => (
-              <Textarea
-                id={id}
-                rows={16}
-                className="font-mono text-xs"
-                value={f.markdown}
-                onChange={(e) => upd("markdown", e.target.value)}
-              />
-            )}
-          </Field>
           <Field label={t("editorScreen.field.notes")}>
             {(id) => (
               <Textarea
@@ -3284,7 +3497,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             <iframe
               title={t("prev.mobileTitle")}
               sandbox=""
-              className="mx-auto block w-[390px] rounded-lg border border-border bg-white"
+              className="mx-auto block w-[390px] max-w-full rounded-lg border border-border bg-white"
               style={{ height: "70vh" }}
               srcDoc={buildPreviewSrcDoc(
                 assembled?.html ?? markdownToHtml(f.markdown, renderOpts),
