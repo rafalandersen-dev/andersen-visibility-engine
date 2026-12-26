@@ -21,8 +21,7 @@ export const fiPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Ei markkinointitoimistoa",
   "publicHome.selfService": "Itsepalvelu",
   "publicHome.agencyProjects": "Enintään {count} projektia Agency-paketissa",
-  "publicHome.workspaceAlt":
-    "Milo Growthin Suunnitelma-työtila, jossa jäljitettävät hakukoneoptimoinnin mahdollisuudet näkyvät elinkaaritaululla",
+  "publicHome.workspaceAlt": "Tutustu Milo Growthin esimerkkityötilaan",
   "publicHome.onePlan": "Yksi selkeä kuukausisuunnitelma",
   "publicHome.fiveSteps": "Viisi toisiinsa liittyvää vaihetta",
   "publicHome.humanReview": "Ihmisen tarkistus ennen julkaisemista",
@@ -39,10 +38,10 @@ export const fiPublicHome: Readonly<Record<string, string>> = {
     "Laadi sisältöohjeita ja luonnoksia, jotka vastaavat tarkoitusta ja brändisi äänensävyä.",
   "publicHome.publish": "Julkaise",
   "publicHome.publishBody":
-    "Tarkista ja hyväksy sisältö. Varmista sitten julkaisukohde ennen lähettämistä tuetun yhteyden kautta.",
+    "Tee aiheesta luonnos. Muokkaa tekstiä, hyväksy tallennettu versio ja tarkista julkaisukohde ennen ajastamista.",
   "publicHome.measure": "Mittaa",
   "publicHome.measureBody":
-    "Tarkastele saatavilla olevaa näyttöä hauista, käynneistä ja konversioista tehdyn työn rinnalla. Puuttuva tieto ei tarkoita, ettei toimintaa olisi.",
+    "Yhdistä Google Search Console, niin näet, mitkä haut tuovat ihmisiä sivustollesi. Vertaa klikkauksia ja näyttökertoja ennen muutosta ja sen jälkeen.",
   "publicHome.connectedSteps": "Yksi järjestelmä. Jokainen seuraava vaihe liittyy edelliseen.",
   "publicHome.step": "Vaihe {number}",
   "publicHome.siteAudit": "Sivuston auditointi",
@@ -75,7 +74,7 @@ export const fiPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Valinnainen maksullinen lisäosa",
   "publicHome.backlinksHeading": "Backlinks ansaitsee oman työtilansa.",
   "publicHome.backlinksBody":
-    "Analysoi viittaavia verkkotunnuksia, löydä kilpailijoiden linkkietuja, tarkista markkinapaikan tarjoukset ja valmistele yhteydenottoja sekoittamatta ulkoisten julkaisupaikkojen kustannuksia päivittäiseen sisällön suunnitteluun. Maksullinen aktivointi ja ostot odottavat maksujärjestelyjen ja toimittajien hyväksyntää.",
+    "Backlink-tutkimus on erillinen lisäosa. Maksullinen aktivointi ja markkinapaikan ostot eivät ole tällä hetkellä käytettävissä. Sinä päätät, otatko yhteyttä toiseen sivustoon.",
   "publicHome.addonPricing": "Katso lisäosan hinnat",
   "publicHome.exploreFirst": "Tutustu ensin Miloon",
   "publicHome.control": "Hallinta pysyy sinulla.",
@@ -85,7 +84,8 @@ export const fiPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Sisältöarvio on versiokohtainen ja perusteltavissa",
   "publicHome.manageBilling": "Hallinnoi tai peruuta tilaus Laskutus-osiossa",
   "publicHome.simplePlans": "Selkeät paketit",
-  "publicHome.pricingHeading": "Aloita pienestä. Kasva Agency-paketissa jopa {count} projektiin.",
+  "publicHome.pricingHeading":
+    "Yksi ilmainen projekti. Agency-tilauksessa enintään {count} projektia.",
   "publicHome.pricingBody":
     "Valitse tämänhetkiseen tarpeeseesi sopiva käyttötaso. Backlinks pysyy selkeästi erillisenä lisäosana, ja peruutus löytyy tililtäsi.",
   "publicHome.seePricing": "Katso hinnat",

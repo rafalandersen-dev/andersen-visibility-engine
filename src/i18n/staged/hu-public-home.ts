@@ -21,8 +21,7 @@ export const huPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Ügynökség nélkül",
   "publicHome.selfService": "Önkiszolgáló",
   "publicHome.agencyProjects": "Akár {count} projekt az Agency csomagban",
-  "publicHome.workspaceAlt":
-    "A Milo Growth Terv munkaterülete nyomon követhető SEO-lehetőségekkel egy életciklustáblán",
+  "publicHome.workspaceAlt": "Nézz körül egy Milo Growth mintamunkaterületen",
   "publicHome.onePlan": "Egy világos havi terv",
   "publicHome.fiveSteps": "Öt összekapcsolt lépés",
   "publicHome.humanReview": "Emberi ellenőrzés közzététel előtt",
@@ -39,10 +38,10 @@ export const huPublicHome: Readonly<Record<string, string>> = {
     "Készíts tartalmi briefet és vázlatot a szándékhoz és a márkád hangjához igazítva.",
   "publicHome.publish": "Közzététel",
   "publicHome.publishBody":
-    "Ellenőrizd és hagyd jóvá a tartalmat, majd ellenőrizd a célt, mielőtt támogatott kapcsolaton keresztül elküldöd.",
+    "Készíts vázlatot egy témából. Szerkeszd a szöveget, hagyd jóvá a mentett verziót, és ütemezés előtt ellenőrizd a közzététel helyét.",
   "publicHome.measure": "Mérés",
   "publicHome.measureBody":
-    "Tekintsd át a rendelkezésre álló keresési, látogatási és konverziós bizonyítékokat a munka mellett. A hiányzó adat nem jelent nulla tevékenységet.",
+    "Kapcsold össze a Google Search Console-t, hogy lásd, mely keresések hoznak látogatókat az oldaladra. Hasonlítsd össze a kattintásokat és a megjelenítéseket egy változtatás előtt és után.",
   "publicHome.connectedSteps": "Egy rendszer. Minden következő lépés összekapcsolva.",
   "publicHome.step": "{number}. lépés",
   "publicHome.siteAudit": "Webhelyaudit",
@@ -75,7 +74,7 @@ export const huPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Opcionális fizetős kiegészítő",
   "publicHome.backlinksHeading": "A bejövő hivatkozások saját munkaterületet érdemelnek.",
   "publicHome.backlinksBody":
-    "Elemezd a hivatkozó domaineket, keresd meg a versenytársi hivatkozáshiányokat, ellenőrizd a piactéri ajánlatokat, és készíts elő kapcsolatfelvételt anélkül, hogy a külső elhelyezési költségek a napi tartalomtervezésbe keverednének. A fizetős aktiválás és a vásárlások a fizetési és beszállítói elfogadásig szünetelnek.",
+    "A backlinkkutatás külön kiegészítő. A fizetős aktiválás és a piactéri vásárlás jelenleg nem érhető el. Te döntöd el, hogy felveszed-e a kapcsolatot egy másik webhellyel.",
   "publicHome.addonPricing": "Kiegészítő árainak megtekintése",
   "publicHome.exploreFirst": "Először ismerd meg a Milót",
   "publicHome.control": "Az irányítás nálad marad.",
@@ -85,7 +84,8 @@ export const huPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "A tartalmi pontszám verzióspecifikus és megmagyarázható",
   "publicHome.manageBilling": "Előfizetés kezelése vagy lemondása a Számlázásban",
   "publicHome.simplePlans": "Átlátható csomagok",
-  "publicHome.pricingHeading": "Kezdj kicsiben. Bővíts akár {count} projektre az Agency csomagban.",
+  "publicHome.pricingHeading":
+    "Egy ingyenes projekt. Az Agency csomagban legfeljebb {count} projekt.",
   "publicHome.pricingBody":
     "Válaszd a jelenlegi igényeidhez illő használati szintet. A Bejövő hivatkozások egyértelműen külön kiegészítő marad, a lemondás pedig látható a fiókodban.",
   "publicHome.seePricing": "Árak megtekintése",

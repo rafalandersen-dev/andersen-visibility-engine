@@ -32,7 +32,7 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   outreach: "c2bfe98eb710f1587237c92b04696e6f9221e67def7d1080eb7ce08e3d1161b4",
   growth: "79460ac604f31155136687fbf43e146ccd11625f12316625da192cdb8188f136",
   commerce: "6cd0596e8ff09ae38f9decb763ab31a3fe2c311109c9b5f85edc9721d7058ff2",
-  "public home": "f74b8f565042a1533cf486a698685bc2893e51d64b8596fbd336028324a9a1c2",
+  "public home": "c889ae5aba955ab85ae375e7f948949c380e65331fa4b8c743b9337c763d7ce7",
   "public beta": "56482357057b5a2078a2e2d77a1060842aac8ea507051ee06c1007c02372ccb3",
   "beta guide": "8c815e10a73590a6e2911d1b5618d5d545c15a47b3a75462ccaaae6faf33520d",
   "beta controls": "c4dcf4827cb49219199aab22d2969e33f643ade8a8c2c348bb899d61f3a08119",

@@ -267,8 +267,8 @@ export const SL_STAGED_BATCHES = [
     name: "public home",
     copy: slPublicHome,
     namespaces: ["publicHome"],
-    sourceRevision: "f1846ab",
-    sourceHash: "f74b8f565042a1533cf486a698685bc2893e51d64b8596fbd336028324a9a1c2",
+    sourceRevision: "8326bfa",
+    sourceHash: "c889ae5aba955ab85ae375e7f948949c380e65331fa4b8c743b9337c763d7ce7",
   },
   {
     name: "beta screen",

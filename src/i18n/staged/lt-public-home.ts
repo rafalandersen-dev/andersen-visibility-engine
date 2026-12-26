@@ -21,8 +21,7 @@ export const ltPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Be agentūros",
   "publicHome.selfService": "Savitarna",
   "publicHome.agencyProjects": "Iki {count} projektų Agency plane",
-  "publicHome.workspaceAlt":
-    "Milo Growth planavimo darbo sritis su atsekamomis SEO galimybėmis gyvavimo ciklo lentoje",
+  "publicHome.workspaceAlt": "Apžiūrėkite pavyzdinę „Milo Growth“ darbo sritį",
   "publicHome.onePlan": "Vienas aiškus mėnesio planas",
   "publicHome.fiveSteps": "Penki susiję žingsniai",
   "publicHome.humanReview": "Žmogaus peržiūra prieš paskelbiant",
@@ -39,10 +38,10 @@ export const ltPublicHome: Readonly<Record<string, string>> = {
     "Rengkite turinio užduotis ir juodraščius, atitinkančius ketinimą ir jūsų prekės ženklo balsą.",
   "publicHome.publish": "Skelbti",
   "publicHome.publishBody":
-    "Peržiūrėkite ir patvirtinkite turinį, tada patikrinkite paskirties vietą prieš siųsdami per palaikomą jungtį.",
+    "Paverskite temą juodraščiu. Redaguokite tekstą, patvirtinkite išsaugotą versiją ir prieš suplanuodami patikrinkite, kur jis bus paskelbtas.",
   "publicHome.measure": "Matuoti",
   "publicHome.measureBody":
-    "Peržiūrėkite prieinamus paieškos, apsilankymų ir konversijų įrodymus kartu su atliktu darbu. Trūkstami duomenys nereiškia nulinės veiklos.",
+    "Prijunkite „Google Search Console“ ir matykite, kurios paieškos atveda žmones į jūsų svetainę. Palyginkite paspaudimus ir parodymus prieš pakeitimą ir po jo.",
   "publicHome.connectedSteps": "Viena sistema. Kiekvienas kitas žingsnis susietas.",
   "publicHome.step": "{number} žingsnis",
   "publicHome.siteAudit": "Svetainės auditas",
@@ -75,7 +74,7 @@ export const ltPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Neprivalomas mokamas priedas",
   "publicHome.backlinksHeading": "Atgalinėms nuorodoms reikia atskiros darbo srities.",
   "publicHome.backlinksBody":
-    "Analizuokite nukreipiančius domenus, raskite nuorodų spragas, palyginti su konkurentais, peržiūrėkite turgaus pasiūlymus ir parenkite kreipimusis, nemaišydami išorinių talpinimų išlaidų su kasdieniu turinio planavimu. Mokamas aktyvinimas ir pirkimai sustabdyti, kol laukiama mokėjimų ir tiekėjų priėmimo.",
+    "Atgalinių nuorodų tyrimas yra atskiras priedas. Mokamas aktyvinimas ir pirkimai prekyvietėje šiuo metu negalimi. Jūs sprendžiate, ar kreiptis į kitą svetainę.",
   "publicHome.addonPricing": "Peržiūrėti priedo kainas",
   "publicHome.exploreFirst": "Pirmiausia susipažinkite su Milo",
   "publicHome.control": "Kontrolė lieka jūsų rankose.",
@@ -85,7 +84,8 @@ export const ltPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Turinio įvertinimas priklauso nuo versijos ir yra paaiškinamas",
   "publicHome.manageBilling": "Valdykite arba atšaukite prenumeratą skiltyje „Atsiskaitymai“",
   "publicHome.simplePlans": "Aiškūs planai",
-  "publicHome.pricingHeading": "Pradėkite nuo mažo. Agency plane plėskitės iki {count} projektų.",
+  "publicHome.pricingHeading":
+    "Vienas nemokamas projektas. Projektų skaičius su planu „Agency“: iki {count}.",
   "publicHome.pricingBody":
     "Pasirinkite šiandien tinkamą naudojimo lygį. Atgalinės nuorodos lieka aiškiai atskirtu priedu, o atšaukimas visada matomas jūsų paskyroje.",
   "publicHome.seePricing": "Peržiūrėti kainas",

@@ -20,8 +20,7 @@ export const frPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Sans agence",
   "publicHome.selfService": "En libre-service",
   "publicHome.agencyProjects": "Jusqu’à {count} projets avec Agency",
-  "publicHome.workspaceAlt":
-    "Espace Plan de Milo Growth présentant des opportunités SEO traçables sur un tableau des étapes de travail",
+  "publicHome.workspaceAlt": "Explorez un exemple d’espace de travail Milo Growth",
   "publicHome.onePlan": "Un plan mensuel clair",
   "publicHome.fiveSteps": "Cinq étapes reliées",
   "publicHome.humanReview": "Relecture humaine avant publication",
@@ -38,10 +37,10 @@ export const frPublicHome: Readonly<Record<string, string>> = {
     "Préparez des briefs et des brouillons adaptés à l’intention et à la voix de votre marque.",
   "publicHome.publish": "Publier",
   "publicHome.publishBody":
-    "Relisez et approuvez le contenu, puis vérifiez la destination avant l’envoi via une connexion prise en charge.",
+    "Transformez un sujet en brouillon. Modifiez le texte, validez la version enregistrée et vérifiez la destination avant de planifier la publication.",
   "publicHome.measure": "Mesurer",
   "publicHome.measureBody":
-    "Examinez les données disponibles sur les recherches, les visites et les conversions en regard du travail effectué. L’absence de données ne signifie pas une activité nulle.",
+    "Connectez Google Search Console pour voir quelles recherches amènent des visiteurs sur votre site. Comparez les clics et les impressions avant et après une modification.",
   "publicHome.connectedSteps": "Un système. Chaque étape reliée à la suivante.",
   "publicHome.step": "Étape {number}",
   "publicHome.siteAudit": "Audit du site",
@@ -74,7 +73,7 @@ export const frPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Option payante facultative",
   "publicHome.backlinksHeading": "Les liens entrants méritent leur propre espace de travail.",
   "publicHome.backlinksBody":
-    "Analysez les domaines référents, repérez les écarts de liens avec les concurrents, examinez les offres et préparez les prises de contact sans mêler les coûts de placements externes à la planification quotidienne du contenu. L’activation payante et les achats restent suspendus dans l’attente de la validation des paiements et du fournisseur.",
+    "La recherche de backlinks est un module complémentaire distinct. L’activation payante et les achats sur la marketplace sont actuellement indisponibles. C’est vous qui décidez de contacter ou non un autre site.",
   "publicHome.addonPricing": "Voir les tarifs de l’option",
   "publicHome.exploreFirst": "Découvrir Milo d’abord",
   "publicHome.control": "Vous gardez le contrôle.",
@@ -84,7 +83,7 @@ export const frPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Le score du contenu est propre à une version et explicable",
   "publicHome.manageBilling": "Gérez ou résiliez l’abonnement depuis Facturation",
   "publicHome.simplePlans": "Des offres simples",
-  "publicHome.pricingHeading": "Commencez petit. Passez à {count} projets avec Agency.",
+  "publicHome.pricingHeading": "Un projet gratuit. Jusqu’à {count} projets avec l’offre Agency.",
   "publicHome.pricingBody":
     "Choisissez le niveau d’utilisation adapté à vos besoins actuels. Les liens entrants restent une option distincte et la résiliation reste visible dans votre compte.",
   "publicHome.seePricing": "Voir les tarifs",

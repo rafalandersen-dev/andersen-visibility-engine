@@ -21,8 +21,7 @@ export const itPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Nessuna agenzia",
   "publicHome.selfService": "Gestione autonoma",
   "publicHome.agencyProjects": "Fino a {count} progetti con Agency",
-  "publicHome.workspaceAlt":
-    "Spazio Piano di Milo Growth con opportunità SEO tracciabili su una bacheca delle fasi di lavoro",
+  "publicHome.workspaceAlt": "Esplora un esempio di area di lavoro Milo Growth",
   "publicHome.onePlan": "Un piano mensile chiaro",
   "publicHome.fiveSteps": "Cinque passaggi collegati",
   "publicHome.humanReview": "Revisione umana prima di pubblicare",
@@ -38,10 +37,10 @@ export const itPublicHome: Readonly<Record<string, string>> = {
   "publicHome.createBody": "Prepara brief e bozze coerenti con l’intento e la voce del marchio.",
   "publicHome.publish": "Pubblica",
   "publicHome.publishBody":
-    "Esamina e approva i contenuti, poi verifica la destinazione prima di inviarli tramite una connessione supportata.",
+    "Trasforma un argomento in una bozza. Modifica il testo, approva la versione salvata e controlla la destinazione prima di programmarla.",
   "publicHome.measure": "Misura",
   "publicHome.measureBody":
-    "Esamina le evidenze disponibili su ricerca, visite e conversioni insieme al lavoro. Dati mancanti non significano attività pari a zero.",
+    "Collega Google Search Console per vedere quali ricerche portano visitatori sul tuo sito. Confronta clic e impressioni prima e dopo una modifica.",
   "publicHome.connectedSteps": "Un sistema. Ogni passaggio successivo è collegato.",
   "publicHome.step": "Passaggio {number}",
   "publicHome.siteAudit": "Revisione del sito",
@@ -74,7 +73,7 @@ export const itPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Opzione facoltativa a pagamento",
   "publicHome.backlinksHeading": "I backlink meritano uno spazio di lavoro dedicato.",
   "publicHome.backlinksBody":
-    "Analizza i domini di provenienza, trova divari nei link rispetto ai concorrenti, esamina le offerte del marketplace e prepara i contatti esterni senza mescolare i costi dei posizionamenti esterni con la pianificazione quotidiana dei contenuti. Attivazione a pagamento e acquisti restano sospesi in attesa della verifica dei pagamenti e dei fornitori.",
+    "La ricerca di backlink è un componente aggiuntivo separato. L’attivazione a pagamento e gli acquisti sul marketplace non sono al momento disponibili. Sei tu a decidere se contattare un altro sito.",
   "publicHome.addonPricing": "Vedi prezzi dell’opzione aggiuntiva",
   "publicHome.exploreFirst": "Esplora prima Milo",
   "publicHome.control": "Il controllo resta a te.",
@@ -85,7 +84,7 @@ export const itPublicHome: Readonly<Record<string, string>> = {
     "Il punteggio dei contenuti riguarda una versione specifica ed è spiegabile",
   "publicHome.manageBilling": "Gestisci o annulla l’abbonamento da Fatturazione",
   "publicHome.simplePlans": "Piani chiari",
-  "publicHome.pricingHeading": "Inizia in piccolo. Arriva a {count} progetti con Agency.",
+  "publicHome.pricingHeading": "Un progetto gratuito. Fino a {count} progetti con Agency.",
   "publicHome.pricingBody":
     "Scegli il livello di utilizzo adatto a oggi. Backlinks resta un’opzione aggiuntiva esplicita e l’annullamento rimane visibile nel tuo account.",
   "publicHome.seePricing": "Vedi prezzi",

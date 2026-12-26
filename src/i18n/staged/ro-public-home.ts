@@ -21,8 +21,7 @@ export const roPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Fără agenție",
   "publicHome.selfService": "Autoservire",
   "publicHome.agencyProjects": "Până la {count} proiecte cu planul Agency",
-  "publicHome.workspaceAlt":
-    "Spațiul de lucru Planificare din Milo Growth, cu oportunități SEO trasabile pe un panou al ciclului de viață",
+  "publicHome.workspaceAlt": "Explorează un spațiu de lucru demonstrativ Milo Growth",
   "publicHome.onePlan": "Un plan lunar clar",
   "publicHome.fiveSteps": "Cinci pași conectați",
   "publicHome.humanReview": "Verificare umană înainte de publicare",
@@ -39,10 +38,10 @@ export const roPublicHome: Readonly<Record<string, string>> = {
     "Pregătiți briefuri și ciorne de conținut care se potrivesc intenției și vocii brandului dvs.",
   "publicHome.publish": "Publicați",
   "publicHome.publishBody":
-    "Verificați și aprobați conținutul, apoi confirmați destinația înainte de trimiterea printr-o conexiune acceptată.",
+    "Transformă un subiect într-o ciornă. Editează textul, aprobă versiunea salvată și verifică destinația înainte de a o programa.",
   "publicHome.measure": "Măsurați",
   "publicHome.measureBody":
-    "Analizați dovezile disponibile despre căutări, vizite și conversii alături de lucrări. Datele lipsă nu înseamnă activitate zero.",
+    "Conectează Google Search Console ca să vezi ce căutări aduc oameni pe site-ul tău. Compară clicurile și afișările înainte și după o modificare.",
   "publicHome.connectedSteps": "Un singur sistem. Fiecare pas următor, conectat.",
   "publicHome.step": "Pasul {number}",
   "publicHome.siteAudit": "Audit de site",
@@ -75,7 +74,7 @@ export const roPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Supliment plătit opțional",
   "publicHome.backlinksHeading": "Backlinkurile merită propriul spațiu de lucru.",
   "publicHome.backlinksBody":
-    "Analizați domeniile care trimit linkuri, găsiți decalajele de linkuri față de concurenți, verificați ofertele din piața de linkuri și pregătiți contactarea fără a amesteca costurile plasărilor externe în planificarea zilnică a conținutului. Activarea plătită și achizițiile rămân suspendate până la finalizarea configurării plăților și acceptarea furnizorilor.",
+    "Cercetarea de backlinkuri este un supliment separat. Activarea plătită și achizițiile din marketplace nu sunt disponibile momentan. Tu decizi dacă iei legătura cu alt site.",
   "publicHome.addonPricing": "Vedeți prețurile suplimentului",
   "publicHome.exploreFirst": "Explorați mai întâi Milo",
   "publicHome.control": "Controlul rămâne la dvs.",
@@ -86,7 +85,7 @@ export const roPublicHome: Readonly<Record<string, string>> = {
   "publicHome.manageBilling": "Gestionați sau anulați abonamentul din Facturare",
   "publicHome.simplePlans": "Planuri simple",
   "publicHome.pricingHeading":
-    "Începeți cu puțin. Creșteți până la {count} proiecte cu planul Agency.",
+    "Un proiect gratuit. Număr de proiecte în planul Agency: până la {count}.",
   "publicHome.pricingBody":
     "Alegeți nivelul de utilizare potrivit pentru acum. Backlinkuri rămâne un supliment explicit, iar anularea rămâne vizibilă în contul dvs.",
   "publicHome.seePricing": "Vedeți prețurile",

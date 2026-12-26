@@ -21,8 +21,7 @@ export const dePublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Keine Agentur",
   "publicHome.selfService": "Selbstbedienung",
   "publicHome.agencyProjects": "Bis zu {count} Projekte im Agency-Tarif",
-  "publicHome.workspaceAlt":
-    "Milo-Growth-Plan-Arbeitsbereich mit nachvollziehbaren SEO-Chancen auf einem Board ihrer Entwicklungsphasen",
+  "publicHome.workspaceAlt": "Sieh dir einen Beispiel-Arbeitsbereich von Milo Growth an",
   "publicHome.onePlan": "Ein klarer monatlicher Plan",
   "publicHome.fiveSteps": "Fünf verbundene Schritte",
   "publicHome.humanReview": "Menschliche Prüfung vor Veröffentlichung",
@@ -39,10 +38,10 @@ export const dePublicHome: Readonly<Record<string, string>> = {
     "Erstelle Briefings und Entwürfe passend zur Absicht und deiner Markensprache.",
   "publicHome.publish": "Veröffentlichen",
   "publicHome.publishBody":
-    "Prüfe Inhalte und gib sie frei. Verifiziere dann das Ziel vor dem Senden über eine unterstützte Verbindung.",
+    "Mach aus einem Thema einen Entwurf. Bearbeite den Text, gib die gespeicherte Version frei und prüfe das Veröffentlichungsziel, bevor du ihn einplanst.",
   "publicHome.measure": "Messen",
   "publicHome.measureBody":
-    "Prüfe verfügbare Such-, Besuchs- und Conversion-Nachweise neben der Arbeit. Fehlende Daten bedeuten nicht keine Aktivität.",
+    "Verbinde die Google Search Console, um zu sehen, welche Suchanfragen Menschen auf deine Website bringen. Vergleiche Klicks und Impressionen vor und nach einer Änderung.",
   "publicHome.connectedSteps": "Ein System. Jeder nächste Schritt verbunden.",
   "publicHome.step": "Schritt {number}",
   "publicHome.siteAudit": "Website-Audit",
@@ -75,7 +74,7 @@ export const dePublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Optionale kostenpflichtige Zusatzleistung",
   "publicHome.backlinksHeading": "Backlinks verdienen einen eigenen Arbeitsbereich.",
   "publicHome.backlinksBody":
-    "Analysiere verweisende Domains, finde Linklücken zu Wettbewerbern, prüfe Marktplatzangebote und bereite Kontaktaufnahmen vor, ohne externe Platzierungskosten mit der täglichen Inhaltsplanung zu vermischen. Kostenpflichtige Aktivierung und Käufe bleiben bis zur Zahlungs- und Anbieterabnahme zurückgehalten.",
+    "Die Backlink-Recherche ist ein separates Add-on. Kostenpflichtige Aktivierung und Marketplace-Käufe sind derzeit nicht verfügbar. Du entscheidest, ob du eine andere Website kontaktierst.",
   "publicHome.addonPricing": "Preise für Zusatzleistungen ansehen",
   "publicHome.exploreFirst": "Milo zuerst entdecken",
   "publicHome.control": "Du behältst die Kontrolle.",
@@ -85,8 +84,7 @@ export const dePublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Inhaltsbewertung ist versionsbezogen und erklärbar",
   "publicHome.manageBilling": "Abonnement unter Abrechnung verwalten oder kündigen",
   "publicHome.simplePlans": "Übersichtliche Tarife",
-  "publicHome.pricingHeading":
-    "Klein anfangen. Auf bis zu {count} Projekte im Agency-Tarif wachsen.",
+  "publicHome.pricingHeading": "Ein kostenloses Projekt. Bis zu {count} Projekte im Agency-Tarif.",
   "publicHome.pricingBody":
     "Wähle den heute passenden Nutzungsumfang. Backlinks bleibt eine ausdrückliche Zusatzleistung, und die Kündigung bleibt im Konto sichtbar.",
   "publicHome.seePricing": "Preise ansehen",
