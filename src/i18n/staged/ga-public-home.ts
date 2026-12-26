@@ -22,8 +22,7 @@ export const gaPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Gan ghníomhaireacht",
   "publicHome.selfService": "Féinseirbhís",
   "publicHome.agencyProjects": "Suas le {count} tionscadal sa phlean Agency",
-  "publicHome.workspaceAlt":
-    "Spás pleanála Milo Growth le deiseanna SEO inrianaithe ar chlár shaolré",
+  "publicHome.workspaceAlt": "Déan iniúchadh ar spás oibre samplach Milo Growth",
   "publicHome.onePlan": "Plean míosúil soiléir amháin",
   "publicHome.fiveSteps": "Cúig chéim nasctha",
   "publicHome.humanReview": "Athbhreithniú daonna roimh fhoilsiú",
@@ -40,10 +39,10 @@ export const gaPublicHome: Readonly<Record<string, string>> = {
     "Ullmhaigh tascanna ábhair agus dréachtaí a oireann don intinn agus do ghuth do bhranda.",
   "publicHome.publish": "Foilsigh",
   "publicHome.publishBody":
-    "Athbhreithnigh agus ceadaigh an t-ábhar, agus ansin seiceáil an ceann scríbe sula seolann tú é trí nasc a dtacaítear leis.",
+    "Déan dréacht d’ábhar. Cuir an téacs in eagar, faomh an leagan sábháilte agus seiceáil an ceann scríbe sula sceidealaíonn tú é.",
   "publicHome.measure": "Tomhais",
   "publicHome.measureBody":
-    "Athbhreithnigh an fhianaise atá ar fáil faoin gcuardach, faoi chuairteanna agus faoi chomhshó taobh leis an obair a rinneadh. Ní hionann sonraí ar iarraidh agus gníomhaíocht náid.",
+    "Ceangail Google Search Console le feiceáil cé na cuardaigh a thugann daoine chuig do shuíomh. Cuir cliceanna agus imprisean i gcomparáid roimh athrú agus ina dhiaidh.",
   "publicHome.connectedSteps": "Córas amháin. Tá gach céim eile nasctha.",
   "publicHome.step": "Céim {number}",
   "publicHome.siteAudit": "Iniúchadh suímh",
@@ -76,7 +75,7 @@ export const gaPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Breiseán íoctha roghnach",
   "publicHome.backlinksHeading": "Tá a spás oibre féin tuillte ag naisc isteach.",
   "publicHome.backlinksBody":
-    "Déan anailís ar fhearainn atreoraithe, aimsigh bearnaí nasc i gcomparáid le hiomaitheoirí, athbhreithnigh tairiscintí an mhargaidh agus ullmhaigh for-rochtain gan costais socrúchán seachtrach a mheascadh le pleanáil ábhair laethúil. Tá gníomhachtú íoctha agus ceannacháin ar fionraí go dtí go gcríochnaítear glacadh na n-íocaíochtaí agus na soláthraithe.",
+    "Is breiseán ar leith é an taighde ar chúlnaisc. Níl gníomhachtú íoctha ná ceannacháin ón margadh ar fáil faoi láthair. Is fútsa atá sé teagmháil a dhéanamh le suíomh eile nó gan a dhéanamh.",
   "publicHome.addonPricing": "Féach ar phraghsáil an bhreiseáin",
   "publicHome.exploreFirst": "Déan iniúchadh ar Milo ar dtús",
   "publicHome.control": "Fanann an smacht agatsa.",
@@ -87,7 +86,8 @@ export const gaPublicHome: Readonly<Record<string, string>> = {
     "Baineann measúnú an ábhair le leagan ar leith agus is féidir é a mhíniú",
   "publicHome.manageBilling": "Bainistigh nó cealaigh an síntiús sa rannán Billeáil",
   "publicHome.simplePlans": "Pleananna sothuigthe",
-  "publicHome.pricingHeading": "Tosaigh beag. Sa phlean Agency, fás go {count} tionscadal.",
+  "publicHome.pricingHeading":
+    "Tionscadal amháin saor in aisce. Líon na dtionscadal ar Agency: suas le {count}.",
   "publicHome.pricingBody":
     "Roghnaigh an leibhéal úsáide a oireann inniu. Fanann naisc isteach ina mbreiseán atá scartha go soiléir, agus bíonn an cealú le feiceáil i gcónaí i do chuntas.",
   "publicHome.seePricing": "Féach ar an bpraghsáil",

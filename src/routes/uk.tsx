@@ -1,17 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { MarketPage } from "@/components/MarketPage";
 import { MARKETS } from "@/lib/markets";
-import { hreflangLinks } from "@/lib/locales";
+import { hreflangLinks, localeHref } from "@/lib/locales";
 
 const cfg = MARKETS.uk;
+const pageUrl = localeHref(cfg.route);
 
 export const Route = createFileRoute("/uk")({
   head: () => ({
-    meta: [{ title: cfg.title }, { name: "description", content: cfg.metaDescription }],
-    links: [
-      { rel: "canonical", href: "https://milogrowth.com/uk" },
-      ...hreflangLinks(),
+    meta: [
+      { title: cfg.title },
+      { name: "description", content: cfg.metaDescription },
+      { property: "og:title", content: cfg.title },
+      { property: "og:description", content: cfg.metaDescription },
+      { property: "og:url", content: pageUrl },
+      { name: "twitter:title", content: cfg.title },
+      { name: "twitter:description", content: cfg.metaDescription },
     ],
+    links: [{ rel: "canonical", href: pageUrl }, ...hreflangLinks()],
   }),
   component: () => <MarketPage config={cfg} />,
 });

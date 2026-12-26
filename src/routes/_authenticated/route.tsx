@@ -20,6 +20,7 @@ import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authenticated")({
+  head: () => ({ meta: [{ name: "robots", content: "noindex" }] }),
   component: AuthenticatedLayout,
 });
 

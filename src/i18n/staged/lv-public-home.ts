@@ -21,8 +21,7 @@ export const lvPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Bez aģentūras",
   "publicHome.selfService": "Pašapkalpošanās",
   "publicHome.agencyProjects": "Līdz {count} projektiem plānā Agency",
-  "publicHome.workspaceAlt":
-    "Milo Growth plānošanas darbvieta ar izsekojamām SEO iespējām dzīves cikla dēlī",
+  "publicHome.workspaceAlt": "Iepazīstieties ar Milo Growth parauga darbvietu",
   "publicHome.onePlan": "Viens skaidrs ikmēneša plāns",
   "publicHome.fiveSteps": "Pieci saistīti soļi",
   "publicHome.humanReview": "Cilvēka pārskatīšana pirms publicēšanas",
@@ -39,10 +38,10 @@ export const lvPublicHome: Readonly<Record<string, string>> = {
     "Sagatavojiet satura uzdevumus un melnrakstus, kas atbilst nolūkam un jūsu zīmola balsij.",
   "publicHome.publish": "Publicēt",
   "publicHome.publishBody":
-    "Pārskatiet un apstipriniet saturu, pēc tam pārbaudiet galamērķi, pirms sūtāt to caur atbalstītu savienojumu.",
+    "Pārvērtiet tēmu melnrakstā. Rediģējiet tekstu, apstipriniet saglabāto versiju un pirms ieplānošanas pārbaudiet publicēšanas vietu.",
   "publicHome.measure": "Mērīt",
   "publicHome.measureBody":
-    "Pārskatiet pieejamos meklēšanas, apmeklējumu un konversiju pierādījumus līdztekus paveiktajam darbam. Trūkstoši dati nenozīmē nulles aktivitāti.",
+    "Pievienojiet Google Search Console, lai redzētu, kuri meklējumi atved cilvēkus uz jūsu vietni. Salīdziniet klikšķus un rādījumus pirms un pēc izmaiņām.",
   "publicHome.connectedSteps": "Viena sistēma. Katrs nākamais solis ir saistīts.",
   "publicHome.step": "{number}. solis",
   "publicHome.siteAudit": "Vietnes audits",
@@ -75,7 +74,7 @@ export const lvPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Neobligāts maksas papildinājums",
   "publicHome.backlinksHeading": "Atpakaļsaitēm pienākas sava darbvieta.",
   "publicHome.backlinksBody":
-    "Analizējiet atsauces domēnus, atrodiet saišu nepilnības salīdzinājumā ar konkurentiem, pārskatiet tirgus piedāvājumus un sagatavojiet uzrunāšanu, nejaucot ārējo izvietojumu izmaksas ar ikdienas satura plānošanu. Maksas aktivizēšana un pirkumi ir apturēti, līdz tiks pabeigta maksājumu un piegādātāju pieņemšana.",
+    "Atpakaļsaišu izpēte ir atsevišķs papildinājums. Maksas aktivizēšana un pirkumi tirgvietā pašlaik nav pieejami. Jūs izlemjat, vai sazināties ar citu vietni.",
   "publicHome.addonPricing": "Skatīt papildinājuma cenas",
   "publicHome.exploreFirst": "Vispirms iepazīstiet Milo",
   "publicHome.control": "Kontrole paliek jūsu rokās.",
@@ -85,7 +84,8 @@ export const lvPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Satura novērtējums attiecas uz konkrētu versiju un ir izskaidrojams",
   "publicHome.manageBilling": "Pārvaldiet vai atceliet abonementu sadaļā Norēķini",
   "publicHome.simplePlans": "Saprotami plāni",
-  "publicHome.pricingHeading": "Sāciet ar mazumiņu. Plānā Agency augiet līdz {count} projektiem.",
+  "publicHome.pricingHeading":
+    "Viens bezmaksas projekts. Projektu skaits plānā Agency: līdz {count}.",
   "publicHome.pricingBody":
     "Izvēlieties šodienai piemērotu lietojuma līmeni. Atpakaļsaites paliek skaidri nodalīts papildinājums, un atcelšana vienmēr ir redzama jūsu kontā.",
   "publicHome.seePricing": "Skatīt cenas",

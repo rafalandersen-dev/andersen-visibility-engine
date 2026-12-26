@@ -22,16 +22,18 @@ export function MarketPage({ config }: { config: MarketConfig }) {
   return (
     <MarketingShell language={config.lang}>
       {/* Hero */}
-      <section className="mx-auto max-w-5xl px-6 py-14">
+      <section className="mx-auto max-w-[1160px] px-5 md:px-8 py-14">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="text-[10px] uppercase tracking-[0.22em] text-gold">{config.name}</div>
+          <div className="text-sm font-semibold text-primary">{config.name}</div>
           <RegionSelector
             current={config.region}
             language={config.lang}
             note={t("publicPricing.regionNote")}
           />
         </div>
-        <h1 className="mt-3 font-display text-4xl md:text-5xl">{config.heroTitle}</h1>
+        <h1 className="mt-5 max-w-4xl text-balance font-display text-4xl md:text-5xl">
+          {config.heroTitle}
+        </h1>
         <p className="mt-4 max-w-2xl text-lg text-muted-foreground">{config.heroSubtitle}</p>
         <p className="mt-3 max-w-2xl text-sm text-foreground/80">{config.positioning}</p>
         <div className="mt-7 flex flex-wrap gap-3">
@@ -44,18 +46,15 @@ export function MarketPage({ config }: { config: MarketConfig }) {
             <a href={betaHref}>{config.ctaBeta}</a>
           </Button>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">{config.availabilityNote}</p>
+        <p className="mt-3 text-sm text-muted-foreground">{config.availabilityNote}</p>
       </section>
 
       {/* Helps */}
-      <section className="mx-auto max-w-5xl px-6 pb-4">
+      <section className="mx-auto max-w-[1160px] px-5 md:px-8 pb-4">
         <h2 className="font-display text-2xl md:text-3xl">{config.helpsHeading}</h2>
         <div className="mt-6 grid sm:grid-cols-2 lg:grid-cols-3 gap-4">
           {config.helps.map((h) => (
-            <div
-              key={h}
-              className="rounded-lg border border-border bg-card p-5 text-sm font-medium"
-            >
+            <div key={h} className="rounded-2xl bg-[#f3f5f8] p-5 text-sm font-medium">
               {h}
             </div>
           ))}
@@ -63,7 +62,7 @@ export function MarketPage({ config }: { config: MarketConfig }) {
       </section>
 
       {/* 30-day journey */}
-      <section className="mx-auto max-w-5xl px-6 py-12">
+      <section className="mx-auto max-w-[1160px] px-5 md:px-8 py-12">
         <h2 className="font-display text-2xl md:text-3xl">{config.journeyHeading}</h2>
         <p className="mt-3 text-sm text-muted-foreground">
           {t("publicBeta.theWordpressAndShopifyConnectorsRequireLive")}{" "}
@@ -71,8 +70,8 @@ export function MarketPage({ config }: { config: MarketConfig }) {
         </p>
         <div className="mt-6 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {config.journey.map((w) => (
-            <div key={w.week} className="rounded-lg border border-border bg-card p-5">
-              <div className="text-[10px] uppercase tracking-[0.18em] text-gold">{w.week}</div>
+            <div key={w.week} className="rounded-2xl bg-[#f3f5f8] p-5">
+              <div className="text-sm font-semibold text-primary">{w.week}</div>
               <ul className="mt-2 space-y-1 text-sm text-foreground/85">
                 {w.items.map((it) => (
                   <li key={it}>{it}</li>
@@ -84,24 +83,28 @@ export function MarketPage({ config }: { config: MarketConfig }) {
       </section>
 
       {/* Pricing — final plans in this market's currency */}
-      <section className="mx-auto max-w-5xl px-6 pb-12">
+      <section className="mx-auto max-w-[1160px] px-5 md:px-8 pb-12">
         <h2 className="font-display text-2xl md:text-3xl">{config.pricingHeading}</h2>
-        <div className="mt-6 grid sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           {PLAN_IDS.map((pid) => (
             <div
               key={pid}
               className={
                 "rounded-lg border p-4 " +
-                (PLAN_META[pid].recommended ? "border-gold/40 bg-gold/5" : "border-border bg-card")
+                (PLAN_META[pid].recommended
+                  ? "border-primary/40 bg-primary/5"
+                  : "border-border bg-card")
               }
             >
               <div className="text-[10px] uppercase tracking-[0.16em] text-muted-foreground">
                 {PLAN_META[pid].name}
               </div>
-              <div className="mt-1 font-display text-xl">
+              <div className="mt-1 flex flex-wrap items-baseline gap-1 text-xl font-semibold tabular-nums">
                 {formatMoney(planPrice(billingMarket, pid), currency)}
                 {pid !== "freePreview" ? (
-                  <span className="text-xs text-muted-foreground"> {t("publicPricing.month")}</span>
+                  <span className="text-xs font-normal text-muted-foreground">
+                    {t("publicPricing.month")}
+                  </span>
                 ) : null}
               </div>
             </div>
@@ -119,17 +122,17 @@ export function MarketPage({ config }: { config: MarketConfig }) {
             {t("publicPricing.month")}
           </div>
         </div>
-        <p className="mt-3 text-xs text-muted-foreground">{config.pricingNote}</p>
-        <p className="mt-2 text-xs text-muted-foreground max-w-3xl">{config.eligibility}</p>
+        <p className="mt-3 text-sm text-muted-foreground">{config.pricingNote}</p>
+        <p className="mt-2 text-sm text-muted-foreground max-w-3xl">{config.eligibility}</p>
       </section>
 
       {/* Who for */}
-      <section className="mx-auto max-w-5xl px-6 pb-12">
+      <section className="mx-auto max-w-[1160px] px-5 md:px-8 pb-12">
         <h2 className="font-display text-2xl md:text-3xl">{config.whoForHeading}</h2>
         <ul className="mt-5 grid sm:grid-cols-2 gap-x-8 gap-y-2 max-w-2xl">
           {config.whoFor.map((x) => (
             <li key={x} className="flex gap-2 text-sm text-foreground/85">
-              <Check className="h-4 w-4 mt-0.5 text-gold/80 shrink-0" />
+              <Check className="h-4 w-4 mt-0.5 text-primary shrink-0" />
               {x}
             </li>
           ))}
@@ -137,8 +140,8 @@ export function MarketPage({ config }: { config: MarketConfig }) {
       </section>
 
       {/* Apply */}
-      <section className="mx-auto max-w-5xl px-6 pb-16">
-        <div className="rounded-lg border border-gold/40 bg-gold/5 p-8 text-center">
+      <section className="mx-auto max-w-[1160px] px-5 md:px-8 pb-16">
+        <div className="rounded-lg border border-primary/40 bg-primary/5 p-8 text-center">
           <h2 className="font-display text-2xl">{config.applyHeading}</h2>
           <p className="mt-2 text-sm text-muted-foreground max-w-xl mx-auto">{config.applyBody}</p>
           <div className="mt-5 flex flex-wrap justify-center gap-2">
@@ -160,9 +163,7 @@ export function MarketPage({ config }: { config: MarketConfig }) {
 
         {/* More links + trust */}
         <div className="mt-8">
-          <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mb-2">
-            {config.moreHeading}
-          </div>
+          <div className="text-sm font-medium text-muted-foreground mb-2">{config.moreHeading}</div>
           <div className="flex flex-wrap gap-x-5 gap-y-2 text-sm">
             <Link to="/beta" className="underline underline-offset-4 hover:text-foreground">
               {t("publicBeta.assistedBeta")}

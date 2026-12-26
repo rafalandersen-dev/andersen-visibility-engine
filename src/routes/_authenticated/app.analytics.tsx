@@ -93,7 +93,7 @@ function ProjectAnalytics() {
 
   if (!project) {
     return (
-      <AppShell title={t("analytics.title")} description={t("analytics.subtitle")}>
+      <AppShell title={t("workspace.results")} description={t("analytics.subtitle")}>
         <div className="rounded-lg border border-dashed border-border p-12 text-center">
           <BarChart3 className="mx-auto h-8 w-8 text-gold/70" strokeWidth={1.4} />
           <div className="mt-3 font-display text-lg">{t("analytics.setupFirst")}</div>
@@ -110,7 +110,7 @@ function ProjectAnalytics() {
 
   return (
     <AppShell
-      title={t("analytics.title")}
+      title={t("workspace.results")}
       description={t("analyticsScreen.description")}
       actions={
         <div className="flex flex-wrap items-center gap-2">
@@ -219,7 +219,7 @@ function ProjectAnalytics() {
 
             <aside className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-6">
               <div className="flex items-center gap-2">
-                <TrendingUp className="h-4 w-4 text-[#b77f1f]" />
+                <TrendingUp className="h-4 w-4 text-primary" />
                 <h2 className="font-display text-xl">{t("analyticsScreen.summaryTitle")}</h2>
               </div>
               <p className="mt-3 text-sm leading-6 text-muted-foreground">
@@ -250,8 +250,8 @@ function ProjectAnalytics() {
                   </div>
                 ))}
               </div>
-              <div className="mt-5 rounded-lg bg-[#faf6ec] p-4">
-                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#9b6b19]">
+              <div className="mt-5 rounded-lg bg-accent p-4">
+                <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-accent-foreground">
                   {t("analyticsScreen.recommends")}
                 </div>
                 <p className="mt-2 text-sm leading-5">

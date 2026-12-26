@@ -21,8 +21,7 @@ export const hrPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Bez agencije",
   "publicHome.selfService": "Samostalno korištenje",
   "publicHome.agencyProjects": "Do {count} projekata uz paket Agency",
-  "publicHome.workspaceAlt":
-    "Radni prostor Milo Growth Plan prikazuje SEO prilike s pratećim izvorima na ploči faza rada",
+  "publicHome.workspaceAlt": "Istražite ogledni radni prostor Milo Growth",
   "publicHome.onePlan": "Jedan jasan mjesečni plan",
   "publicHome.fiveSteps": "Pet povezanih koraka",
   "publicHome.humanReview": "Ljudski pregled prije objave",
@@ -39,10 +38,10 @@ export const hrPublicHome: Readonly<Record<string, string>> = {
     "Pripremite smjernice i nacrte sadržaja koji odgovaraju namjeri i tonu vašeg brenda.",
   "publicHome.publish": "Objavi",
   "publicHome.publishBody":
-    "Pregledajte i odobrite sadržaj, a zatim provjerite odredište prije slanja putem podržane veze.",
+    "Pretvorite temu u nacrt. Uredite tekst, odobrite spremljenu verziju i provjerite odredište prije zakazivanja objave.",
   "publicHome.measure": "Mjeri",
   "publicHome.measureBody":
-    "Uz obavljeni rad pregledajte dostupne dokaze o pretraživanju, posjetima i konverzijama. Nedostatak podataka ne znači da nije bilo aktivnosti.",
+    "Povežite Google Search Console da biste vidjeli koja pretraživanja dovode ljude na vašu web-stranicu. Usporedite klikove i prikaze prije i nakon promjene.",
   "publicHome.connectedSteps": "Jedan sustav. Svaki sljedeći korak povezan.",
   "publicHome.step": "Korak {number}",
   "publicHome.siteAudit": "Revizija web-mjesta",
@@ -75,7 +74,7 @@ export const hrPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Neobavezan plaćeni dodatak",
   "publicHome.backlinksHeading": "Povratne poveznice zaslužuju vlastiti radni prostor.",
   "publicHome.backlinksBody":
-    "Analizirajte domene koje upućuju na vas, pronađite nedostatke u poveznicama u odnosu na konkurente, pregledajte ponude na tržnici i pripremite kontaktiranje bez miješanja vanjskih troškova postavljanja poveznica sa svakodnevnim planiranjem sadržaja. Plaćena aktivacija i kupnje ostaju na čekanju do provjere plaćanja i prihvatljivosti dobavljača.",
+    "Istraživanje povratnih poveznica zaseban je dodatak. Plaćena aktivacija i kupnje na tržnici trenutačno nisu dostupne. Vi odlučujete hoćete li se obratiti drugoj web-stranici.",
   "publicHome.addonPricing": "Pogledaj cijene dodatka",
   "publicHome.exploreFirst": "Najprije istraži Milo",
   "publicHome.control": "Kontrola ostaje u vašim rukama.",
@@ -85,7 +84,8 @@ export const hrPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Ocjena sadržaja odnosi se na određenu verziju i može se objasniti",
   "publicHome.manageBilling": "Upravljajte pretplatom ili je otkažite u Naplati",
   "publicHome.simplePlans": "Jednostavni paketi",
-  "publicHome.pricingHeading": "Počnite s malim. Proširite na {count} projekata uz paket Agency.",
+  "publicHome.pricingHeading":
+    "Jedan besplatan projekt. Broj projekata u paketu Agency: do {count}.",
   "publicHome.pricingBody":
     "Odaberite razinu korištenja koja vam danas odgovara. Povratne poveznice ostaju jasno izdvojen dodatak, a otkazivanje je vidljivo na vašem računu.",
   "publicHome.seePricing": "Pogledaj cijene",

@@ -21,8 +21,7 @@ export const etPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Agentuuri pole vaja",
   "publicHome.selfService": "Iseteenindus",
   "publicHome.agencyProjects": "Kuni {count} projekti paketiga Agency",
-  "publicHome.workspaceAlt":
-    "Milo Growthi plaani tööruum, mis näitab jälgitava päritoluga SEO võimalusi tööetappide tahvlil",
+  "publicHome.workspaceAlt": "Tutvu Milo Growth'i näidistööruumiga",
   "publicHome.onePlan": "Üks selge kuuplaan",
   "publicHome.fiveSteps": "Viis omavahel seotud sammu",
   "publicHome.humanReview": "Inimese ülevaatus enne avaldamist",
@@ -39,10 +38,10 @@ export const etPublicHome: Readonly<Record<string, string>> = {
     "Koosta sisu lähteülesanded ja mustandid, mis vastavad kavatsusele ning sinu brändi suhtlustoonile.",
   "publicHome.publish": "Avalda",
   "publicHome.publishBody":
-    "Vaata sisu üle ja kiida see heaks, seejärel kontrolli sihtkohta enne toetatud ühenduse kaudu saatmist.",
+    "Tee teemast mustand. Muuda teksti, kinnita salvestatud versioon ja kontrolli enne ajastamist avaldamiskohta.",
   "publicHome.measure": "Mõõda",
   "publicHome.measureBody":
-    "Vaata töö kõrval saadaolevaid otsingu, külastuste ja konversiooni tõendusandmeid. Puuduvad andmed ei tähenda tegevuse puudumist.",
+    "Ühenda Google Search Console, et näha, millised otsingud toovad inimesi sinu saidile. Võrdle klikke ja näitamisi enne ja pärast muudatust.",
   "publicHome.connectedSteps": "Üks süsteem. Iga järgmine samm on seotud.",
   "publicHome.step": "Samm {number}",
   "publicHome.siteAudit": "Veebisaidi audit",
@@ -75,7 +74,7 @@ export const etPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Valikuline tasuline lisamoodul",
   "publicHome.backlinksHeading": "Tagasilingid väärivad oma tööruumi.",
   "publicHome.backlinksBody":
-    "Analüüsi viitavaid domeene, leia konkurentidega võrreldes puuduvaid linke, vaata üle turupakkumisi ja valmista ette partneritega ühenduse võtmist, segamata väliste paigutuste kulusid igapäevase sisu planeerimisega. Tasuline aktiveerimine ja ostud on peatatud, kuni maksed ja tarnijad on heaks kiidetud.",
+    "Tagasilinkide uurimine on eraldi lisamoodul. Tasuline aktiveerimine ja ostud turuplatsilt ei ole praegu saadaval. Sina otsustad, kas võtad teise saidiga ühendust.",
   "publicHome.addonPricing": "Vaata lisamooduli hindu",
   "publicHome.exploreFirst": "Tutvu esmalt Miloga",
   "publicHome.control": "Kontroll jääb sinu kätte.",
@@ -85,7 +84,7 @@ export const etPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Sisu hinnang käib kindla versiooni kohta ja on selgitatav",
   "publicHome.manageBilling": "Halda või tühista tellimus arveldamise jaotises",
   "publicHome.simplePlans": "Selged paketid",
-  "publicHome.pricingHeading": "Alusta väikselt. Kasva paketiga Agency kuni {count} projektini.",
+  "publicHome.pricingHeading": "Üks tasuta projekt. Agency paketis kuni {count} projekti.",
   "publicHome.pricingBody":
     "Vali praegu sobiv kasutusmaht. Tagasilingid jäävad eraldi lisamooduliks ja tellimuse tühistamine on sinu kontol nähtav.",
   "publicHome.seePricing": "Vaata hindu",

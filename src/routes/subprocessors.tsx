@@ -7,6 +7,7 @@ export const Route = createFileRoute("/subprocessors")({
       { title: "Subprocessors — Milo Growth" },
       { name: "description", content: "Third-party subprocessors used by Milo Growth." },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/subprocessors" }],
   }),
   component: SubprocessorsPage,
 });
@@ -76,10 +77,12 @@ function StatusBadge({ status }: { status: Row["status"] }) {
     status === "Active"
       ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-600"
       : status === "Planned"
-      ? "bg-amber-500/10 border-amber-500/30 text-amber-600"
-      : "bg-muted border-border text-muted-foreground";
+        ? "bg-amber-500/10 border-amber-500/30 text-amber-600"
+        : "bg-muted border-border text-muted-foreground";
   return (
-    <span className={`text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 rounded-full border ${cls}`}>
+    <span
+      className={`text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 rounded-full border ${cls}`}
+    >
       {status}
     </span>
   );
@@ -109,7 +112,9 @@ function SubprocessorsPage() {
                 <td className="px-4 py-3 text-foreground/85">{r.purpose}</td>
                 <td className="px-4 py-3 text-muted-foreground">{r.data}</td>
                 <td className="px-4 py-3 text-muted-foreground">{r.location}</td>
-                <td className="px-4 py-3"><StatusBadge status={r.status} /></td>
+                <td className="px-4 py-3">
+                  <StatusBadge status={r.status} />
+                </td>
               </tr>
             ))}
           </tbody>
@@ -117,8 +122,9 @@ function SubprocessorsPage() {
       </div>
 
       <p className="text-xs text-muted-foreground">
-        Exact legal entity names, registered addresses and data-transfer mechanisms are to be confirmed before
-        public launch. We will update this page as the subprocessor list is finalised.
+        Exact legal entity names, registered addresses and data-transfer mechanisms are to be
+        confirmed before public launch. We will update this page as the subprocessor list is
+        finalised.
       </p>
     </LegalPage>
   );

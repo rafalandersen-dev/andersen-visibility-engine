@@ -11,6 +11,7 @@ export const Route = createFileRoute("/imprint")({
         content: "Seller and operator information for Milo Growth (e-handelslagen §8).",
       },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/imprint" }],
   }),
   component: ImprintPage,
 });

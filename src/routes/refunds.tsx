@@ -12,6 +12,7 @@ export const Route = createFileRoute("/refunds")({
           "Refund and cancellation policy for Milo Growth subscriptions and optional services.",
       },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/refunds" }],
   }),
   component: RefundsPage,
 });

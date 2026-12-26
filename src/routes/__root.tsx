@@ -10,12 +10,15 @@ import {
 import { useEffect, useRef, type ReactNode } from "react";
 
 import appCss from "../styles.css?url";
+import surfaceCss from "../surfaces.css?url";
 import { reportLovableError } from "../lib/lovable-error-reporting";
 import { Toaster } from "@/components/ui/sonner";
 import { toast } from "sonner";
 import { useRouterState } from "@tanstack/react-router";
-import { htmlLangForPath } from "@/lib/locales";
+import { htmlLangForPath, SITE_ORIGIN } from "@/lib/locales";
 import { AuthProvider } from "@/lib/auth";
+
+const SOCIAL_IMAGE = `${SITE_ORIGIN}/images/milo-growth-social.png`;
 
 function NotFoundComponent() {
   return (
@@ -86,16 +89,13 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:type", content: "website" },
       { property: "og:site_name", content: "Milo Growth" },
       { name: "twitter:card", content: "summary_large_image" },
-      {
-        property: "og:image",
-        content:
-          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/d9fb25dc-4910-49d5-ae5e-51ef0b30f33b/id-preview-8776fd09--06b696f6-c02b-468f-b0a0-7ab8af92d6a0.lovable.app-1782164686620.png",
-      },
-      {
-        name: "twitter:image",
-        content:
-          "https://pub-bb2e103a32db4e198524a2e9ed8f35b4.r2.dev/d9fb25dc-4910-49d5-ae5e-51ef0b30f33b/id-preview-8776fd09--06b696f6-c02b-468f-b0a0-7ab8af92d6a0.lovable.app-1782164686620.png",
-      },
+      { property: "og:image", content: SOCIAL_IMAGE },
+      { property: "og:image:type", content: "image/png" },
+      { property: "og:image:width", content: "1200" },
+      { property: "og:image:height", content: "630" },
+      { property: "og:image:alt", content: "Milo Growth" },
+      { name: "twitter:image", content: SOCIAL_IMAGE },
+      { name: "twitter:image:alt", content: "Milo Growth" },
     ],
     links: [
       { rel: "icon", type: "image/svg+xml", href: "/favicon.svg" },
@@ -103,13 +103,8 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       // crawlers, Android home-screen).
       { rel: "icon", type: "image/png", sizes: "512x512", href: "/favicon-512.png" },
       { rel: "apple-touch-icon", sizes: "180x180", href: "/favicon-180.png" },
-      { rel: "preconnect", href: "https://fonts.googleapis.com" },
-      { rel: "preconnect", href: "https://fonts.gstatic.com", crossOrigin: "anonymous" },
-      {
-        rel: "stylesheet",
-        href: "https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=Inter:wght@400;500;600&display=swap",
-      },
       { rel: "stylesheet", href: appCss },
+      { rel: "stylesheet", href: surfaceCss },
     ],
     scripts: [
       {
@@ -145,12 +140,13 @@ function RootShell({ children }: { children: ReactNode }) {
   // readers and crawlers both use this attribute. Derived from the pathname so
   // SSR and hydration agree.
   const pathname = useRouterState({ select: (s) => s.location.pathname });
+  const inWorkspace = pathname === "/app" || pathname.startsWith("/app/");
   return (
     <html lang={htmlLangForPath(pathname)}>
       <head>
         <HeadContent />
       </head>
-      <body>
+      <body className={inWorkspace ? undefined : "milo-public"}>
         {children}
         <Scripts />
       </body>

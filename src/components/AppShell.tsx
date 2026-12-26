@@ -55,7 +55,7 @@ import {
 import { WorkspaceSaveStatusBar } from "@/components/WorkspaceSaveStatus";
 import { SignOutDialog } from "@/components/SignOutDialog";
 import { useAppLanguage, useT, getUiLocaleOverride, setUiLocaleOverride } from "@/i18n";
-import { MAX_PROJECTS_PER_USER } from "@/lib/billing";
+import { getPlanLimitsFor, isActivePaid, MAX_PROJECTS_PER_USER } from "@/lib/billing";
 import { countPendingForBadge } from "@/lib/pending-actions.ui";
 import {
   DropdownMenu,
@@ -210,6 +210,11 @@ export function AppShell({
   const compactHeader =
     pathname === "/app/editor" || (pathname === "/app/plan" && location.search.view !== "discover");
   const projects = useStore((state) => state.projects);
+  const subscription = useStore((state) => state.subscription);
+  // Mirror the create-project guard. Billing entitlements are enforced separately.
+  const projectCap = isActivePaid(subscription)
+    ? Math.max(MAX_PROJECTS_PER_USER, getPlanLimitsFor(subscription).maxProjects)
+    : MAX_PROJECTS_PER_USER;
   const activeProjectId = useStore((state) => state.activeProjectId);
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0];
   const { user, isOwner, signOut } = useAuth();
@@ -321,6 +326,7 @@ export function AppShell({
       pathname={pathname}
       planView={location.search.view ?? "list"}
       projects={projects}
+      projectCap={projectCap}
       activeProjectId={activeProjectId}
       activeProjectName={projectContextName ?? activeProject?.name}
       projectPicker={projectPicker}
@@ -366,7 +372,11 @@ export function AppShell({
         </SheetContent>
       </Sheet>
 
-      <main className="min-w-0 flex-1" data-workspace-tabs={!sharedProject || undefined}>
+      <main
+        className="min-w-0 flex-1"
+        data-workspace-tabs={!sharedProject || undefined}
+        data-surface={pathname.split("/")[2] || "conversation"}
+      >
         {saveStatus.kind !== "saved" && saveIndicator}
         <SignOutDialog
           state={signOutState}
@@ -434,7 +444,7 @@ export function AppShell({
             }
           >
             <div className="min-w-0 max-w-full">
-              {eyebrow || (!conversation && !compactHeader && pathname !== "/app/today") ? (
+              {eyebrow ? (
                 <div className="text-xs font-medium text-muted-foreground break-words [overflow-wrap:anywhere]">
                   {eyebrow ?? activeProject?.name ?? t("appShell.workspace")}
                 </div>
@@ -501,6 +511,7 @@ function SidebarContent({
   pathname,
   planView,
   projects,
+  projectCap,
   activeProjectId,
   activeProjectName,
   projectPicker,
@@ -516,6 +527,7 @@ function SidebarContent({
   t: (key: string, vars?: Record<string, string | number>) => string;
   pathname: string;
   planView: string;
+  projectCap: number;
   projects: Array<{ id: string; name: string }>;
   activeProjectId: string;
   activeProjectName?: string;
@@ -612,11 +624,11 @@ function SidebarContent({
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={onAddProject}
-              disabled={!isOwner && projects.length >= MAX_PROJECTS_PER_USER}
+              disabled={!isOwner && projects.length >= projectCap}
             >
               <Plus /> {t("shell.addProject")}
               <span className="ml-auto text-[10px] text-muted-foreground">
-                {projects.length}/{isOwner ? "∞" : MAX_PROJECTS_PER_USER}
+                {projects.length}/{isOwner ? "∞" : projectCap}
               </span>
             </DropdownMenuItem>
           </DropdownMenuContent>
@@ -706,7 +718,7 @@ function SidebarContent({
             <CaretDown className="ml-auto" size={14} />
           </summary>
           <div className="px-3 py-2 text-xs">
-            {t("shell.projects")} · {projects.length} / {isOwner ? "∞" : MAX_PROJECTS_PER_USER}
+            {t("shell.projects")} · {projects.length} / {isOwner ? "∞" : projectCap}
           </div>
           <Link to="/app/billing" onClick={onNavigate}>
             <CreditCard size={16} /> {t("shell.manageSubscription")}

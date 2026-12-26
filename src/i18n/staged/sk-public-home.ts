@@ -21,8 +21,7 @@ export const skPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Bez marketingovej agentúry",
   "publicHome.selfService": "Samoobslužne",
   "publicHome.agencyProjects": "Najviac {count} projektov v programe Agency",
-  "publicHome.workspaceAlt":
-    "Pracovný priestor Plánu v Milo Growth zobrazuje SEO príležitosti s dohľadateľným pôvodom na nástenke životného cyklu",
+  "publicHome.workspaceAlt": "Pozrite si ukážkový pracovný priestor Milo Growth",
   "publicHome.onePlan": "Jeden jasný mesačný plán",
   "publicHome.fiveSteps": "Päť prepojených krokov",
   "publicHome.humanReview": "Ľudská kontrola pred publikovaním",
@@ -39,10 +38,10 @@ export const skPublicHome: Readonly<Record<string, string>> = {
     "Pripravte zadanie a návrh obsahu, ktorý zodpovedá zámeru a tónu vašej značky.",
   "publicHome.publish": "Publikovať",
   "publicHome.publishBody":
-    "Skontrolujte a schváľte obsah, potom pred odoslaním cez podporované pripojenie overte cieľ.",
+    "Premeňte tému na koncept. Upravte text, schváľte uloženú verziu a pred naplánovaním skontrolujte, kde sa obsah zverejní.",
   "publicHome.measure": "Merať",
   "publicHome.measureBody":
-    "Spolu s prácou skontrolujte dostupné dôkazy z vyhľadávania, návštev a konverzií. Chýbajúce údaje neznamenajú nulovú aktivitu.",
+    "Pripojte Google Search Console a zistite, ktoré vyhľadávania privádzajú ľudí na váš web. Porovnajte kliknutia a zobrazenia pred zmenou a po nej.",
   "publicHome.connectedSteps": "Jeden systém. Každý ďalší krok je prepojený.",
   "publicHome.step": "Krok {number}",
   "publicHome.siteAudit": "Audit webu",
@@ -75,7 +74,7 @@ export const skPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Voliteľný platený doplnok",
   "publicHome.backlinksHeading": "Spätné odkazy si zaslúžia vlastný pracovný priestor.",
   "publicHome.backlinksBody":
-    "Analyzujte odkazujúce domény, nájdite rozdiely oproti odkazom konkurencie, skontrolujte ponuky trhoviska a pripravte oslovovanie bez miešania nákladov na externé umiestnenia s každodenným plánovaním obsahu. Platená aktivácia a nákupy zostávajú pozastavené do dokončenia akceptácie platieb a dodávateľov.",
+    "Prieskum spätných odkazov je samostatný doplnok. Platená aktivácia a nákupy na trhovisku momentálne nie sú dostupné. O tom, či oslovíte iný web, rozhodujete vy.",
   "publicHome.addonPricing": "Pozrieť ceny doplnku",
   "publicHome.exploreFirst": "Najprv preskúmať Milo",
   "publicHome.control": "Kontrola zostáva vo vašich rukách.",
@@ -85,8 +84,7 @@ export const skPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "Skóre obsahu sa viaže na konkrétnu verziu a je vysvetliteľné",
   "publicHome.manageBilling": "Spravujte alebo zrušte predplatné vo Fakturácii",
   "publicHome.simplePlans": "Prehľadné programy",
-  "publicHome.pricingHeading":
-    "Začnite v malom. Rozšírte sa až na {count} projektov v programe Agency.",
+  "publicHome.pricingHeading": "Jeden projekt zadarmo. Počet projektov v pláne Agency: až {count}.",
   "publicHome.pricingBody":
     "Vyberte úroveň využitia, ktorá vám vyhovuje dnes. Backlinks zostáva jasne oddeleným doplnkom a možnosť zrušenia je viditeľná vo vašom účte.",
   "publicHome.seePricing": "Pozrieť cenník",

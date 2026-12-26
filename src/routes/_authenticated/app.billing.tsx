@@ -819,7 +819,7 @@ function BillingPage() {
       {!billingCountry ? (
         <p className="mt-1 text-sm text-muted-foreground">{t("billing.selectCountryFirst")}</p>
       ) : null}
-      <div className="mt-4 grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="mt-4 grid plan-cards">
         {PLAN_IDS.map((pid) => {
           const meta = PLAN_META[pid];
           const lim = PLAN_LIMITS[pid];
@@ -829,9 +829,7 @@ function BillingPage() {
               key={pid}
               className={
                 "rounded-xl border p-5 bg-card flex flex-col " +
-                (meta.recommended
-                  ? "border-gold shadow-[0_0_0_1px_hsl(var(--gold)/0.45)]"
-                  : "border-border")
+                (meta.recommended ? "border-primary shadow-sm" : "border-border")
               }
             >
               {meta.recommended ? (
@@ -842,7 +840,7 @@ function BillingPage() {
               <h3 className="font-display text-lg">
                 {pid === "freePreview" ? t("billingScreen.freePreview") : meta.name}
               </h3>
-              <div className="mt-1.5 flex items-baseline gap-1">
+              <div className="mt-1.5 flex flex-wrap items-baseline gap-1">
                 <span className="font-display text-2xl">{money(planPrice(market, pid))}</span>
                 {pid !== "freePreview" ? (
                   <span className="text-xs text-muted-foreground">{t("billing.perMonth")}</span>

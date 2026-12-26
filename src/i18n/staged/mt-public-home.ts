@@ -22,8 +22,7 @@ export const mtPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "L-ebda aġenzija",
   "publicHome.selfService": "Servizz awtonomu",
   "publicHome.agencyProjects": "Sa {count} proġetti fil-pjan Agency",
-  "publicHome.workspaceAlt":
-    "Spazju tal-ippjanar ta’ Milo Growth b’opportunitajiet SEO traċċabbli fuq bord taċ-ċiklu tal-ħajja",
+  "publicHome.workspaceAlt": "Esplora eżempju ta’ spazju tax-xogħol ta’ Milo Growth",
   "publicHome.onePlan": "Pjan mensili wieħed u ċar",
   "publicHome.fiveSteps": "Ħames passi marbuta",
   "publicHome.humanReview": "Reviżjoni umana qabel il-pubblikazzjoni",
@@ -40,10 +39,10 @@ export const mtPublicHome: Readonly<Record<string, string>> = {
     "Ħejji kompiti tal-kontenut u abbozzi li jaqblu mal-intenzjoni u mal-vuċi tal-brand tiegħek.",
   "publicHome.publish": "Ippubblika",
   "publicHome.publishBody":
-    "Irrevedi u approva l-kontenut, imbagħad iċċekkja d-destinazzjoni qabel tibagħtu permezz ta’ konnessjoni appoġġata.",
+    "Ibdel suġġett f’abbozz. Editja t-test, approva l-verżjoni ssejvjata u ċċekkja d-destinazzjoni qabel ma tiskedah.",
   "publicHome.measure": "Kejjel",
   "publicHome.measureBody":
-    "Irrevedi l-evidenza disponibbli dwar it-tfittxija, iż-żjarat u l-konverżjonijiet flimkien max-xogħol li sar. Dejta nieqsa ma tfissirx attività żero.",
+    "Qabbad Google Search Console biex tara liema tfittxijiet iġibu n-nies fuq is-sit tiegħek. Qabbel il-klikks u l-impressjonijiet qabel u wara bidla.",
   "publicHome.connectedSteps": "Sistema waħda. Kull pass li jmiss huwa marbut.",
   "publicHome.step": "Pass {number}",
   "publicHome.siteAudit": "Awditu tas-sit",
@@ -77,7 +76,7 @@ export const mtPublicHome: Readonly<Record<string, string>> = {
   "publicHome.backlinksHeading":
     "Il-ħoloq minn siti oħra jistħoqqilhom l-ispazju tax-xogħol tagħhom.",
   "publicHome.backlinksBody":
-    "Analizza d-dominji li jirreferu, sib nuqqasijiet fil-links meta mqabbla mal-kompetituri, irrevedi l-offerti tas-suq u ħejji l-kuntatt, mingħajr ma tħallat l-ispejjeż ta’ pożizzjonamenti esterni mal-ippjanar tal-kontenut ta’ kuljum. L-attivazzjoni mħallsa u x-xiri huma sospiżi sakemm titlesta l-aċċettazzjoni tal-ħlasijiet u tal-fornituri.",
+    "Ir-riċerka dwar il-backlinks hija żieda separata. L-attivazzjoni bi ħlas u x-xiri mill-marketplace bħalissa mhumiex disponibbli. Int tiddeċiedi jekk tikkuntattjax sit ieħor.",
   "publicHome.addonPricing": "Ara l-prezzijiet taż-żieda",
   "publicHome.exploreFirst": "L-ewwel esplora lil Milo",
   "publicHome.control": "Il-kontroll jibqa’ f’idejk.",
@@ -89,7 +88,7 @@ export const mtPublicHome: Readonly<Record<string, string>> = {
   "publicHome.manageBilling":
     "Immaniġġja jew ikkanċella l-abbonament fit-taqsima tal-Fatturazzjoni",
   "publicHome.simplePlans": "Pjanijiet li jinftiehmu",
-  "publicHome.pricingHeading": "Ibda żgħir. Fil-pjan Agency, kiber sa {count} proġetti.",
+  "publicHome.pricingHeading": "Proġett wieħed b’xejn. Numru ta’ proġetti fuq Agency: sa {count}.",
   "publicHome.pricingBody":
     "Agħżel il-livell ta’ użu li jaqbel illum. Il-ħoloq minn siti oħra jibqgħu żieda separata b’mod ċar, u l-kanċellazzjoni hija dejjem viżibbli fil-kont tiegħek.",
   "publicHome.seePricing": "Ara l-prezzijiet",

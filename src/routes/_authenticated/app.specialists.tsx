@@ -153,7 +153,7 @@ function TeamProject({
       {reportQuery.isPending && <p role="status">{t("weekly.loading")}</p>}
       {reportQuery.isError && <p role="alert">{t("weekly.unavailable")}</p>}
       <p className="text-sm text-muted-foreground">{t("team.scope")}</p>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-5 md:grid-cols-2 2xl:grid-cols-3">
         {specialistRoles.map((role) => {
           const evidence =
             role === "research" || role === "content" || role === "image"
@@ -162,7 +162,7 @@ function TeamProject({
           return (
             <article
               key={role}
-              className="rounded-xl border border-border bg-card p-5 flex flex-col gap-4"
+              className="rounded-xl border border-border bg-card p-5 md:p-6 flex flex-col gap-3"
             >
               <div className="flex gap-3 items-center">
                 <SpecialistPortrait role={role} />

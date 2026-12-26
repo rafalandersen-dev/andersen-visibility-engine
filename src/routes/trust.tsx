@@ -14,6 +14,7 @@ export const Route = createFileRoute("/trust")({
           "How Milo Growth handles GDPR, AI transparency, human review and honest publishing for European small businesses.",
       },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/trust" }],
   }),
   component: TrustPage,
 });

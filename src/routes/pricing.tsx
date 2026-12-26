@@ -1,4 +1,5 @@
-import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
+import { MarketingShell } from "@/components/MarketingShell";
+import { siteIntro } from "@/i18n/site-intro";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { billingFeatureLabel, billingMarketLabel } from "@/lib/billing-presentation";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -24,28 +25,19 @@ import {
 import { Check, CircleCheck, Link2, ShieldCheck, ShoppingCart } from "lucide-react";
 import { useState } from "react";
 
+const plans = new Intl.ListFormat("en").format(PLAN_IDS.map((id) => PLAN_META[id].name));
+const description = `Compare Milo Growth’s ${plans} plans. See monthly prices, website limits and publishing options for each plan.`;
+
 export const Route = createFileRoute("/pricing")({
   head: () => ({
     meta: [
       { title: "Pricing — Milo Growth" },
-      {
-        name: "description",
-        content:
-          "Simple per-project pricing for Milo Growth — free preview, Starter and Growth plans for small business visibility planning.",
-      },
+      { name: "description", content: description },
       { property: "og:title", content: "Pricing — Milo Growth" },
-      {
-        property: "og:description",
-        content:
-          "Simple per-project pricing for Milo Growth — free preview, Starter and Growth plans for small businesses.",
-      },
+      { property: "og:description", content: description },
       { property: "og:url", content: "https://milogrowth.com/pricing" },
       { name: "twitter:title", content: "Pricing — Milo Growth" },
-      {
-        name: "twitter:description",
-        content:
-          "Simple per-project pricing for Milo Growth — free preview, Starter and Growth plans.",
-      },
+      { name: "twitter:description", content: description },
     ],
     links: [{ rel: "canonical", href: "https://milogrowth.com/pricing" }],
   }),
@@ -56,59 +48,9 @@ function PricingPage() {
   const controls = useAuthLanguage();
   const { t, language } = controls;
   return (
-    <main lang={language} className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-background/85 backdrop-blur">
-        <div className="mx-auto flex max-w-[1240px] flex-wrap gap-3 items-center justify-between px-6 py-4">
-          <Link to="/" className="flex flex-col">
-            <span className="font-display text-lg leading-tight">Milo Growth</span>
-            <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-              {t("publicHome.tagline")}
-            </span>
-          </Link>
-          <div className="flex items-center gap-2">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/">{t("publicBeta.home")}</Link>
-            </Button>
-            <Button asChild size="sm">
-              <Link to="/auth" search={{ mode: "register" }}>
-                {t("onboarding.getStarted")}
-              </Link>
-            </Button>
-          </div>
-        </div>
-        <div className="mx-auto max-w-[1240px] px-6">
-          <AuthLanguagePicker language={language} onChange={controls.chooseLanguage} />
-        </div>
-      </header>
-
+    <MarketingShell languageControls={controls} hideSignIn>
       <PricingBody t={t} language={language} />
-
-      <footer className="border-t border-border bg-card/40">
-        <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-3 px-6 py-8 text-sm text-muted-foreground">
-          <span>{t("shell.footerBuiltBy")}</span>
-          <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
-            <Link to="/free-ai-visibility-audit" className="hover:text-foreground">
-              {t("publicHome.freeAudit")}
-            </Link>
-            <Link to="/beta" className="hover:text-foreground">
-              {t("publicHome.beta")}
-            </Link>
-            <Link to="/terms" className="hover:text-foreground">
-              {t("publicHome.terms")}
-            </Link>
-            <Link to="/privacy" className="hover:text-foreground">
-              {t("publicHome.privacy")}
-            </Link>
-            <Link to="/security" className="hover:text-foreground">
-              {t("publicHome.security")}
-            </Link>
-            <Link to="/" className="hover:text-foreground">
-              {t("publicPricing.backHome")}
-            </Link>
-          </div>
-        </div>
-      </footer>
-    </main>
+    </MarketingShell>
   );
 }
 
@@ -124,9 +66,9 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
   const [market, setMarket] = useState<BillingMarket>("European Union");
   const currency = MARKET_CURRENCY[market];
   return (
-    <section className="relative mx-auto max-w-[1240px] px-6 py-12 md:py-14">
+    <section className="relative mx-auto max-w-[1280px] px-5 py-10 md:py-14 public-plans">
       <div className="text-center">
-        <div className="text-[10px] font-semibold uppercase tracking-[0.24em] text-[#b77f1f]">
+        <div className="text-[10px] font-semibold uppercase tracking-[0.24em] text-primary">
           {t("publicHome.pricing")}
         </div>
         <h1 className="mt-4 font-display text-4xl tracking-[-0.035em] md:text-[54px]">
@@ -135,7 +77,10 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
         <p className="mt-4 text-lg text-muted-foreground">
           {t("publicPricing.intro", { count: PLAN_LIMITS.agency.maxProjects })}
         </p>
-        <div className="mt-7 inline-block text-left lg:absolute lg:right-6 lg:top-1 lg:mt-0">
+        <p className="mt-4 mx-auto max-w-xl text-sm leading-6 text-muted-foreground">
+          {siteIntro[language].included}
+        </p>
+        <div className="mt-7 inline-block text-left xl:absolute xl:right-6 xl:top-14 xl:mt-0">
           <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mb-1.5">
             {t("publicPricing.market")}
           </div>
@@ -154,27 +99,27 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
         </div>
       </div>
 
-      <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 plan-cards">
         {PLAN_IDS.map((pid) => {
           const meta = PLAN_META[pid];
           return (
             <div
               key={pid}
               className={
-                "relative rounded-xl border p-6 pt-7 bg-card flex flex-col " +
+                "relative rounded-xl border p-5 bg-card flex flex-col " +
                 (meta.recommended
-                  ? "border-[#bd8120] shadow-[0_0_0_1px_rgba(189,129,32,.2)]"
+                  ? "border-primary shadow-[0_0_0_1px_rgba(21,95,188,.12)]"
                   : "border-border")
               }
             >
               {meta.recommended ? (
-                <div className="absolute inset-x-[-1px] top-[-29px] rounded-t-xl bg-[#bd8120] py-1.5 text-center text-xs font-medium text-white">
+                <div className="w-fit rounded-full bg-accent px-3 py-1.5 text-xs font-semibold text-accent-foreground mb-3">
                   {t("publicPricing.recommended")}
                 </div>
               ) : null}
-              <h3 className="font-display text-xl">
+              <h2 className="font-display text-xl">
                 {pid === "freePreview" ? t("billingScreen.freePreview") : meta.name}
-              </h3>
+              </h2>
               <div className="mt-2 flex items-baseline gap-1">
                 <span className="font-display text-3xl">
                   {formatMoney(planPrice(market, pid), currency)}
@@ -192,7 +137,7 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
               <ul className="space-y-3 text-sm flex-1">
                 {meta.features.map((f) => (
                   <li key={f} className="flex gap-2.5">
-                    <ShieldCheck className="h-4 w-4 mt-0.5 shrink-0 text-[#bd8120]" />
+                    <ShieldCheck className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
                     <span>{billingFeatureLabel(f, t)}</span>
                   </li>
                 ))}
@@ -321,15 +266,15 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
           </div>
           <p className="mt-1 text-sm text-muted-foreground">{t("publicPricing.careBody")}</p>
         </div>
-        <div className="rounded-xl border border-[#d8c290] bg-[#faf6ec] p-6">
-          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-[#9b6b19]">
+        <div className="rounded-xl border border-border bg-secondary p-6">
+          <div className="text-[10px] font-semibold uppercase tracking-[0.18em] text-primary">
             {t("publicPricing.separate")}
           </div>
           <h3 className="mt-2 font-display text-lg">{t("publicPricing.workspace")}</h3>
           <p className="mt-2 text-sm text-muted-foreground">{t("publicPricing.workspaceBody")}</p>
           <a
             href="mailto:support@milogrowth.com?subject=Backlinks%20add-on"
-            className="mt-5 inline-flex text-sm font-medium text-[#8d621b] underline underline-offset-4"
+            className="mt-5 inline-flex text-sm font-medium text-primary underline underline-offset-4"
           >
             {t("publicPricing.review")}
           </a>
@@ -354,7 +299,7 @@ function PricingPromise({
 }) {
   return (
     <div className="flex gap-4 border-b border-border px-6 py-5 last:border-b-0 md:border-b-0 md:border-r md:last:border-r-0">
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-[#bd8120] text-[#bd8120]">
+      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full border border-border text-primary">
         <Icon className="h-5 w-5" />
       </div>
       <div>

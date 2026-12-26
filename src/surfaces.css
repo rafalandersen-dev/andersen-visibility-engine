@@ -1,0 +1,87 @@
+/* One set of semantic colours for the public site, dialogs and each project. */
+:root, body.milo-public, .milo-workspace, .milo-app.milo-conversation-skin, .milo-workspace:not(.milo-conversation-skin) {
+ --background:#fff; --foreground:#172431; --card:#fff; --card-foreground:#172431;
+ --primary:#155fbc; --primary-foreground:white; --secondary:#f3f5f8; --secondary-foreground:#334353;
+ --muted:#f3f5f8; --muted-foreground:#536374; --accent:#eaf3ff; --accent-foreground:#144e97;
+ --border:#dfe5ec; --input:#aebac7; --ring:#1766c2; --popover:white; --popover-foreground:#172431;
+ --gold:#155fbc; --gold-foreground:white; --ivory:#f6f8fa; --graphite:#172431; --radius:.875rem;
+ --bluegrey:#526779;
+}
+body.milo-public,.milo-public :is(h1,h2,h3,.font-display),.milo-workspace .font-display,.milo-app.milo-conversation-skin :is(.milo-conversation-heading,.milo-start-welcome h3) {
+ font-family:"Inter",system-ui,-apple-system,sans-serif;
+}
+.milo-public :where(h1,h2,h3,.font-display) { font-weight:650; letter-spacing:-.04em; }
+.milo-public h1 { line-height:1.09; letter-spacing:-.052em; }
+.milo-public :where(p,li) { line-height:1.62; }
+.milo-public :where(main,section,article,nav,header,footer,.grid > *) { min-width:0; overflow-wrap:anywhere; }
+.milo-public :is(a,button,summary,select,input,textarea,[tabindex]):focus-visible,
+.milo-app.milo-conversation-skin main :is(button,a,input,select,textarea,summary):focus-visible {
+ outline:3px solid #1766c2; outline-offset:3px;
+}
+.milo-public :is(a,button).inline-flex:not(.size-8):not(.h-7),
+.milo-workspace [data-surface] :is(button,a).inline-flex:is(.h-9,.h-10):not(.w-9):not(.w-10) {
+ min-height:42px; height:auto; line-height:1.35; padding-block:9px; white-space:normal; text-align:center; border-radius:12px;
+}
+.milo-public :is(a,button).bg-primary,.milo-workspace :is(a,button).bg-primary { border-radius:24px; box-shadow:none; }
+.milo-public .public-shell-bar .bg-primary { padding-inline:17px; }
+.milo-public .public-shell :is(.text-gold,.uppercase.text-muted-foreground) { font-size:12px; letter-spacing:.09em; }
+.milo-public .public-shell :where(article,section,div).bg-card.border { border-radius:20px; }
+.public-shell :is(.plan-cards,.public-plans) > div { min-width:0; }
+.public-plans .plan-cards { align-items:stretch; }
+.public-plans .plan-cards > div { padding:22px 18px; border-radius:19px; }
+.public-plans table tr > :first-child { position:sticky; left:0; background:#f5f7fa; }
+.public-plans th { line-height:1.4; }
+.public-plans table td { font-variant-numeric:tabular-nums; }
+.public-plans .plan-cards a { font-size:13px; padding-inline:10px; }
+.milo-public :is(.public-guide,.public-legal) :where(h1,h2,h3) { text-wrap:balance; }
+.milo-public :where(.public-shell > article,.public-shell > section) h2 { line-height:1.22; }
+.milo-public .public-shell :is(.text-xs,.text-sm) { line-height:1.55; }
+.milo-public :where(.public-shell > article, .public-guide, .legal-body) a.underline { text-decoration-thickness:1px; }
+/* All secondary tools use a consistent title and content column at any window width. */
+@media screen {
+ .milo-workspace main[data-surface]:not([data-surface=today],[data-surface=plan],[data-surface=editor]) { background:#f6f8fb; }
+ .milo-workspace .milo-page-header:not([data-today],[data-compact]) { background:transparent; border:0; box-shadow:none; }
+ .milo-workspace .milo-page-header:not([data-today],[data-compact]) > div { padding-block:28px 15px; gap:16px; }
+ .milo-workspace .milo-page-header:not([data-today],[data-compact]) h1 { font-size:clamp(28px,3vw,38px); line-height:1.16; letter-spacing:-.047em; margin:0; font-weight:650; }
+ .milo-workspace .milo-page-header + div, .milo-workspace .milo-page-header > div, .milo-workspace main > footer { max-width:1420px; margin-inline:auto; }
+ .milo-workspace [data-surface]:is([data-surface=collaborators],[data-surface=notifications],[data-surface=conversations],[data-surface=actions],[data-surface=beta-notes],[data-surface=connect]) :is(.milo-page-header + div,.milo-page-header > div) { max-width:1030px; }
+ .milo-workspace .milo-page-header + div :is(.grid,.flex) > :where(div,section,aside,article,li) { min-width:0; }
+ .milo-workspace [data-surface] :where(section,article,div,aside).bg-card.border:is(.rounded-xl,.rounded-lg) { border-radius:17px; box-shadow:0 2px 6px #20324604; }
+ .milo-workspace [data-surface] :is(h2,h3).font-display { letter-spacing:-.025em; line-height:1.28; }
+ .milo-workspace [data-surface] .text-muted-foreground { color:#536374; }
+ .milo-workspace [data-surface] table { font-size:13px; font-variant-numeric:tabular-nums; }
+ .milo-workspace [data-surface] table thead { background:#f3f6fa; color:#465769; }
+ .milo-workspace [data-surface] table tbody tr:hover { background:#f6f9fd; }
+ .milo-workspace [data-surface] :where(input,textarea,[role=combobox]) { max-width:100%; }
+ .milo-workspace main > footer { font-size:12px; row-gap:8px; }
+ .milo-workspace main > footer a { display:inline-flex; min-height:36px; align-items:center; }
+ .milo-workspace [data-surface=analytics] .grid > .bg-card { font-variant-numeric:tabular-nums; }
+ .milo-workspace [data-surface=specialists] article h2 { font-size:20px; }
+ .milo-workspace [data-surface=specialists] article > div:first-child { padding-bottom:14px; border-bottom:1px solid var(--border); }
+ .milo-workspace [data-surface=specialists] article > p { line-height:1.6; }
+ .milo-workspace [data-surface=billing] .plan-cards { grid-template-columns:repeat(auto-fit,minmax(min(204px,100%),1fr)); gap:20px; }
+ .milo-workspace :is([data-surface=services],[data-surface=setup],[data-surface=billing]) label { font-weight:550; }
+ .milo-workspace.milo-conversation-skin main :is(select,textarea) { border-color:#aebac7; }
+ .milo-workspace.milo-conversation-skin .milo-start-suggestion { background:white; border-color:#dbe4ed; }
+ .milo-workspace.milo-conversation-skin .milo-start-suggestion:hover { background:#eaf3ff; }
+ .milo-workspace.milo-conversation-skin .milo-start-composer { box-shadow:0 16px 38px -22px #17243138; border-color:#d0dae6; }
+ .milo-workspace.milo-conversation-skin .milo-start-composer:focus-within { border-color:#155fbc; }
+ .milo-workspace.milo-conversation-skin .milo-start-consent { background:#f5f8fc; border-color:#dfe5ec; }
+ .milo-workspace.milo-conversation-skin .milo-start-consent input { accent-color:#155fbc; }
+}
+@media screen and (max-width:767px){
+ .milo-public .public-shell :is(.py-14,.py-16) { padding-block:34px; }
+ .milo-public .public-shell .public-plans { padding-inline:16px; }
+ .milo-public .public-shell .public-plans :is(th,td) { padding:12px; }
+ .milo-public .public-shell .public-plans th:first-child { max-width:145px; }
+ .milo-public :is(input,textarea,select):not([type=checkbox],[type=radio]), .milo-workspace main :is(input,textarea,select):not([type=checkbox],[type=radio],[type=range],[type=color]) { font-size:16px; }
+ .milo-workspace .milo-page-header:not([data-today],[data-compact]) > div { padding:20px 16px 9px; gap:12px; }
+ .milo-workspace .milo-page-header:not([data-today],[data-compact]) p { font-size:14px; line-height:1.5; }
+ .milo-workspace .milo-page-header + div.px-5 { padding-inline:16px; }
+ .milo-workspace [data-surface] :is(section,article,aside,div).bg-card:is(.p-6,.p-8,.p-10) { padding:17px; }
+ .milo-workspace [data-surface] :is(button,a).inline-flex:not(.w-8,.w-9,.w-10):is(.h-8,.h-9,.h-10) { min-height:44px; height:auto; white-space:normal; }
+ .milo-workspace main > footer a { min-height:44px; }
+}
+@media(prefers-reduced-motion:reduce) {
+ :is(.milo-public,.milo-workspace) :is(a,button,input,summary) { transition:none; }
+}

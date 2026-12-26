@@ -1,4 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { MarketingShell } from "@/components/MarketingShell";
 import { Button } from "@/components/ui/button";
 import { STATIC_POSTS } from "@/lib/milo/static-posts";
 
@@ -65,24 +66,11 @@ export const Route = createFileRoute("/blog/local-seo-guide")({
 
 function LocalSeoGuide() {
   return (
-    <div className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border">
-        <div className="mx-auto max-w-3xl flex items-center justify-between px-6 py-4">
-          <Link to="/" className="font-display text-lg">
-            Milo Growth
-          </Link>
-          <Button asChild size="sm">
-            <Link to="/auth">Get started</Link>
-          </Button>
-        </div>
-      </header>
-
-      <article className="mx-auto max-w-3xl px-6 py-16 prose prose-neutral dark:prose-invert">
-        <p className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-          Guide · Local SEO
-        </p>
+    <MarketingShell>
+      <article className="public-guide mx-auto max-w-3xl px-6 py-12 md:py-16">
+        <p className="text-sm font-medium text-muted-foreground">Guide · Local SEO</p>
         <h1 className="font-display text-4xl md:text-5xl mt-2">{TITLE}</h1>
-        <p className="mt-2 text-xs text-muted-foreground">
+        <p className="mt-3 text-sm text-muted-foreground">
           Reviewed {REVIEWED_LABEL} against the official documentation listed at the end.
         </p>
         <p className="mt-4 text-lg text-foreground/80">
@@ -211,7 +199,7 @@ function LocalSeoGuide() {
           ))}
         </ul>
 
-        <div className="mt-12 rounded-xl border border-border bg-card p-6">
+        <div className="mt-12 rounded-2xl bg-[#f3f5f8] p-6">
           <h3 className="font-display text-xl">Want help planning your next month?</h3>
           <p className="mt-2 text-sm text-foreground/80">
             Milo Growth turns this kind of strategy into a concrete 30-day plan for your business —
@@ -219,20 +207,13 @@ function LocalSeoGuide() {
           </p>
           <div className="mt-4">
             <Button asChild>
-              <Link to="/auth">Start free preview</Link>
+              <Link to="/auth" search={{ mode: "register" }}>
+                Start free preview
+              </Link>
             </Button>
           </div>
         </div>
       </article>
-
-      <footer className="border-t border-border bg-card/40">
-        <div className="mx-auto max-w-3xl px-6 py-8 text-sm text-muted-foreground flex justify-between">
-          <span>Milo Growth — built by Andersen Innovations</span>
-          <Link to="/" className="hover:text-foreground">
-            Back to home
-          </Link>
-        </div>
-      </footer>
-    </div>
+    </MarketingShell>
   );
 }

@@ -21,8 +21,7 @@ export const nlPublicHome: Readonly<Record<string, string>> = {
   "publicHome.noAgency": "Geen bureau",
   "publicHome.selfService": "Zelfbediening",
   "publicHome.agencyProjects": "Maximaal {count} projecten met Agency",
-  "publicHome.workspaceAlt":
-    "De Plan-werkruimte van Milo Growth met herleidbare SEO-kansen op een bord met werkfasen",
+  "publicHome.workspaceAlt": "Bekijk een voorbeeldwerkruimte van Milo Growth",
   "publicHome.onePlan": "Eén helder maandplan",
   "publicHome.fiveSteps": "Vijf samenhangende stappen",
   "publicHome.humanReview": "Menselijke beoordeling vóór publicatie",
@@ -39,10 +38,10 @@ export const nlPublicHome: Readonly<Record<string, string>> = {
     "Maak briefings en concepten die aansluiten op de intentie en de toon van je merk.",
   "publicHome.publish": "Publiceren",
   "publicHome.publishBody":
-    "Beoordeel content en keur deze goed. Verifieer vervolgens de bestemming voordat je de content via een ondersteunde koppeling verstuurt.",
+    "Maak van een onderwerp een concept. Bewerk de tekst, keur de opgeslagen versie goed en controleer de bestemming voordat je het inplant.",
   "publicHome.measure": "Meten",
   "publicHome.measureBody":
-    "Bekijk beschikbare gegevens over zoekopdrachten, bezoeken en conversies naast het werk. Ontbrekende gegevens betekenen niet dat er geen activiteit is.",
+    "Koppel Google Search Console om te zien welke zoekopdrachten mensen naar je site brengen. Vergelijk klikken en vertoningen voor en na een wijziging.",
   "publicHome.connectedSteps": "Eén systeem. Elke volgende stap hangt ermee samen.",
   "publicHome.step": "Stap {number}",
   "publicHome.siteAudit": "Website-audit",
@@ -75,7 +74,7 @@ export const nlPublicHome: Readonly<Record<string, string>> = {
   "publicHome.optionalAddon": "Optionele betaalde uitbreiding",
   "publicHome.backlinksHeading": "Backlinks verdienen een eigen werkruimte.",
   "publicHome.backlinksBody":
-    "Analyseer verwijzende domeinen, vind hiaten in links ten opzichte van concurrenten, bekijk aanbiedingen op de marktplaats en bereid outreach voor zonder externe plaatsingskosten te vermengen met de dagelijkse contentplanning. Betaalde activering en aankopen blijven gepauzeerd in afwachting van verificatie van betalingen en acceptatie van leveranciersdiensten.",
+    "Backlinkonderzoek is een aparte add-on. Betaalde activering en aankopen via de marketplace zijn momenteel niet beschikbaar. Jij bepaalt of je contact opneemt met een andere site.",
   "publicHome.addonPricing": "Prijzen van de uitbreiding bekijken",
   "publicHome.exploreFirst": "Ontdek eerst Milo",
   "publicHome.control": "Jij houdt de controle.",
@@ -85,7 +84,7 @@ export const nlPublicHome: Readonly<Record<string, string>> = {
   "publicHome.versionScore": "De contentscore geldt voor een specifieke versie en is uitlegbaar",
   "publicHome.manageBilling": "Beheer of beëindig je abonnement via Facturering",
   "publicHome.simplePlans": "Duidelijke abonnementen",
-  "publicHome.pricingHeading": "Begin klein. Groei door naar {count} projecten met Agency.",
+  "publicHome.pricingHeading": "Eén gratis project. Tot {count} projecten met Agency.",
   "publicHome.pricingBody":
     "Kies het gebruiksniveau dat nu bij je past. Backlinks blijft een afzonderlijke uitbreiding en opzeggen blijft zichtbaar in je account.",
   "publicHome.seePricing": "Prijzen bekijken",

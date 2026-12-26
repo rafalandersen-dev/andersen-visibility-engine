@@ -7,6 +7,7 @@ export const Route = createFileRoute("/cookies")({
       { title: "Cookie & Analytics Policy — Milo Growth" },
       { name: "description", content: "How Milo uses storage and privacy-conscious analytics." },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/cookies" }],
   }),
   component: CookiesPage,
 });
@@ -22,15 +23,16 @@ function CookiesPage() {
     >
       <LegalSection heading="App authentication and session storage">
         <p>
-          The Milo app may use authentication and session storage to keep you signed in while you use the product.
+          The Milo app may use authentication and session storage to keep you signed in while you
+          use the product.
         </p>
       </LegalSection>
 
       <LegalSection heading="Milo Analytics">
         <p>
-          Milo Analytics can track anonymous page views and events on websites where you install it. It may use
-          localStorage / sessionStorage to hold anonymous visitor and session IDs. It does not store full IP
-          addresses.
+          Milo Analytics can track anonymous page views and events on websites where you install it.
+          It may use localStorage / sessionStorage to hold anonymous visitor and session IDs. It
+          does not store full IP addresses.
         </p>
       </LegalSection>
 
@@ -46,16 +48,17 @@ function CookiesPage() {
 
       <LegalSection heading="About AI-related signals">
         <p>
-          AI-related signals are inferred from referrer and user-agent information. They do not mean your business
-          ranks or is cited in AI tools — they simply indicate traffic or crawler activity that appears
-          AI-related.
+          AI-related signals are inferred from referrer and user-agent information. They do not mean
+          your business ranks or is cited in AI tools — they simply indicate traffic or crawler
+          activity that appears AI-related.
         </p>
       </LegalSection>
 
       <LegalSection heading="Disclosure on client websites">
         <p>
-          Client websites using Milo Analytics may need to disclose it in their own privacy or cookie notice,
-          depending on their jurisdiction and setup. You can adapt the recommended snippet below:
+          Client websites using Milo Analytics may need to disclose it in their own privacy or
+          cookie notice, depending on their jurisdiction and setup. You can adapt the recommended
+          snippet below:
         </p>
         <div className="rounded-md border border-border bg-secondary/40 p-3 text-xs text-foreground/85">
           {CLIENT_SNIPPET}
@@ -65,8 +68,11 @@ function CookiesPage() {
       <LegalSection heading="More information">
         <p>
           For how analytics data fits into our wider data practices, see the
-          <Link to="/privacy" className="underline underline-offset-4"> Privacy Policy</Link>. This sprint does not
-          include a full cookie consent platform.
+          <Link to="/privacy" className="underline underline-offset-4">
+            {" "}
+            Privacy Policy
+          </Link>
+          . This sprint does not include a full cookie consent platform.
         </p>
       </LegalSection>
     </LegalPage>
