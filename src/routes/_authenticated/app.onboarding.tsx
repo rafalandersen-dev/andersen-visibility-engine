@@ -1,3 +1,4 @@
+import authLayout from "@/auth-layout.css?url";
 import { onboardingProjectPatch } from "@/lib/onboarding-project";
 import { CONTENT_LANGUAGE_OPTIONS, type ContentLanguageCode } from "@/lib/content-languages";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
@@ -66,7 +67,10 @@ export const Route = createFileRoute("/_authenticated/app/onboarding")({
     ...(typeof search.plan === "string" ? { plan: search.plan } : {}),
     ...(typeof search.market === "string" ? { market: search.market } : {}),
   }),
-  head: () => ({ meta: [{ title: "Get started — Milo Growth" }] }),
+  head: () => ({
+    meta: [{ title: "Get started — Milo Growth" }],
+    links: [{ rel: "stylesheet", href: authLayout }],
+  }),
   component: OnboardingWizard,
 });
 
@@ -151,7 +155,10 @@ function AuditOnboarding({ ownerId, auditRef }: { ownerId: string; auditRef: str
       />
     );
   return (
-    <main className="min-h-screen bg-background px-5 py-9 text-foreground sm:px-8 sm:py-16">
+    <main lang={language} className="milo-public milo-intake">
+      <div className="access-brand">
+        <strong>milo</strong> Growth
+      </div>
       <div className="mx-auto max-w-2xl">
         <AuditHandoffReview
           auditRef={auditRef}
@@ -649,7 +656,10 @@ function OwnedOnboardingWizard({
 
   if (reviewProjectId && !generating && user)
     return (
-      <main className="min-h-screen bg-background text-foreground px-6 py-10">
+      <main lang={w.appLanguage} className="milo-public milo-intake">
+        <div className="access-brand">
+          <strong>milo</strong> Growth
+        </div>
         <div className="mx-auto max-w-2xl space-y-5">
           <h1 className="font-display text-3xl"> {t("knowledge.ui.setupReview")} </h1>
           <p className="text-sm text-muted-foreground"> {t("knowledge.ui.setupIntro")} </p>
@@ -687,28 +697,27 @@ function OwnedOnboardingWizard({
     );
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <header className="px-6 md:px-10 py-6 border-b border-border flex items-center justify-between">
-        <div>
-          <div className="font-display text-xl leading-tight">Milo Growth</div>
-          <div className="mt-0.5 text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-            {t("onboarding.getStarted")}
-          </div>
+    <div className="milo-public milo-intake" lang={w.appLanguage}>
+      <header className="intake-top">
+        <div className="access-brand">
+          <strong>milo</strong> Growth
         </div>
-        <div className="text-xs text-muted-foreground">{t("onboarding.stepOf", { step })}</div>
+        <span>{t("onboarding.stepOf", { step })}</span>
       </header>
-
-      {/* Progress */}
-      <div className="h-1 bg-secondary">
-        <div
-          className="h-full bg-gold/80 transition-all"
-          style={{ width: `${(step / 7) * 100}%` }}
-        />
+      <div
+        className="intake-progress"
+        role="progressbar"
+        aria-label={t("onboarding.getStarted")}
+        aria-valuetext={t("onboarding.stepOf", { step })}
+        aria-valuemin={0}
+        aria-valuemax={7}
+        aria-valuenow={step}
+      >
+        <div style={{ width: `${(step / 7) * 100}%` }} />
       </div>
-
-      <main className="flex-1 px-6 md:px-10 py-10">
-        <div className="mx-auto max-w-2xl">
-          <h1 className="font-display text-2xl md:text-3xl">{t(`onboarding.step${step}.title`)}</h1>
+      <main className="intake-page">
+        <div>
+          <h1 aria-live="polite">{t(`onboarding.step${step}.title`)}</h1>
 
           <div className="mt-7 space-y-6">
             {step === 1 && (
@@ -727,7 +736,7 @@ function OwnedOnboardingWizard({
                         <SelectTrigger id={id}>
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className="intake-options">
                           {MARKETS.map((m) => (
                             <SelectItem key={m.value} value={m.value}>
                               {t(marketKey(m.value))}
@@ -749,7 +758,7 @@ function OwnedOnboardingWizard({
                         <SelectTrigger id={id}>
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className="intake-options">
                           {LANGUAGE_OPTIONS.map((l) => (
                             <SelectItem key={l.value} value={l.value}>
                               {t(`lang.${l.value}`)}
@@ -770,7 +779,7 @@ function OwnedOnboardingWizard({
                         <SelectTrigger id={id}>
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className="intake-options">
                           {CONTENT_LANGUAGE_OPTIONS.map((l) => (
                             <SelectItem key={l.value} value={l.value}>
                               {l.native === l.label ? l.label : `${l.native} · ${l.label}`}
@@ -847,23 +856,28 @@ function OwnedOnboardingWizard({
                 ) : null}
                 {setupPath === "website" && (
                   <Field label={t("onboarding.websiteUrl")}>
-                    <Input
-                      value={w.websiteUrl}
-                      readOnly={Boolean(audit)}
-                      onChange={(e) => set("websiteUrl", e.target.value)}
-                      placeholder="https://yourbusiness.com"
-                      disabled={scanning}
-                    />
-                    <Helper>
-                      {audit
-                        ? auditHandoffText(w.appLanguage, "auditHandoff.pendingSetup")
-                        : t("onboarding.websiteHint")}
-                    </Helper>
-                    {scanning ? (
-                      <div className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
-                        <Loader2 className="h-4 w-4 animate-spin" /> {t("onboarding.reading")}
-                      </div>
-                    ) : null}
+                    {({ id }) => (
+                      <>
+                        <Input
+                          id={id}
+                          value={w.websiteUrl}
+                          readOnly={Boolean(audit)}
+                          onChange={(e) => set("websiteUrl", e.target.value)}
+                          placeholder="https://yourbusiness.com"
+                          disabled={scanning}
+                        />
+                        <Helper>
+                          {audit
+                            ? auditHandoffText(w.appLanguage, "auditHandoff.pendingSetup")
+                            : t("onboarding.websiteHint")}
+                        </Helper>
+                        {scanning ? (
+                          <div className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
+                            <Loader2 className="h-4 w-4 animate-spin" /> {t("onboarding.reading")}
+                          </div>
+                        ) : null}
+                      </>
+                    )}
                   </Field>
                 )}
               </div>
@@ -888,55 +902,76 @@ function OwnedOnboardingWizard({
                     )}
                   </Field>
                   <Field label={t("onboarding.businessType")}>
-                    <Input
-                      value={w.businessType}
-                      onChange={(e) => set("businessType", e.target.value)}
-                      placeholder={t("sharedUi.industryExample")}
-                    />
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        value={w.businessType}
+                        onChange={(e) => set("businessType", e.target.value)}
+                        placeholder={t("sharedUi.industryExample")}
+                      />
+                    )}
                   </Field>
                 </div>
                 <Field label={t("onboarding.description")}>
-                  <Textarea
-                    rows={3}
-                    value={w.description}
-                    onChange={(e) => set("description", e.target.value)}
-                  />
+                  {({ id }) => (
+                    <Textarea
+                      id={id}
+                      rows={3}
+                      value={w.description}
+                      onChange={(e) => set("description", e.target.value)}
+                    />
+                  )}
                 </Field>
                 <Field label={t("onboarding.targetAudience")}>
-                  <Textarea
-                    rows={2}
-                    value={w.targetAudience}
-                    onChange={(e) => set("targetAudience", e.target.value)}
-                  />
+                  {({ id }) => (
+                    <Textarea
+                      id={id}
+                      rows={2}
+                      value={w.targetAudience}
+                      onChange={(e) => set("targetAudience", e.target.value)}
+                    />
+                  )}
                 </Field>
                 <div className="grid md:grid-cols-2 gap-5">
                   <Field label={t("onboarding.mainLocation")}>
-                    <Input
-                      value={w.mainLocation}
-                      onChange={(e) => set("mainLocation", e.target.value)}
-                      placeholder={t("sharedUi.locationExample")}
-                    />
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        value={w.mainLocation}
+                        onChange={(e) => set("mainLocation", e.target.value)}
+                        placeholder={t("sharedUi.locationExample")}
+                      />
+                    )}
                   </Field>
                   <Field label={t("onboarding.targetLocations")}>
-                    <Input
-                      value={w.targetLocations}
-                      onChange={(e) => set("targetLocations", e.target.value)}
-                    />
+                    {({ id }) => (
+                      <Input
+                        id={id}
+                        value={w.targetLocations}
+                        onChange={(e) => set("targetLocations", e.target.value)}
+                      />
+                    )}
                   </Field>
                 </div>
                 <Field label={t("onboarding.toneOfVoice")}>
-                  <Input
-                    value={w.toneOfVoice}
-                    onChange={(e) => set("toneOfVoice", e.target.value)}
-                    placeholder={t("sharedUi.toneExample")}
-                  />
+                  {({ id }) => (
+                    <Input
+                      id={id}
+                      value={w.toneOfVoice}
+                      onChange={(e) => set("toneOfVoice", e.target.value)}
+                      placeholder={t("sharedUi.toneExample")}
+                    />
+                  )}
                 </Field>
                 <Field label={t("onboarding.brandNotes")}>
-                  <Textarea
-                    rows={2}
-                    value={w.brandNotes}
-                    onChange={(e) => set("brandNotes", e.target.value)}
-                  />
+                  {({ id }) => (
+                    <Textarea
+                      id={id}
+                      rows={2}
+                      value={w.brandNotes}
+                      onChange={(e) => set("brandNotes", e.target.value)}
+                    />
+                  )}
                 </Field>
               </>
             )}
@@ -951,6 +986,7 @@ function OwnedOnboardingWizard({
                     <div className="flex gap-2">
                       <Input
                         className="flex-1"
+                        aria-label={t("onboarding.serviceName")}
                         placeholder={t("onboarding.serviceName")}
                         value={sv.name}
                         onChange={(e) => updateServiceRow(i, { name: e.target.value })}
@@ -958,24 +994,24 @@ function OwnedOnboardingWizard({
                       <Button
                         size="icon"
                         variant="ghost"
-                        className="h-9 w-9 text-muted-foreground hover:text-destructive"
+                        className="size-11 text-muted-foreground hover:text-destructive"
                         onClick={() => removeServiceRow(i)}
                         aria-label={t("common.delete")}
                       >
                         <X className="h-4 w-4" />
                       </Button>
                     </div>
-                    <div className="flex gap-2">
+                    <div className="intake-service">
                       <Select
                         value={sv.kind}
                         onValueChange={(v) =>
                           updateServiceRow(i, { kind: v as "Service" | "Product" })
                         }
                       >
-                        <SelectTrigger className="h-9 w-32 text-xs">
+                        <SelectTrigger aria-label={t("servicesScreen.type")}>
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className="intake-options">
                           <SelectItem value="Service">{t("common.service")}</SelectItem>
                           <SelectItem value="Product">{t("common.product")}</SelectItem>
                         </SelectContent>
@@ -984,10 +1020,10 @@ function OwnedOnboardingWizard({
                         value={sv.priority}
                         onValueChange={(v) => updateServiceRow(i, { priority: v as Priority })}
                       >
-                        <SelectTrigger className="h-9 w-32 text-xs">
+                        <SelectTrigger aria-label={t("evidenceScreen.priority")}>
                           <SelectValue />
                         </SelectTrigger>
-                        <SelectContent>
+                        <SelectContent className="intake-options">
                           <SelectItem value="High">{t("common.high")}</SelectItem>
                           <SelectItem value="Medium">{t("common.medium")}</SelectItem>
                           <SelectItem value="Low">{t("common.low")}</SelectItem>
@@ -995,6 +1031,7 @@ function OwnedOnboardingWizard({
                       </Select>
                       <Input
                         className="flex-1 text-xs"
+                        aria-label={t("onboarding.serviceDesc")}
                         placeholder={t("onboarding.serviceDesc")}
                         value={sv.description}
                         onChange={(e) => updateServiceRow(i, { description: e.target.value })}
@@ -1014,6 +1051,7 @@ function OwnedOnboardingWizard({
                 {[0, 1, 2].map((i) => (
                   <Input
                     key={i}
+                    aria-label={`${t("onboarding.summary.competitors")} ${i + 1}`}
                     placeholder={`https://competitor${i + 1}.com`}
                     value={w.competitorUrls[i]}
                     onChange={(e) =>
@@ -1113,7 +1151,7 @@ function OwnedOnboardingWizard({
           </div>
 
           {/* Footer */}
-          <div className="mt-9 flex flex-wrap items-center justify-between gap-2">
+          <div className="intake-actions">
             <Button
               variant="ghost"
               onClick={() => setStep((s) => Math.max(1, s - 1))}
@@ -1170,7 +1208,7 @@ function Field({
 }: {
   label: string;
   required?: boolean;
-  children: React.ReactNode | ((control: { id: string; required?: boolean }) => React.ReactNode);
+  children: (control: { id: string; required?: boolean }) => React.ReactNode;
 }) {
   const id = useId();
   return (
@@ -1179,9 +1217,7 @@ function Field({
         {label}
         {required ? <span aria-hidden="true"> *</span> : null}
       </Label>
-      <div className="mt-1.5">
-        {typeof children === "function" ? children({ id, required }) : children}
-      </div>
+      <div className="mt-1.5">{children({ id, required })}</div>
     </div>
   );
 }
@@ -1192,10 +1228,8 @@ function Helper({ children }: { children: React.ReactNode }) {
 
 function Summary({ k, v }: { k: string; v: string }) {
   return (
-    <div className="flex gap-3">
-      <span className="w-40 shrink-0 text-muted-foreground uppercase tracking-[0.14em] text-[11px]">
-        {k}
-      </span>
+    <div className="grid gap-1 sm:grid-cols-[10rem_minmax(0,1fr)] sm:gap-3">
+      <span className="text-muted-foreground text-[13px]">{k}</span>
       <span className="text-foreground/85">{v}</span>
     </div>
   );

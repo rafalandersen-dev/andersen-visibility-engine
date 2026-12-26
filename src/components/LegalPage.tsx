@@ -1,12 +1,11 @@
 import { Link } from "@tanstack/react-router";
 import type { ReactNode } from "react";
-import { Button } from "@/components/ui/button";
+import { MarketingShell } from "@/components/MarketingShell";
 import { LEGAL_PAGES, LEGAL_LAST_UPDATED, LEGAL_LOCALIZATION_NOTE } from "@/lib/legal";
 
 /**
  * Shared public layout for legal / trust pages. No authentication required.
- * Renders its own header + footer + cross-links so each page is reachable
- * directly by URL and consistent with the Milo design system.
+ * Documents retain their own language, dates and cross-links.
  */
 export function LegalPage({
   title,
@@ -19,73 +18,44 @@ export function LegalPage({
   lastUpdated?: string;
   children: ReactNode;
 }) {
-  return (
-    <main className="min-h-screen bg-background text-foreground">
-      <header className="border-b border-border bg-background/85 backdrop-blur">
-        <div className="mx-auto max-w-5xl flex items-center justify-between px-6 py-4">
-          <Link to="/" className="flex flex-col">
-            <span className="font-display text-lg leading-tight">Milo Growth</span>
-            <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-              Monthly AI growth planner
-            </span>
-          </Link>
-          <div className="flex items-center gap-2">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/">Home</Link>
-            </Button>
-            <Button asChild size="sm">
-              <Link to="/auth">Get started</Link>
-            </Button>
-          </div>
-        </div>
-      </header>
+  const directory = (
+    <nav aria-label="Legal and trust">
+      {LEGAL_PAGES.map((page) => (
+        <Link key={page.to} to={page.to as never} activeProps={{ className: "active" }}>
+          {page.title}
+        </Link>
+      ))}
+    </nav>
+  );
 
-      <div className="mx-auto max-w-5xl px-6 py-10 grid gap-10 lg:grid-cols-[200px,1fr]">
-        {/* Legal nav */}
-        <aside className="lg:sticky lg:top-8 h-fit">
-          <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-3">
-            Legal &amp; Trust
+  return (
+    <MarketingShell>
+      <div className="public-legal">
+        <aside>
+          <details className="lg:hidden">
+            <summary>Legal &amp; Trust</summary>
+            {directory}
+          </details>
+          <div className="hidden lg:block">
+            <h2 className="mb-3 px-3 text-sm font-semibold">Legal &amp; Trust</h2>
+            {directory}
           </div>
-          <nav className="space-y-0.5">
-            {LEGAL_PAGES.map((p) => (
-              <Link
-                key={p.to}
-                to={p.to as never}
-                className="block rounded-md px-3 py-1.5 text-sm text-muted-foreground hover:bg-secondary/60 hover:text-foreground transition-colors [&.active]:bg-accent/25 [&.active]:text-foreground"
-                activeProps={{ className: "active" }}
-              >
-                {p.title}
-              </Link>
-            ))}
-          </nav>
         </aside>
 
-        {/* Content */}
         <article className="min-w-0">
           <h1 className="font-display text-3xl md:text-4xl">{title}</h1>
-          <div className="mt-2 text-xs text-muted-foreground">Last updated: {lastUpdated}</div>
+          <div className="mt-3 text-sm text-muted-foreground">Last updated: {lastUpdated}</div>
 
-          {intro ? <p className="mt-6 text-sm text-muted-foreground max-w-2xl">{intro}</p> : null}
+          {intro ? <p className="mt-6 text-lg text-muted-foreground">{intro}</p> : null}
 
-          <div className="legal-body mt-6 space-y-7 text-sm leading-relaxed text-foreground/90">
-            {children}
-          </div>
+          <div className="legal-body mt-8 space-y-8">{children}</div>
 
-          <div className="mt-10 rounded-md border border-border bg-card/50 px-4 py-3 text-xs text-muted-foreground">
+          <div className="mt-10 rounded-xl bg-[#f3f5f8] px-5 py-4 text-sm text-muted-foreground">
             {LEGAL_LOCALIZATION_NOTE}
           </div>
         </article>
       </div>
-
-      <footer className="border-t border-border bg-card/40">
-        <div className="mx-auto max-w-5xl px-6 py-8 flex flex-wrap items-center justify-between gap-3 text-sm text-muted-foreground">
-          <span>Milo Growth — built by Andersen Innovations</span>
-          <Link to="/" className="hover:text-foreground">
-            Back to home
-          </Link>
-        </div>
-      </footer>
-    </main>
+    </MarketingShell>
   );
 }
 

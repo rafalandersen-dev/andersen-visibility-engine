@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { MarketPage } from "@/components/MarketPage";
 import { MARKETS } from "@/lib/markets";
+import { localeHref } from "@/lib/locales";
 
 const cfg = MARKETS.eu;
+const pageUrl = localeHref(cfg.route);
 
 /**
  * Generic English market page. Selectable like every other market and keeps its
@@ -11,8 +13,16 @@ const cfg = MARKETS.eu;
  */
 export const Route = createFileRoute("/eu")({
   head: () => ({
-    meta: [{ title: cfg.title }, { name: "description", content: cfg.metaDescription }],
-    links: [{ rel: "canonical", href: "https://milogrowth.com/eu" }],
+    meta: [
+      { title: cfg.title },
+      { name: "description", content: cfg.metaDescription },
+      { property: "og:title", content: cfg.title },
+      { property: "og:description", content: cfg.metaDescription },
+      { property: "og:url", content: pageUrl },
+      { name: "twitter:title", content: cfg.title },
+      { name: "twitter:description", content: cfg.metaDescription },
+    ],
+    links: [{ rel: "canonical", href: pageUrl }],
   }),
   component: () => <MarketPage config={cfg} />,
 });

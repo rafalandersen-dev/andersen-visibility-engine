@@ -1,3 +1,4 @@
+import authLayout from "@/auth-layout.css?url";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -14,6 +15,7 @@ import {
 
 export const Route = createFileRoute("/reset-password")({
   head: () => ({
+    links: [{ rel: "stylesheet", href: authLayout }],
     meta: [
       { title: "Set a new password — Milo Growth" },
       { name: "description", content: "Choose a new password for your Milo Growth account." },
@@ -59,24 +61,24 @@ function ResetPasswordPage() {
   }
 
   return (
-    <div
-      lang={language}
-      className="min-h-screen flex items-center justify-center bg-background px-6 py-12"
-    >
-      <div className="w-full max-w-md">
-        <AuthLanguagePicker language={language} onChange={chooseLanguage} disabled={busy} />
-        <Link to="/" className="block text-sm text-muted-foreground hover:text-foreground">
-          ← {t("authScreen.home")}
+    <div lang={language} className="milo-public milo-access">
+      <header className="access-top">
+        <Link to="/" className="access-brand" title={t("authScreen.home")}>
+          <strong>milo</strong> Growth
         </Link>
-        <h1 className="mt-6 font-display text-3xl">{t("authScreen.newHeading")}</h1>
-
+        <AuthLanguagePicker language={language} onChange={chooseLanguage} disabled={busy} />
+      </header>
+      <main className="access-form access-reset">
+        <h1>{t("authScreen.newHeading")}</h1>
         {status === "checking" ? (
-          <p className="mt-3 text-sm text-muted-foreground">{t("authScreen.checking")}</p>
+          <p role="status" className="mt-3 text-sm text-muted-foreground">
+            {t("authScreen.checking")}
+          </p>
         ) : status === "invalid" ? (
-          <div className="mt-6 rounded-lg border border-border bg-card p-6">
+          <div role="alert" className="mt-5">
             <p className="text-sm text-muted-foreground">{t("authScreen.invalid")}</p>
             <div className="mt-5">
-              <Button asChild>
+              <Button asChild className="w-full">
                 <Link to="/auth" search={{ mode: "reset" }}>
                   {t("authScreen.requestNew")}
                 </Link>
@@ -119,7 +121,8 @@ function ResetPasswordPage() {
             </form>
           </>
         )}
-      </div>
+      </main>
+      <footer className="access-footer">{t("authScreen.builtBy")}</footer>
     </div>
   );
 }

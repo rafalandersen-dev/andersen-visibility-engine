@@ -1,15 +1,19 @@
 # Milo Growth
 
-> Monthly AI growth planner for small businesses — visibility ideas, content briefs, FAQ, service-page improvements and clear 30-day action plans, without hiring an agency.
+> Milo Growth helps small businesses and agencies plan SEO work, review content and track how their websites appear in search.
 
-Milo Growth is a self-service planning workspace built by Andersen Innovations. It helps owners of small service businesses, B2B and SaaS teams, and multi-brand owners ship a steady rhythm of SEO and content work each month. Milo is a planner, not a publisher: outputs are exportable Markdown or HTML the user pastes into their CMS.
+Milo Growth is built by Andersen Innovations. Teams can turn website findings into a calendar of tasks, draft articles and review the exact version they intend to publish. They can export content as Markdown or HTML. Scheduling and direct publishing depend on the plan and a configured website connection.
 
-## Pages
+## Product
 
-- [Home](/): What Milo Growth is, who it's for, how it works, and the monthly outputs.
-- [Pricing](/pricing): Free Preview, Starter and Growth plans, plus per-project add-ons.
-- [Local SEO strategy guide](/blog/local-seo-guide): How small service businesses can win local search with Google Business Profile and local keyword targeting.
+- [Milo Growth](https://milogrowth.com/) explains the workflow.
+- [Free AI visibility audit](https://milogrowth.com/free-ai-visibility-audit) checks, when available, how clearly a page describes the business. The score measures readiness and does not predict rankings or AI citations.
+- [Pricing](https://milogrowth.com/pricing) compares Free Preview, Starter, Growth, Pro and Agency plans.
+- [Examples](https://milogrowth.com/case-studies) show how different businesses can use Milo.
 
-## Optional
+## Resources
 
-- [Sign in](/auth): Account access for existing customers.
+- [Blog](https://milogrowth.com/blog)
+- [Local SEO guide](https://milogrowth.com/blog/local-seo-guide)
+- [EU Trust Centre](https://milogrowth.com/trust)
+- [Company information](https://milogrowth.com/imprint)

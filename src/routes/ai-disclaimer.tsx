@@ -10,6 +10,7 @@ export const Route = createFileRoute("/ai-disclaimer")({
         content: "How Milo uses AI-assisted generation and your responsibilities when publishing.",
       },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/ai-disclaimer" }],
   }),
   component: AiDisclaimerPage,
 });

@@ -1,3 +1,4 @@
+import authLayout from "@/auth-layout.css?url";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { supabase } from "@/integrations/supabase/client";
@@ -62,7 +63,10 @@ export const Route = createFileRoute("/auth")({
         { property: "og:url", content: "https://milogrowth.com/auth" },
         { name: "robots", content: "noindex" },
       ],
-      links: [{ rel: "canonical", href: "https://milogrowth.com/auth" }],
+      links: [
+        { rel: "canonical", href: "https://milogrowth.com/auth" },
+        { rel: "stylesheet", href: authLayout },
+      ],
     };
   },
 
@@ -209,36 +213,20 @@ function AuthPage() {
   }
 
   return (
-    <div lang={language} className="min-h-screen grid lg:grid-cols-2 bg-background text-foreground">
-      {/* Visual side */}
-      <aside className="hidden lg:flex flex-col justify-between p-12 bg-sidebar text-sidebar-foreground border-r border-sidebar-border">
-        <Link to="/" className="block">
-          <div className="font-display text-2xl">Milo Growth</div>
-          <div className="mt-1 text-[10px] uppercase tracking-[0.22em] text-sidebar-foreground/55">
-            {t("authScreen.tagline")}
-          </div>
+    <div lang={language} className="milo-public milo-access">
+      <header className="access-top">
+        <Link to="/" className="access-brand" title={t("authScreen.home")}>
+          <strong>milo</strong> Growth
         </Link>
-        <div className="space-y-6 max-w-md">
-          <div className="h-px bg-gradient-to-r from-transparent via-gold/60 to-transparent" />
-          <p className="font-display text-2xl leading-snug">{t("authScreen.hero")}</p>
-          <p className="text-sm text-sidebar-foreground/70">{t("authScreen.workspaceHelp")}</p>
-        </div>
-        <div className="text-[10px] uppercase tracking-[0.22em] text-sidebar-foreground/45">
-          {t("authScreen.builtBy")}
-        </div>
-      </aside>
-
-      {/* Form side */}
-      <main className="flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-md">
-          <AuthLanguagePicker language={language} onChange={chooseLanguage} disabled={busy} />
-          <Link
-            to="/"
-            className="lg:hidden block mb-8 text-sm text-muted-foreground hover:text-foreground"
-          >
-            ← {t("authScreen.home")}
-          </Link>
-          <h1 className="font-display text-3xl">{t(headingKey)}</h1>
+        <AuthLanguagePicker language={language} onChange={chooseLanguage} disabled={busy} />
+      </header>
+      <main className="access-content">
+        <aside className="access-landscape">
+          <p>{t("authScreen.hero")}</p>
+          <span>{t("authScreen.workspaceHelp")}</span>
+        </aside>
+        <div className="access-form">
+          <h1>{t(headingKey)}</h1>
           {mode === "signup" && (
             <p className="mt-2 text-sm text-muted-foreground">
               {t("authScreen.signupHelp", { plan: t("billingScreen.freePreview") })}
@@ -266,7 +254,7 @@ function AuthPage() {
             </p>
           )}
 
-          <form onSubmit={handleSubmit} className="mt-8 space-y-4">
+          <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             {mode === "signup" ? (
               <div className="space-y-1.5">
                 <Label htmlFor="name">{t("authScreen.displayName")}</Label>
@@ -345,7 +333,7 @@ function AuthPage() {
 
           {mode !== "reset" ? (
             <>
-              <div className="my-6 flex items-center gap-3 text-xs uppercase tracking-[0.18em] text-muted-foreground">
+              <div className="my-4 flex items-center gap-3 text-sm text-muted-foreground">
                 <div className="h-px flex-1 bg-border" />
                 {t("authScreen.or")}
                 <div className="h-px flex-1 bg-border" />
@@ -379,7 +367,7 @@ function AuthPage() {
             </>
           ) : null}
 
-          <div className="mt-8 space-y-2 text-sm text-muted-foreground">
+          <div className="access-links">
             {mode === "signin" ? (
               <>
                 <button
@@ -411,6 +399,7 @@ function AuthPage() {
           </div>
         </div>
       </main>
+      <footer className="access-footer">{t("authScreen.builtBy")}</footer>
     </div>
   );
 }

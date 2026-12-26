@@ -7,6 +7,7 @@ export const Route = createFileRoute("/demo-script")({
   head: () => ({
     meta: [
       { title: "Demo script — Milo Growth" },
+      { name: "robots", content: "noindex" },
       {
         name: "description",
         content: "An 8–10 minute walkthrough of the Milo Growth workflow for assisted-beta demos.",

@@ -12,6 +12,7 @@ export const Route = createFileRoute("/terms")({
           "Terms of Service for Milo Growth — plans, billing, cancellation and your responsibilities.",
       },
     ],
+    links: [{ rel: "canonical", href: "https://milogrowth.com/terms" }],
   }),
   component: TermsPage,
 });

@@ -1,3 +1,5 @@
+import { siteIntro } from "@/i18n/site-intro";
+import "../public-shell.css";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -66,6 +68,7 @@ function PublicAuditPage() {
   const [turnstileReset, setTurnstileReset] = useState(0);
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined;
 
+  const configured = !import.meta.env.PROD || Boolean(turnstileSiteKey);
   const canRun = !loading && (!import.meta.env.PROD || Boolean(botProof));
 
   async function run() {
@@ -118,19 +121,17 @@ function PublicAuditPage() {
   }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
+    <main lang={lang} className="public-shell min-h-screen bg-background text-foreground">
       <header className="border-b border-border bg-background/85 backdrop-blur">
-        <div className="mx-auto max-w-5xl flex items-center justify-between px-6 py-4">
-          <Link to="/" className="flex flex-col">
-            <span className="font-display text-lg leading-tight">Milo Growth</span>
-            <span className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
-              {t("appShell.tagline")}
-            </span>
+        <div className="public-shell-bar">
+          <Link to="/" className="public-shell-brand" aria-label="Milo Growth">
+            <strong>milo</strong> Growth
           </Link>
-          <div className="flex items-center gap-2">
-            <Button asChild variant="ghost" size="sm">
-              <Link to="/">{t("shell.nav.home")}</Link>
-            </Button>
+          <div className="public-shell-language">
+            <AuthLanguagePicker language={lang} onChange={chooseLanguage} disabled={loading} />
+          </div>
+          <div className="public-shell-actions">
+            <Link to="/">{siteIntro[lang].home}</Link>
             <Button asChild size="sm">
               <Link to="/auth" search={{ mode: "register" }}>
                 {t("onboarding.getStarted")}
@@ -139,37 +140,39 @@ function PublicAuditPage() {
           </div>
         </div>
       </header>
-
       <section className="mx-auto max-w-3xl px-6 py-14">
-        <AuthLanguagePicker language={lang} onChange={chooseLanguage} disabled={loading} />
         <div className="text-[10px] uppercase tracking-[0.22em] text-gold inline-flex items-center gap-1.5">
           <Gauge className="h-3.5 w-3.5" /> {t("publicAudit.badge")}
         </div>
         <h1 className="mt-3 font-display text-4xl md:text-5xl">{t("publicAudit.title")}</h1>
         <p className="mt-3 text-muted-foreground max-w-2xl">{t("publicAudit.subtitle")}</p>
 
-        <div className="mt-7 flex flex-wrap gap-2 max-w-xl">
-          <Input
-            className="flex-1 min-w-[220px]"
-            value={url}
-            onChange={(e) => setUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && canRun) run();
-            }}
-            aria-label={t("launch.conn.website")}
-            placeholder="yourbusiness.com"
-            disabled={loading}
-          />
-          <Button onClick={run} disabled={!canRun}>
-            {loading ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Search className="h-4 w-4" />
-            )}
-            {loading ? t("publicAudit.running") : t("publicAudit.run")}
-          </Button>
-        </div>
-        <p className="mt-2 text-xs text-muted-foreground">{t("publicAudit.helper")}</p>
+        {configured && (
+          <>
+            <div className="mt-7 flex flex-wrap gap-2 max-w-xl">
+              <Input
+                className="flex-1 min-w-[220px]"
+                value={url}
+                onChange={(e) => setUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && canRun) run();
+                }}
+                aria-label={t("launch.conn.website")}
+                placeholder="yourbusiness.com"
+                disabled={loading}
+              />
+              <Button onClick={run} disabled={!canRun}>
+                {loading ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Search className="h-4 w-4" />
+                )}
+                {loading ? t("publicAudit.running") : t("publicAudit.run")}
+              </Button>
+            </div>
+            <p className="mt-2 text-xs text-muted-foreground">{t("publicAudit.helper")}</p>
+          </>
+        )}
         <p className="text-xs text-muted-foreground">{t("publicAudit.safeNote")}</p>
 
         {turnstileSiteKey ? (
@@ -181,12 +184,26 @@ function PublicAuditPage() {
             />
           </div>
         ) : import.meta.env.PROD ? (
-          <p className="mt-4 text-xs text-destructive">
-            Bot protection is temporarily unavailable. Please try again later.{" "}
-            <Link to="/beta" className="underline underline-offset-4">
-              {t("publicStudies.beta")}
-            </Link>
-          </p>
+          <div className="mt-6 rounded-2xl bg-secondary p-6">
+            <p role="status">{siteIntro[lang].audit}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-5">
+              <Button asChild>
+                <Link to="/auth" search={{ mode: "register" }}>
+                  {t("publicHome.startFree")}
+                </Link>
+              </Button>
+              <Link
+                to="/blog/local-seo-guide"
+                hrefLang="en"
+                className="text-primary underline underline-offset-4"
+              >
+                {siteIntro[lang].guide}
+              </Link>
+              <Link to="/beta" className="text-primary underline underline-offset-4">
+                {t("publicStudies.beta")}
+              </Link>
+            </div>
+          </div>
         ) : null}
 
         {/* The endpoint returns a final result, not stage progress. */}

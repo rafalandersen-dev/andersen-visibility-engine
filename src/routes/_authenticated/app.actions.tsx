@@ -130,7 +130,7 @@ function ActionsInbox({ initialProject, scoped }: { initialProject: string; scop
   const projectName = (id: string) => projects.find((p) => p.id === id)?.businessName ?? id;
 
   return (
-    <AppShell title={t("actions.title")} description={t("actions.description")}>
+    <AppShell title={t("workspace.approvals")} description={t("actions.description")}>
       <div className="mb-4 flex items-start gap-2 rounded-md border border-amber-600/30 bg-amber-500/5 p-3 text-sm text-amber-800/90">
         <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
         <span>{t("actions.safety")}</span>
