@@ -24,6 +24,8 @@ import { Route as Audit } from "@/routes/free-ai-visibility-audit";
 import { Route as Privacy } from "@/routes/privacy";
 import { Route as Providers } from "@/routes/subprocessors";
 import { Route as Cookies } from "@/routes/cookies";
+import { Route as Terms } from "@/routes/terms";
+import { Route as Refunds } from "@/routes/refunds";
 
 const render = (route: { options: { component?: unknown } }) =>
   renderToStaticMarkup(createElement(route.options.component as ComponentType));
@@ -53,4 +55,17 @@ it("distinguishes browser storage, report expiry, active database cleanup and pr
     expect(providers).toContain(service);
   }
   expect(providers + policy).not.toMatch(/billing is not active|to be confirmed|to be finalised/i);
+});
+
+it("keeps Stripe payment disclosures conditional across the terms and refund policy", () => {
+  for (const route of [Terms, Refunds]) {
+    const page = render(route).replace(/\s+/g, " ");
+    expect(page).toContain(
+      "Where paid checkout is available, Stripe processes payments for Milo Growth.",
+    );
+    expect(page).toContain(
+      "The seller, payment-provider, applicable tax and invoice details will be shown before you pay.",
+    );
+    expect(page).not.toMatch(/Stripe is the planned payment provider|checkout remains on hold/i);
+  }
 });

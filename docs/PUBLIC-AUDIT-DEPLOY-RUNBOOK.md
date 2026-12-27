@@ -25,8 +25,8 @@ Run in order on the approved isolated database. Check for collisions before appl
 
 1. `supabase/migrations/20260727220000_public_audit_safety.sql`
 2. `supabase/migrations/20260727223000_public_audit_fetch_budget.sql`
-3. `supabase/migrations/20261227204000_public_audit_lease.sql`
-4. `supabase/migrations/20261228001500_public_audit_retention.sql`
+3. `workers/public-audit/migrations/20261227204000_public_audit_lease.sql`
+4. `workers/public-audit/migrations/20261228001500_public_audit_retention.sql`
 
 Verify three RLS tables and five functions executable only by the service role among API roles. Run `scripts/test-public-audit-lease.sql` on an isolated test database. It rolls back all claims. A missing budget RPC stops the audit. Provider failure after a successful budget claim uses the deterministic report.
 
@@ -34,7 +34,7 @@ Verify three RLS tables and five functions executable only by the service role a
 
 1. Confirm the target database, owner, row counts and recovery point. For a brand-new empty scanner, record zero rows and rehearse all four versioned migrations in a transaction ending in rollback before committing. This recovers the empty schema only. Never treat this as a backup of an active database.
 2. Run `scripts/test-public-audit-retention.sql` on empty isolated staging only. It tests expiry, lease handling, rate limits, UTC dates and access, then rolls back.
-3. With approval for deletion, enable `pg_cron` and run `scripts/schedule-public-audit-retention.sql` as the migration owner on each isolated scanner database. The fourth migration alone schedules nothing. Check for one active job at minute 46 each hour. The Worker has no maintenance grants.
+3. With approval for deletion, enable `pg_cron` and run `scripts/schedule-public-audit-retention.sql` as the migration owner on each isolated scanner database. The fourth migration alone schedules nothing. Keep new scanner migrations in the Worker folder so the main application cannot pick them up automatically. Check for one active job at minute 46 each hour. The Worker has no maintenance grants.
 4. After the first run, run `scripts/verify-public-audit-retention.sql`. Require both flags true, a recent completion time and all four counts zero. Investigate missed runs, conflicting jobs, overdue rows or unexpected privileges before accepting traffic. Cache reads expire at 24 hours. The next successful sweep removes expired reports, abandoned leases, rate events aged at least one hour and daily counts older than the last 30 UTC dates. Locked rows wait for another pass.
 5. On recovery, keep the scanner unavailable and serve the copy checker. Restore a verified business backup if data exists. Recheck privileges, counters and expired rows before reconnecting. Never reset a live budget by rebuilding empty tables. If today's counts cannot be verified, keep provider calls off through the next UTC reset and confirm the monthly cap separately. Rotate compromised secrets. Check the scheduled job after restoring and confirm notices before traffic.
 
@@ -112,4 +112,4 @@ Republish the app so the site key is baked into the client bundle.
 
 ## Integration record
 
-Codex integrated the provider response validation, bounded dependency calls, lease ownership check, production logging settings and bot-check recovery for the Sprint 1 verification. Codex also aligned the runtime date with the private test and added a regression check as a release integration change. Codex integrated the scanner retention checks and the corresponding service notices. This document describes the candidate. A successful dry run does not deploy it.
+Codex integrated the provider response validation, bounded dependency calls, lease ownership check, production logging settings and bot-check recovery for the Sprint 1 verification. Codex also aligned the runtime date with the private test and added a regression check as a release integration change. Codex integrated the scanner retention checks and the corresponding service notices. Codex also isolated the scanner-only SQL from the app migration chain, added a replay test and aligned conditional payment wording across service pages. This document describes the candidate. A successful dry run does not deploy it.

@@ -100,9 +100,8 @@ function TermsPage() {
           based on your location and VAT status.
         </p>
         <p>
-          Public paid checkout remains on hold while Stripe setup and billing validation are
-          completed. Stripe is the planned payment provider. The seller, payment-provider,
-          applicable tax and invoice details will be shown before you pay.
+          Where paid checkout is available, Stripe processes payments for Milo Growth. The seller,
+          payment-provider, applicable tax and invoice details will be shown before you pay.
         </p>
         <p>
           We may change prices with at least 30 days' notice by email; changes apply from your next

@@ -120,8 +120,8 @@ The Worker reuses the additive, service-role-only migrations:
 
 1. `20260727220000_public_audit_safety.sql`
 2. `20260727223000_public_audit_fetch_budget.sql`
-3. `20261227204000_public_audit_lease.sql`
-4. `20261228001500_public_audit_retention.sql`
+3. `workers/public-audit/migrations/20261227204000_public_audit_lease.sql`
+4. `workers/public-audit/migrations/20261228001500_public_audit_retention.sql`
 
 The third migration prevents
 a late response from replacing a newer cache entry. The existing production
