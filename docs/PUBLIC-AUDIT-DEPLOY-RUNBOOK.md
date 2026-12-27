@@ -7,6 +7,8 @@ The production build without a Turnstile site key serves the browser-only homepa
 Architecture: `docs/adr/ADR-0001-public-audit-boundary.md`
 Safety contract: `docs/PUBLIC-AUDIT-SAFETY.md`
 
+[Production review and verified rollback source](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md) · 27 December 2026 · **Hold activation**
+
 ## 0. Prerequisites
 
 - Follow the release requirements under issue #43. Obtain separate approval for production.
@@ -31,7 +33,7 @@ Cache reads expire at 24 hours. Physical deletion is separate. Confirm the reten
 
 ## 2. Worker secrets
 
-Run from `workers/public-audit/`:
+Before using any command that can create a Worker version, confirm the approved target is the isolated production scanner and has no traffic. Verify each binding by name and presence only. Keep the staging credentials revoked. Run from `workers/public-audit/` after authorization.
 
 ```
 bunx wrangler secret put SUPABASE_URL
@@ -58,6 +60,8 @@ bun run build            # dry run, production allowlists only
 bun run build:staging    # dry run, empty staging values and no routes
 ```
 
+The two builds inherit the same pinned compatibility date, `2026-06-16`, without extra flags. Check the effective date in Cloudflare as well. Run the app's `src/lib/public-audit-boundary.test.ts` before any change to the date or flags. Repeat runtime verification for any change to the deployed bundle or runtime settings.
+
 The committed config carries the production routes
 (`milogrowth.com/api/public-audit`, `www.milogrowth.com/api/public-audit`),
 so a production deploy creates them. Verify the approved SHA, compatibility date, both dry runs and independent review before any release. Only after explicit production approval run `bunx wrangler deploy --config ./wrangler.jsonc --env=""` from the Worker directory. Keep public previews, invocation logs and traces disabled.
@@ -74,7 +78,7 @@ Republish the app so the site key is baked into the client bundle.
 
 ## 5. Post-deploy verification
 
-1. Confirm a same-origin POST with an empty JSON object returns a bounded 400 JSON error on each served host. Check canonical redirects separately.
+1. Before enabling the site key, confirm a same-origin POST with an empty JSON object returns a bounded 400 JSON error on each served host. Check canonical redirects separately.
 2. Load `/free-ai-visibility-audit` and confirm Run activates after a successful check. Test that an unavailable bot check offers retry and the copy checker.
 3. Use an approved synthetic site. Confirm one provider request, a generated result with eight explained scores, and the recomputed total. Incomplete data or provider timeouts must return the approximate fallback.
 4. Re-run the same URL within 24h → served from cache, no extra AI claim.
@@ -85,8 +89,8 @@ Republish the app so the site key is baked into the client bundle.
 
 ## 6. After it is live
 
-- Update `product/LAUNCH_READINESS.md` (line 63) from NO-GO to GO with the
-  deployed SHA and date.
+- Record the verified scanner status, deployed SHA and date in the G1 row of
+  `product/LAUNCH_READINESS.md`. Keep the broader launch decision separate.
 - Update the status header of `docs/PUBLIC-AUDIT-SAFETY.md`.
 - Record the release in `docs/DECISION-LOG.md`.
 
@@ -99,4 +103,4 @@ Republish the app so the site key is baked into the client bundle.
 
 ## Integration record
 
-Codex integrated the provider response validation, bounded dependency calls, lease ownership check, production logging settings and bot-check recovery for the Sprint 1 verification. This document describes the candidate. A successful dry run does not deploy it.
+Codex integrated the provider response validation, bounded dependency calls, lease ownership check, production logging settings and bot-check recovery for the Sprint 1 verification. Codex also aligned the runtime date with the private test and added a regression check as a release integration change. This document describes the candidate. A successful dry run does not deploy it.
