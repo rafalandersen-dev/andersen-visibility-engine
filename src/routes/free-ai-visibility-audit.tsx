@@ -69,20 +69,36 @@ function statusClasses(s: PublicAuditStatus) {
 
 const botCheckCopy = {
   en: {
+    notice:
+      "Cloudflare Turnstile checks requests. Google Gemini may analyse public page text. Others scanning the same page in the same language may see the report for up to 24 hours.",
+    privacy: "Privacy",
+    providers: "Providers",
     waiting: "Waiting for the bot check…",
     failed: "The bot check failed or expired. Try again or check your homepage text below.",
   },
   pl: {
+    notice:
+      "Cloudflare Turnstile weryfikuje żądania. Google Gemini może analizować publicznie dostępny tekst strony. Inne osoby sprawdzające tę samą stronę w tym samym języku mogą otrzymać ten sam raport przez maksymalnie 24 godziny.",
+    privacy: "Prywatność",
+    providers: "Dostawcy",
     waiting: "Czekamy na weryfikację…",
     failed:
       "Weryfikacja nie powiodła się lub wygasła. Spróbuj ponownie albo sprawdź tekst strony poniżej.",
   },
   sv: {
+    notice:
+      "Cloudflare Turnstile kontrollerar förfrågningar. Google Gemini kan analysera offentlig text på sidan. Andra som granskar samma sida på samma språk kan få samma rapport i upp till 24 timmar.",
+    privacy: "Integritet",
+    providers: "Leverantörer",
     waiting: "Väntar på verifiering…",
     failed:
       "Verifieringen misslyckades eller gick ut. Försök igen eller kontrollera texten på startsidan nedan.",
   },
   da: {
+    notice:
+      "Cloudflare Turnstile kontrollerer forespørgsler. Google Gemini kan analysere offentlig tekst på siden. Andre, der tjekker samme side på samme sprog, kan få samme rapport i op til 24 timer.",
+    privacy: "Privatliv",
+    providers: "Leverandører",
     waiting: "Venter på bekræftelse…",
     failed:
       "Bekræftelsen mislykkedes eller udløb. Prøv igen, eller tjek teksten på din forside nedenfor.",
@@ -220,6 +236,7 @@ function PublicAuditPage() {
                   if (e.key === "Enter" && canRun) run();
                 }}
                 aria-label={t("launch.conn.website")}
+                aria-describedby="scan-notice"
                 placeholder="yourbusiness.com"
                 disabled={loading}
               />
@@ -233,6 +250,16 @@ function PublicAuditPage() {
               </Button>
             </div>
             <p className="mt-2 text-xs text-muted-foreground">{t("publicAudit.helper")}</p>
+            <p id="scan-notice" className="mt-2 max-w-xl text-xs leading-5 text-muted-foreground">
+              {botCheckCopy[lang].notice}{" "}
+              <Link to="/privacy" className="underline underline-offset-4">
+                {botCheckCopy[lang].privacy}
+              </Link>
+              {" · "}
+              <Link to="/subprocessors" className="underline underline-offset-4">
+                {botCheckCopy[lang].providers}
+              </Link>
+            </p>
           </>
         )}
         {configured && <p className="text-xs text-muted-foreground">{t("publicAudit.safeNote")}</p>}

@@ -17,51 +17,121 @@ export const Route = createFileRoute("/privacy")({
 });
 
 function PrivacyPage() {
+  const supportLink = (
+    <a className="underline underline-offset-4" href={`mailto:${LEGAL_IDENTITY.supportEmail}`}>
+      {LEGAL_IDENTITY.supportEmail}
+    </a>
+  );
+
   return (
     <LegalPage
       title="Privacy Policy"
-      intro="This policy explains what data Milo Growth collects, how it is used, and the choices you have. It is written to be privacy-conscious and small-business friendly."
+      lastUpdated="28 December 2026"
+      intro="The homepage text check runs in your browser. The optional website scan sends a public page address to Milo. This policy explains what happens in each case and how to ask about your data."
     >
       <LegalSection heading="Who operates Milo">
         <p>
-          Milo Growth is operated by {LEGAL_IDENTITY.operator} ({LEGAL_IDENTITY.legalName}). For
-          privacy questions, contact{" "}
-          <a
-            className="underline underline-offset-4"
-            href={`mailto:${LEGAL_IDENTITY.supportEmail}`}
-          >
-            {LEGAL_IDENTITY.supportEmail}
+          {LEGAL_IDENTITY.legalName}, based in {LEGAL_IDENTITY.address}, operates Milo Growth.
+          Contact {supportLink} about your account, a public scan or a privacy request.
+        </p>
+      </LegalSection>
+
+      <LegalSection heading="Checking homepage text">
+        <p>
+          The text checker analyses pasted text, business name and service area on your device. If
+          you continue to project setup, Milo passes along a code for the suggested task. Your
+          pasted text stays in the browser.
+        </p>
+      </LegalSection>
+
+      <LegalSection heading="Scanning a public website">
+        <p>
+          When the URL scanner is available, submit only a public page you have permission to scan.
+          Avoid links containing private information, sign-in tokens or sensitive material. Other
+          people who request the same page in the same language may receive the cached report.
+        </p>
+        <ol className="list-decimal space-y-2 pl-5">
+          <li>
+            Cloudflare Turnstile checks browser and connection signals when the scanner loads. On
+            submission, Milo’s Cloudflare Worker receives the URL, language, IP address and
+            verification token. It sends the token and IP address to Cloudflare for validation.
+          </li>
+          <li>
+            Milo removes the query string and fragment from the submitted address before fetching
+            the page. The site receives a request from the scanner. Page text, headings and
+            descriptions may contain personal information such as names or contact details.
+          </li>
+          <li>
+            For a new report, Milo may send extracted text, page details and the requested language
+            directly to Google’s paid Gemini API. If the reply is unavailable or incomplete, Milo
+            can estimate readiness from the page itself.
+          </li>
+          <li>
+            The scanner caches the report in Supabase, including the page address and path, scan
+            time, findings and suggestions. Its database excludes the raw IP address, verification
+            token and full HTML.
+          </li>
+        </ol>
+      </LegalSection>
+
+      <LegalSection heading="How long scanner data lasts">
+        <ul className="list-disc space-y-2 pl-5">
+          <li>
+            <strong>Reports.</strong> The scanner can reuse a report for up to 24 hours. Separately
+            saved project tasks follow the workspace rules below.
+          </li>
+          <li>
+            <strong>Abuse prevention.</strong> To limit scans over a rolling hour, the scanner
+            records a request time and a salted identifier derived from your IP address or network
+            prefix.
+          </li>
+          <li>
+            <strong>Usage totals.</strong> The scanner keeps daily totals for website requests and
+            AI reservations for 30 calendar days, including the current day, in UTC.
+          </li>
+        </ul>
+        <p>
+          When the scanner is active, its hourly cleanup targets expired reports, abandoned
+          processing records, old request records and outdated totals in the scanner database. A
+          locked record or interrupted job can delay deletion until a later run.
+        </p>
+        <p>
+          Scanner logs record the event, result type, duration and a shortened identifier. Hosting
+          logs, backups and providers’ own security records have separate retention periods. Google
+          may temporarily log prompts and responses for safety and legal purposes under its{" "}
+          <a className="underline underline-offset-4" href="https://ai.google.dev/gemini-api/terms">
+            Gemini API terms
           </a>
           .
         </p>
       </LegalSection>
 
-      <LegalSection heading="What data Milo collects">
-        <p>We collect only what we need to run the service:</p>
-        <ul className="list-disc pl-5 space-y-1">
-          <li>
-            <strong>Account data</strong> — your email and authentication details used to sign in.
-          </li>
-          <li>
-            <strong>Project / workspace data</strong> — the business profile, services, goals,
-            settings and language preferences you enter.
-          </li>
-          <li>
-            <strong>Website / content data</strong> — opportunities, calendars, drafts and published
-            content you create with Milo.
-          </li>
-          <li>
-            <strong>Analytics data</strong> — anonymous website analytics from sites where you
-            install Milo Analytics (see the Cookie &amp; Analytics Policy).
-          </li>
-        </ul>
+      <LegalSection heading="Your account, projects and billing">
+        <p>
+          We use your email and sign-in information to manage access. We store the business details,
+          websites, language settings, plans, drafts and tasks you add to your workspace. If you
+          connect a website, Milo stores its connection settings and sends the content you choose to
+          publish. AI features may send prompts and relevant project information to a model
+          provider.
+        </p>
+        <p>
+          We use billing details, including your billing country and tax information where provided,
+          to manage plans and invoices. Where checkout is available, Stripe processes payment
+          information and returns billing and subscription information to Milo.
+        </p>
+        <p>
+          We retain account and workspace data while needed to provide the service. When you request
+          deletion, some records may need to be kept longer to meet accounting obligations or
+          resolve a dispute.
+        </p>
       </LegalSection>
 
-      <LegalSection heading="Analytics data">
+      <LegalSection heading="Browser storage and analytics">
         <p>
-          Milo Analytics uses anonymous visitor and session IDs. Milo does not store names or emails
-          through analytics events unless you intentionally submit them elsewhere, and Milo
-          Analytics does not store full IP addresses. See the{" "}
+          Milo uses browser storage for sign-in and, if you choose to continue from a scan, to carry
+          a suggested action into project setup. Websites using Milo Analytics may send pseudonymous
+          visitor and session identifiers, page and referral addresses, browser information and
+          interactions. See the{" "}
           <Link to="/cookies" className="underline underline-offset-4">
             Cookie &amp; Analytics Policy
           </Link>
@@ -69,109 +139,39 @@ function PrivacyPage() {
         </p>
       </LegalSection>
 
-      <LegalSection heading="AI provider processing">
+      <LegalSection heading="Why we process personal data">
         <p>
-          AI-generated content and the website/business data needed to produce it may be sent to AI
-          / model providers depending on the configured provider. We send only what is needed to
-          generate the requested output. See our{" "}
+          We process data to provide the services you request under our agreement with you and to
+          meet applicable legal obligations, such as keeping accounting records. We rely on our
+          legitimate interests in securing the service, limiting automated abuse and managing
+          capacity. You can object to processing based on legitimate interests.
+        </p>
+      </LegalSection>
+
+      <LegalSection heading="Providers and international transfers">
+        <p>
+          Our{" "}
           <Link to="/subprocessors" className="underline underline-offset-4">
-            Subprocessors
+            provider list
           </Link>{" "}
-          page.
+          describes which services receive data. They may process information outside the European
+          Economic Area. For details of the countries, applicable transfer arrangements or a copy of
+          relevant safeguards for your service, contact {supportLink}.
         </p>
       </LegalSection>
 
-      <LegalSection heading="Publishing connector data">
+      <LegalSection heading="Your rights and requests">
         <p>
-          If you connect a website, Milo stores the connection settings (such as endpoint URLs and a
-          publish secret) and sends content you choose to publish to that website. You are
-          responsible for ensuring you have permission to connect and publish to your websites.
+          Depending on the circumstances, you can ask for access, correction, export, erasure or
+          restriction of processing. Where processing relies on consent, you can withdraw it. Email{" "}
+          {supportLink} to request a data export, deletion of a workspace or closure of your
+          account. For a public scan, include the public page address and approximate time. Please
+          leave out private links, passwords and payment details.
         </p>
-      </LegalSection>
-
-      <LegalSection heading="Cookies and local storage">
         <p>
-          The Milo app uses authentication and session storage to keep you signed in. Milo Analytics
-          may use localStorage / sessionStorage for anonymous visitor and session IDs. Details are
-          in the
-          <Link to="/cookies" className="underline underline-offset-4">
-            {" "}
-            Cookie &amp; Analytics Policy
-          </Link>
-          .
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="Legal bases">
-        <p>
-          [Legal bases to be confirmed with legal review.] We process account and project data to
-          provide the service you request (contract), and to operate and secure the product
-          (legitimate interests), in line with applicable European data protection law.
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="Data retention">
-        <p>
-          [Retention periods to be finalised.] We keep your data for as long as your account is
-          active or as needed to provide the service, and delete or anonymise it on request as
-          described below.
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="Your rights">
-        <p>
-          Subject to applicable law, you may request access to, correction of, or deletion of your
-          personal data, and you may object to or restrict certain processing.
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="Data deletion and export requests">
-        <p>During the beta these requests are handled manually. You can request:</p>
-        <ul className="list-disc pl-5 space-y-1">
-          <li>data export</li>
-          <li>data deletion</li>
-          <li>workspace deletion</li>
-          <li>account deletion</li>
-        </ul>
-        <p>
-          Contact support at{" "}
-          <a
-            className="underline underline-offset-4"
-            href={`mailto:${LEGAL_IDENTITY.supportEmail}`}
-          >
-            {LEGAL_IDENTITY.supportEmail}
-          </a>{" "}
-          (support contact to be confirmed before public launch) and we will action your request.
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="International transfers">
-        <p>
-          [International transfer mechanisms to be confirmed.] Some subprocessors may process data
-          outside your country. Where this happens we rely on appropriate safeguards as required by
-          applicable law.
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="Subprocessors">
-        <p>
-          We use third-party providers to operate Milo. A current list is on our
-          <Link to="/subprocessors" className="underline underline-offset-4">
-            {" "}
-            Subprocessors
-          </Link>{" "}
-          page.
-        </p>
-      </LegalSection>
-
-      <LegalSection heading="Contact">
-        <p>
-          Privacy questions:{" "}
-          <a
-            className="underline underline-offset-4"
-            href={`mailto:${LEGAL_IDENTITY.supportEmail}`}
-          >
-            {LEGAL_IDENTITY.supportEmail}
+          You can also raise a concern with your local data protection authority. In Sweden, see the{" "}
+          <a className="underline underline-offset-4" href="https://www.imy.se/en/complaint">
+            Swedish Authority for Privacy Protection (IMY)
           </a>
           .
         </p>

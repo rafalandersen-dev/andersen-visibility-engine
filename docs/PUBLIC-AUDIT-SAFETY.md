@@ -121,19 +121,24 @@ The Worker reuses the additive, service-role-only migrations:
 1. `20260727220000_public_audit_safety.sql`
 2. `20260727223000_public_audit_fetch_budget.sql`
 3. `20261227204000_public_audit_lease.sql`
+4. `20261228001500_public_audit_retention.sql`
 
-All three were verified in isolated staging. The third migration prevents
+The third migration prevents
 a late response from replacing a newer cache entry. The existing production
 app database showed zero scanner tables and functions. Use an approved
 isolated production database with a verified restore point. Cache expiry
-limits reads. Expired records still require a deletion schedule.
+limits reads. Migration four bounds ready reports to 24 hours and creates an owner-only
+maintenance function. Activate and verify the hourly cleanup separately
+using the [runbook](PUBLIC-AUDIT-DEPLOY-RUNBOOK.md). Each successful sweep
+skips locked rows, removes expired reports and leases, clears rate events
+aged at least one hour and retains 30 UTC dates of aggregate counters.
 
 ## Release gate
 
 Implementation and tests do not authorize deployment. Before production:
 
 1. establish an isolated staging hostname and data plane;
-2. verify all three migrations in order on that data plane;
+2. verify all four migrations in order, recovery and a successful scheduled run;
 3. create scoped Worker secrets and Turnstile configuration;
 4. deploy only the exact reviewed SHA with public preview URLs disabled;
 5. repeat abuse, privacy, concurrency, provider-failure and rollback tests;
