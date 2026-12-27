@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { parseConfigFileTextToJson } from "typescript";
 import { describe, expect, it } from "vitest";
 
 describe("public audit architecture boundary", () => {
@@ -24,23 +25,24 @@ describe("public audit architecture boundary", () => {
     expect(config).toContain('"PUBLIC_AUDIT_STAGING_TURNSTILE_SITE_KEY": ""');
   });
 
-  it("routes production traffic ONLY to the dedicated audit path on our own zone", () => {
-    // Owner-approved deploy (Aug 2026): the Worker serves exactly
-    // milogrowth.com/api/public-audit. A broader pattern would put the Worker
-    // in front of pages it was never hardened for; a foreign zone would be a
-    // misdeploy. The staging env must stay route-less.
-    const config = readFileSync("workers/public-audit/wrangler.jsonc", "utf-8");
-    const routePatterns = [...config.matchAll(/"pattern":\s*"([^"]+)"/g)].map((m) => m[1]);
-    expect(routePatterns.sort()).toEqual([
-      "milogrowth.com/api/public-audit",
-      "www.milogrowth.com/api/public-audit",
+  it("limits production to the two audit paths and prevents staging from inheriting them", () => {
+    const path = "workers/public-audit/wrangler.jsonc";
+    const { config, error } = parseConfigFileTextToJson(path, readFileSync(path, "utf-8"));
+    expect(error).toBeUndefined();
+    expect(config.route).toBeUndefined();
+    expect(config.routes).toStrictEqual([
+      { pattern: "milogrowth.com/api/public-audit", zone_name: "milogrowth.com" },
+      { pattern: "www.milogrowth.com/api/public-audit", zone_name: "milogrowth.com" },
     ]);
-    const zones = [...new Set([...config.matchAll(/"zone_name":\s*"([^"]+)"/g)].map((m) => m[1]))];
-    expect(zones).toEqual(["milogrowth.com"]);
-    expect(config).not.toContain('"custom_domains"');
-    // No routes inside the staging env block (it must never shadow production).
-    const stagingBlock = config.slice(config.indexOf('"staging"'));
-    expect(stagingBlock).not.toContain('"routes"');
+    // Wrangler inherits top-level routes when the environment omits this array.
+    const staging = config.env.staging;
+    expect(staging.route).toBeUndefined();
+    expect(staging.routes).toStrictEqual([]);
+    for (const scope of [config, staging]) {
+      expect(scope.custom_domains).toBeUndefined();
+      expect(scope.workers_dev).toBe(false);
+      expect(scope.preview_urls).toBe(false);
+    }
   });
 
   it("keeps the public audit independent from Lovable-managed AI credentials", () => {

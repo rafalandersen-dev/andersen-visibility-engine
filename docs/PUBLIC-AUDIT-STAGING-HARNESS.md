@@ -57,7 +57,9 @@ Values remain prohibited from GitHub, evidence, logs and chat.
 
 The staging Wrangler environment is separately named
 `milo-public-audit-staging`, keeps `workers_dev=false` and
-`preview_urls=false`, and defines no route or custom domain.
+`preview_urls=false`, and sets `routes: []` explicitly. Omitting that array
+would let Wrangler inherit the two production routes. Keep it empty even
+when configuring the protected staging hostname separately.
 
 ## Code-only verification
 
