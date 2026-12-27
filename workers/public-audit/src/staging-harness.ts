@@ -62,6 +62,7 @@ function stagingHarnessHtml(siteKey: string, nonce: string): string {
           <option>Danish</option>
         </select>
         <div id="turnstile"></div>
+        <div id="bot-status" role="status" aria-live="polite"></div>
         <button id="submit" type="submit" disabled>Run isolated audit</button>
         <div id="status" role="status" aria-live="polite"></div>
       </form>
@@ -76,6 +77,7 @@ function stagingHarnessHtml(siteKey: string, nonce: string): string {
         const form = document.getElementById("audit-form");
         const submit = document.getElementById("submit");
         const status = document.getElementById("status");
+        const botStatus = document.getElementById("bot-status");
         const result = document.getElementById("result");
         const output = document.getElementById("output");
         let proof = "";
@@ -98,15 +100,15 @@ function stagingHarnessHtml(siteKey: string, nonce: string): string {
             callback: (token) => {
               proof = token;
               submit.disabled = false;
-              setStatus("Bot check complete.");
+              botStatus.textContent = "Bot check complete.";
             },
             "expired-callback": () => {
               clearProof();
-              setStatus("Bot check expired. Complete it again.", true);
+              botStatus.textContent = "Bot check expired. Complete it again.";
             },
             "error-callback": () => {
               clearProof();
-              setStatus("Bot protection could not load.", true);
+              botStatus.textContent = "Bot protection could not load.";
             }
           });
         };
@@ -118,6 +120,7 @@ function stagingHarnessHtml(siteKey: string, nonce: string): string {
             return;
           }
           submit.disabled = true;
+          botStatus.textContent = "";
           result.hidden = true;
           output.textContent = "";
           setStatus("Running the isolated audit...");

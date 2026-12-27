@@ -39,6 +39,8 @@ describe("public audit architecture boundary", () => {
     expect(staging.route).toBeUndefined();
     expect(staging.routes).toStrictEqual([]);
     for (const scope of [config, staging]) {
+      expect(scope.observability.logs.invocation_logs).toBe(false);
+      expect(scope.observability.traces.enabled).toBe(false);
       expect(scope.custom_domains).toBeUndefined();
       expect(scope.workers_dev).toBe(false);
       expect(scope.preview_urls).toBe(false);

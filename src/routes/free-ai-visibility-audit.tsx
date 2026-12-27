@@ -9,7 +9,11 @@ import { Input } from "@/components/ui/input";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { contentLangToProjectLanguage } from "@/lib/onboarding";
-import { PublicAuditUnavailableError, runPublicAudit } from "@/lib/public-audit-client";
+import {
+  mountAuditCheck,
+  PublicAuditUnavailableError,
+  runPublicAudit,
+} from "@/lib/public-audit-client";
 import {
   PUBLIC_AUDIT_CATEGORY_KEYS,
   type PublicAiVisibilityAudit,
@@ -63,6 +67,28 @@ function statusClasses(s: PublicAuditStatus) {
       : "bg-destructive/10 border-destructive/30 text-destructive";
 }
 
+const botCheckCopy = {
+  en: {
+    waiting: "Waiting for the bot check…",
+    failed: "The bot check failed or expired. Try again or check your homepage text below.",
+  },
+  pl: {
+    waiting: "Czekamy na weryfikację…",
+    failed:
+      "Weryfikacja nie powiodła się lub wygasła. Spróbuj ponownie albo sprawdź tekst strony poniżej.",
+  },
+  sv: {
+    waiting: "Väntar på verifiering…",
+    failed:
+      "Verifieringen misslyckades eller gick ut. Försök igen eller kontrollera texten på startsidan nedan.",
+  },
+  da: {
+    waiting: "Venter på bekræftelse…",
+    failed:
+      "Bekræftelsen mislykkedes eller udløb. Prøv igen, eller tjek teksten på din forside nedenfor.",
+  },
+};
+
 function PublicAuditPage() {
   const navigate = useNavigate();
   const { language: lang, chooseLanguage, t } = useAuthLanguage();
@@ -87,9 +113,18 @@ function PublicAuditPage() {
   const [error, setError] = useState<string | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const [result, setResult] = useState<PublicAiVisibilityAudit | null>(null);
-  const [botProof, setBotProof] = useState("");
+  // An empty string is pending. A null result keeps the copy checker available.
+  const [botProof, setBotProof] = useState<string | null>("");
+  const challenge = useRef<HTMLDivElement>(null);
   const [turnstileReset, setTurnstileReset] = useState(0);
   const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() as string | undefined;
+
+  const checkFailed = botProof === null;
+  useEffect(() => {
+    if (turnstileSiteKey && challenge.current && !checkFailed) {
+      return mountAuditCheck(challenge.current, turnstileSiteKey, setBotProof);
+    }
+  }, [turnstileSiteKey, turnstileReset, checkFailed]);
 
   const configured = scannerAvailable;
   const canRun = !loading && (!import.meta.env.PROD || Boolean(botProof));
@@ -103,7 +138,7 @@ function PublicAuditPage() {
       setError(t("publicAudit.invalidUrl"));
       return;
     }
-    if (import.meta.env.PROD && !botProof) {
+    if (botProof === null || (import.meta.env.PROD && !botProof)) {
       setError("Please complete the bot check and try again.");
       return;
     }
@@ -204,11 +239,30 @@ function PublicAuditPage() {
 
         {turnstileSiteKey ? (
           <div className="mt-4">
-            <TurnstileWidget
-              siteKey={turnstileSiteKey}
-              resetKey={turnstileReset}
-              onToken={setBotProof}
-            />
+            {checkFailed ? (
+              <>
+                <p role="alert" className="text-sm text-muted-foreground">
+                  {botCheckCopy[lang].failed}
+                </p>
+                <Button
+                  className="mt-2"
+                  variant="outline"
+                  disabled={loading}
+                  onClick={() => setBotProof("")}
+                >
+                  {t("common.retry")}
+                </Button>
+              </>
+            ) : (
+              <>
+                {!botProof && (
+                  <p role="status" className="text-sm text-muted-foreground">
+                    {botCheckCopy[lang].waiting}
+                  </p>
+                )}
+                <div ref={challenge} />
+              </>
+            )}
           </div>
         ) : import.meta.env.PROD ? (
           <div className="mt-6">
@@ -260,15 +314,15 @@ function PublicAuditPage() {
                   <Link to="/beta">{t("publicStudies.beta")}</Link>
                 </Button>
               </div>
-            ) : (
+            ) : !checkFailed ? (
               <Button className="mt-4" variant="outline" onClick={run} disabled={!canRun}>
                 {t("common.retry")}
               </Button>
-            )}
+            ) : null}
           </div>
         ) : null}
 
-        {unavailable && error && !loading && configured ? (
+        {(checkFailed || (unavailable && error)) && !loading && configured ? (
           <div className="mt-6">
             <HomepageCopyCheck language={lang} taskAction={taskAction} />
           </div>
@@ -519,76 +573,4 @@ function Sig({ label, value }: { label: string; value?: string }) {
       <dd className="truncate text-foreground/85">{value || "—"}</dd>
     </div>
   );
-}
-
-declare global {
-  interface Window {
-    turnstile?: {
-      render: (
-        element: HTMLElement,
-        options: {
-          sitekey: string;
-          action: string;
-          theme: "auto";
-          callback: (token: string) => void;
-          "expired-callback": () => void;
-          "error-callback": () => void;
-        },
-      ) => string;
-      remove: (widgetId: string) => void;
-    };
-  }
-}
-
-function TurnstileWidget({
-  siteKey,
-  resetKey,
-  onToken,
-}: {
-  siteKey: string;
-  resetKey: number;
-  onToken: (token: string) => void;
-}) {
-  const elementRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let active = true;
-    let widgetId: string | undefined;
-
-    const render = () => {
-      if (!active || !elementRef.current || !window.turnstile) return;
-      widgetId = window.turnstile.render(elementRef.current, {
-        sitekey: siteKey,
-        action: "public_audit",
-        theme: "auto",
-        callback: onToken,
-        "expired-callback": () => onToken(""),
-        "error-callback": () => onToken(""),
-      });
-    };
-
-    const scriptId = "milo-turnstile-script";
-    const existing = document.getElementById(scriptId) as HTMLScriptElement | null;
-    if (window.turnstile) {
-      render();
-    } else if (existing) {
-      existing.addEventListener("load", render, { once: true });
-    } else {
-      const script = document.createElement("script");
-      script.id = scriptId;
-      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
-      script.async = true;
-      script.defer = true;
-      script.addEventListener("load", render, { once: true });
-      document.head.appendChild(script);
-    }
-
-    return () => {
-      active = false;
-      existing?.removeEventListener("load", render);
-      if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
-    };
-  }, [onToken, resetKey, siteKey]);
-
-  return <div ref={elementRef} aria-label="Bot protection check" />;
 }

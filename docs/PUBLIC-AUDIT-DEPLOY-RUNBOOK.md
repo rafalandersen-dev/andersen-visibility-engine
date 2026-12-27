@@ -2,15 +2,16 @@
 
 Deploys `workers/public-audit/` as the complete execution boundary for the free
 AI visibility audit and routes `milogrowth.com/api/public-audit` to it.
-Until this is done, the audit page shows the "temporarily closed" notice.
+The production build without a Turnstile site key serves the browser-only homepage copy checker.
 
 Architecture: `docs/adr/ADR-0001-public-audit-boundary.md`
 Safety contract: `docs/PUBLIC-AUDIT-SAFETY.md`
 
 ## 0. Prerequisites
 
-- Cloudflare account with the `milogrowth.com` zone (the domain is already
-  proxied through Cloudflare).
+- Follow the release requirements under issue #43. Obtain separate approval for production.
+- Verify the Cloudflare zone, the proxy status of both web records and the hosting provider's proxy configuration. DNS delegation alone cannot route requests to a Worker. Save a working copy-check build and record the web records, SSL mode, redirects and routes for rollback.
+- Confirm the database can be restored. Keep authentication, checkout and normal pages in the preflight and rollback checks.
 - Wrangler authenticated: `cd workers/public-audit && bunx wrangler login`.
 - A Turnstile widget (Managed) with action `public_audit`, hostnames
   `milogrowth.com` and `www.milogrowth.com`.
@@ -18,14 +19,15 @@ Safety contract: `docs/PUBLIC-AUDIT-SAFETY.md`
 
 ## 1. Apply the database migrations
 
-Both migrations are additive and service-role only:
+Run in order on the approved isolated database. Check for collisions before applying. The third migration replaces only the cache-completion function.
 
 1. `supabase/migrations/20260727220000_public_audit_safety.sql`
 2. `supabase/migrations/20260727223000_public_audit_fetch_budget.sql`
+3. `supabase/migrations/20261227204000_public_audit_lease.sql`
 
-Apply them to the Cloud project before the Worker is routed; the Worker
-fails closed to the deterministic fallback if the RPCs are missing, but the
-rate limits would then be unenforced.
+Verify three RLS tables and five functions executable only by the service role among API roles. Run `scripts/test-public-audit-lease.sql` on an isolated test database. It rolls back all claims. A missing budget RPC stops the audit. Provider failure after a successful budget claim uses the deterministic report.
+
+Cache reads expire at 24 hours. Physical deletion is separate. Confirm the retention schedule and the published service disclosures before routing production.
 
 ## 2. Worker secrets
 
@@ -52,20 +54,19 @@ Never configure these values in Lovable — they belong to the Worker only.
 cd workers/public-audit
 bun install
 bun run typecheck && bun run test
-bun run build            # dry run, must show no bindings
-bunx wrangler deploy --config ./wrangler.jsonc --env=""
+bun run build            # dry run, production allowlists only
+bun run build:staging    # dry run, empty staging values and no routes
 ```
 
 The committed config carries the production routes
 (`milogrowth.com/api/public-audit`, `www.milogrowth.com/api/public-audit`),
-so `deploy` creates them. `workers_dev` and `preview_urls` stay disabled.
+so a production deploy creates them. Verify the approved SHA, compatibility date, both dry runs and independent review before any release. Only after explicit production approval run `bunx wrangler deploy --config ./wrangler.jsonc --env=""` from the Worker directory. Keep public previews, invocation logs and traces disabled.
 
 ## 4. App-side configuration
 
 Set in the Lovable project environment:
 
-- `VITE_TURNSTILE_SITE_KEY` — the Turnstile **site** key. Without it the Run
-  button stays disabled in production.
+- `VITE_TURNSTILE_SITE_KEY` — the Turnstile **site** key. Without it the production page shows the copy checker.
 - `VITE_PUBLIC_AUDIT_API_URL` — leave unset; the same-origin
   `/api/public-audit` path is the default.
 
@@ -73,13 +74,11 @@ Republish the app so the site key is baked into the client bundle.
 
 ## 5. Post-deploy verification
 
-1. `curl -i -X POST https://milogrowth.com/api/public-audit -H 'content-type: application/json' -d '{}'`
-   → expect a bounded 4xx JSON error, **not** a 404 HTML page.
-2. Load `/free-ai-visibility-audit`: the Turnstile widget renders and Run is
-   enabled; the "temporarily closed" notice no longer appears.
-3. Run a real audit against an external site; confirm a scored result.
+1. Confirm a same-origin POST with an empty JSON object returns a bounded 400 JSON error on each served host. Check canonical redirects separately.
+2. Load `/free-ai-visibility-audit` and confirm Run activates after a successful check. Test that an unavailable bot check offers retry and the copy checker.
+3. Use an approved synthetic site. Confirm one provider request, a generated result with eight explained scores, and the recomputed total. Incomplete data or provider timeouts must return the approximate fallback.
 4. Re-run the same URL within 24h → served from cache, no extra AI claim.
-5. Exceed 5 runs in an hour from one IP → bounded rate-limit error.
+5. Confirm the sixth attempt within the rolling hour is refused during protected staging.
 6. Check Worker logs: only event type, result class, duration and a 12-char
    salted client key prefix. No raw IPs, URLs with query strings, HTML or
    tokens.
@@ -93,6 +92,11 @@ Republish the app so the site key is baked into the client bundle.
 
 ## Rollback
 
-`bunx wrangler delete` (or remove the routes in the Cloudflare dashboard).
-The app detects the missing endpoint and returns to the "temporarily closed"
-notice — no user-facing error, no redeploy of the app required.
+1. Stop the scanner by detaching both audit routes. Keep the Worker and database intact for diagnosis.
+2. Restore the verified copy-check build without `VITE_TURNSTILE_SITE_KEY`. Route removal alone leaves the scanner visible. Restore any changed proxy and TLS configuration to the recorded baseline.
+3. Check both HTTPS hosts, homepage, sign-in, audit page and checkout entry without initiating payment. Confirm the copy checker works without an API call and scanner counters stop.
+4. Disconnect affected credentials, keep redacted evidence and require a fresh release decision.
+
+## Integration record
+
+Codex integrated the provider response validation, bounded dependency calls, lease ownership check, production logging settings and bot-check recovery for the Sprint 1 verification. This document describes the candidate. A successful dry run does not deploy it.
