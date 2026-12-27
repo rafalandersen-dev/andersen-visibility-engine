@@ -92,7 +92,7 @@ it.each(UI_LANGUAGE_CODES)(
       expect(html).toContain(escaped(formatMoney(planPrice("European Union", id), "EUR")));
       for (const feature of PLAN_META[id].features)
         expect(html).toContain(
-          escaped(billingFeatureLabel(feature, (key) => translate(language, key))),
+          escaped(billingFeatureLabel(feature, (key) => translate(language, key), language)),
         );
     }
     for (const addon of ["assistedSetup", "monthlyCare"] as const)

@@ -1,7 +1,8 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
-import { useT } from "@/i18n";
+import { useT, useAppLanguage } from "@/i18n";
+import { paymentNotes } from "@/i18n/payment-notes";
 import { Info, ShieldCheck, ListChecks } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/app/beta-notes")({
@@ -37,6 +38,7 @@ const DEMO_SAFE_KEYS = [
 
 function BetaNotesPage() {
   const t = useT();
+  const payment = paymentNotes[useAppLanguage()];
   return (
     <AppShell title={t("beta.title")} description={t("beta.subtitle")}>
       <div className="rounded-lg border border-gold/40 bg-gold/5 px-5 py-4 flex items-start gap-3">
@@ -55,7 +57,7 @@ function BetaNotesPage() {
           {LIMITATION_KEYS.map((k) => (
             <li key={k} className="px-5 py-3 text-sm text-foreground/85 flex gap-3">
               <span className="mt-2 h-1.5 w-1.5 rounded-full bg-amber-500 shrink-0" />
-              <span>{t(k)}</span>
+              <span>{k === "beta.limit.paddle" ? payment.limit : t(k)}</span>
             </li>
           ))}
         </ul>
@@ -75,13 +77,16 @@ function BetaNotesPage() {
           {DEMO_SAFE_KEYS.map((k) => (
             <li key={k} className="px-5 py-3 text-sm text-foreground/85 flex gap-3">
               <span className="mt-2 h-1.5 w-1.5 rounded-full bg-emerald-500 shrink-0" />
-              <span>{t(k)}</span>
+              <span>{k === "beta.demo.payments" ? payment.demo : t(k)}</span>
             </li>
           ))}
         </ul>
       </section>
 
       <div className="mt-8 flex flex-wrap gap-2">
+        <Button asChild variant="outline">
+          <Link to="/app/billing">{t("billing.title")}</Link>
+        </Button>
         <Button asChild variant="outline">
           <Link to="/app/launch-checklist">{t("beta.backToChecklist")}</Link>
         </Button>

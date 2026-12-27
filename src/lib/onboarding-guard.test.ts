@@ -4,7 +4,11 @@
  * onboarding elsewhere is preserved. Authentication/hydration are NOT decided here (see route.tsx).
  */
 import { describe, expect, it } from "vitest";
-import { ONBOARDING_EXEMPT_PATHS, onboardingRedirectNeeded } from "./onboarding-guard";
+import {
+  ONBOARDING_EXEMPT_PATHS,
+  onboardingRedirectNeeded,
+  signupDestination,
+} from "./onboarding-guard";
 import type { Project } from "./types";
 
 const project = (over: Partial<Project>): Project =>
@@ -100,5 +104,42 @@ describe("onboardingRedirectNeeded — review link reachable without an owned wo
         false,
       );
     }
+  });
+});
+
+describe("post-signup routing from pricing", () => {
+  const input = {
+    pathname: "/app",
+    searchStr: "?plan=growth&market=se",
+    isOwner: false,
+    projects: [],
+    activeProjectId: null,
+  };
+  it("keeps plan and display market on the first setup, regardless of the exempt home", () => {
+    for (const projects of [[], [incomplete]])
+      expect(signupDestination({ ...input, projects })).toEqual({
+        to: "/app/onboarding",
+        search: { plan: "growth", market: "se" },
+      });
+  });
+  it("sends a returning account to review, with no price or market override", () => {
+    const billing = { to: "/app/billing", search: { plan: "growth" } };
+    expect(signupDestination({ ...input, pathname: "/app/", projects: [complete] })).toEqual(
+      billing,
+    );
+    expect(signupDestination({ ...input, isOwner: true })).toEqual(billing);
+    expect(
+      signupDestination({ ...input, projects: [complete], searchStr: "?plan=freePreview" }),
+    ).toBeNull();
+  });
+  it("never intercepts the plain workspace, scoped links, or invalid plans", () => {
+    for (const searchStr of [
+      "",
+      "?plan=unknown",
+      "?owner=O&project=P&plan=growth",
+      "?conversation=new&plan=pro",
+    ])
+      expect(signupDestination({ ...input, searchStr })).toBeNull();
+    expect(signupDestination({ ...input, pathname: "/app/citation-review" })).toBeNull();
   });
 });

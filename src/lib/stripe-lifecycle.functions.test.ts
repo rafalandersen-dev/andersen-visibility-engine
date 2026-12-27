@@ -88,7 +88,7 @@ describe("authentication and the activation hold", () => {
       sandboxAvailable: true,
       checkoutAvailable: true,
       portalAvailable: true,
-      message: expect.stringContaining("held"),
+      message: "Stripe test checkout is available.",
     });
     mocks.config.mockReturnValue(configFor([]));
     expect(await call(getStripeLifecycleStatusFn, OWNER)).toMatchObject({
@@ -96,6 +96,7 @@ describe("authentication and the activation hold", () => {
       sandboxAvailable: false,
       checkoutAvailable: false,
       portalAvailable: false,
+      message: expect.stringContaining("held"),
     });
   });
 
@@ -104,6 +105,7 @@ describe("authentication and the activation hold", () => {
     const request = { requestId: REQUEST, planId: "pro", currency: "sek" };
     expect(await call(getStripeLifecycleStatusFn, OTHER)).toMatchObject({
       liveCheckoutHeld: false,
+      message: "Stripe checkout is available.",
       sandboxAvailable: false,
       checkoutAvailable: true,
     });

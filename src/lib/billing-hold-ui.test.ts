@@ -20,6 +20,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UI_LANGUAGE_CODES } from "@/i18n/catalogs";
 import { translate } from "@/i18n/translate";
+import { continuityText } from "@/i18n/onboarding-continuity";
 import {
   cancellationAvailable,
   freeSelectionAvailable,
@@ -177,10 +178,16 @@ describe("the public paid hold is intact in all four active languages", () => {
     state.locale = locale;
     const html = render();
     expect(html).toContain('id="paid-plan-hold"');
-    expect(html).toContain(translate(locale, "publicPricing.hold"));
+    // Before the server has answered, the screen says it is CHECKING. It claims
+    // neither a hold nor a test or live checkout, and the stale provider notice is gone.
+    expect(shows(html, continuityText(locale, "continuity.status.loading"))).toBe(true);
+    expect(html).not.toContain(translate(locale, "publicPricing.hold"));
+    expect(shows(html, translate(locale, "beta.limit.paddle"))).toBe(false);
+    expect(shows(html, translate(locale, "launch.item.paddlePending"))).toBe(false);
+    expect(shows(html, translate(locale, "billing.stripeTest.open"))).toBe(false);
     expect(html).not.toContain("data-owner-sandbox");
     const held = state.buttons.filter(
-      (b) => b.label === translate(locale, "launch.item.paddlePending"),
+      (b) => b.label === continuityText(locale, "continuity.button.loading"),
     );
     // Starter, Growth, Pro and Agency: nothing is "current" until a read
     // verifies it, so the catalogue marks no card as the active plan.

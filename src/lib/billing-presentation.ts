@@ -1,3 +1,4 @@
+import { siteIntro } from "@/i18n/site-intro";
 import { formatMoney, type BillingMarket } from "./billing";
 import { UI_SUPPORTED_CURRENCY_EXPONENT } from "./stripe-commercial-ui";
 import type { OnboardingLanguage } from "./types";
@@ -33,7 +34,14 @@ const FEATURE_KEYS: ReadonlyMap<string, string> = new Map([
   ["Connectors + AI Evaluation (where configured)", "billingScreen.feature.allConnectors"],
 ]);
 
-export function billingFeatureLabel(feature: string, t: TranslateLabel): string {
+export function billingFeatureLabel(
+  feature: string,
+  t: TranslateLabel,
+  language?: OnboardingLanguage,
+  scannerReady = Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim()),
+): string {
+  if (feature === "Free AI Visibility Audit" && language && !scannerReady)
+    return siteIntro[language].copyLabel;
   const key = FEATURE_KEYS.get(feature);
   return key ? t(key) : feature;
 }

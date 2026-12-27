@@ -1,3 +1,4 @@
+import { copyTaskId, copyTask, handoffLabels } from "@/lib/homepage-task";
 import authLayout from "@/auth-layout.css?url";
 import { onboardingProjectPatch } from "@/lib/onboarding-project";
 import { CONTENT_LANGUAGE_OPTIONS, type ContentLanguageCode } from "@/lib/content-languages";
@@ -45,6 +46,13 @@ import {
   type AuditFirstAction,
 } from "@/lib/public-audit-handoff";
 import { translate, useAppLanguage } from "@/i18n";
+import { continuityText, type ContinuityKey } from "@/i18n/onboarding-continuity";
+import {
+  firstUsefulStep,
+  paidPlanInterest,
+  type FirstStep,
+  type PaidPlanId,
+} from "@/lib/onboarding-continuity";
 import { scanWebsiteFn } from "@/lib/ai.functions";
 import {
   generateSeoOpportunities,
@@ -61,7 +69,10 @@ import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react";
 
 export const Route = createFileRoute("/_authenticated/app/onboarding")({
-  validateSearch: (search): { audit?: string; site?: string; market?: string; plan?: string } => ({
+  validateSearch: (
+    search,
+  ): { audit?: string; site?: string; market?: string; plan?: string; copyFix?: string } => ({
+    copyFix: copyTaskId(search.copyFix),
     audit: auditRefFromParam(search.audit) ?? undefined,
     site: auditWebsiteParam(search.site),
     ...(typeof search.plan === "string" ? { plan: search.plan } : {}),
@@ -147,6 +158,8 @@ function AuditOnboarding({ ownerId, auditRef }: { ownerId: string; auditRef: str
   const language = useAppLanguage();
   const navigate = useNavigate();
   const [setup, setSetup] = useState<{ action: AuditFirstAction; projectId?: string } | null>(null);
+  // Validated interest from the address only. It is offered, never applied.
+  const paidPlan = paidPlanInterest(Route.useSearch().plan);
   if (setup)
     return (
       <OwnedOnboardingWizard
@@ -167,6 +180,15 @@ function AuditOnboarding({ ownerId, auditRef }: { ownerId: string; auditRef: str
           onSetupProject={(action, projectId) => setSetup({ action, projectId })}
           onClose={() => void navigate({ to: "/app/today" })}
         />
+        {paidPlan ? (
+          <BillingOffer
+            language={language}
+            plan={paidPlan}
+            onContinue={() =>
+              void navigate({ to: "/app/billing", search: { plan: paidPlan } as never })
+            }
+          />
+        ) : null}
       </div>
     </main>
   );
@@ -191,6 +213,7 @@ function OwnedOnboardingWizard({
   const navigate = useNavigate();
   const { isOwner, user } = useAuth();
   const uiLanguage = useAppLanguage();
+  const copyFix = copyTaskId(Route.useSearch().copyFix);
   const entryWebsite = audit?.action.url ?? initialSite;
   const draftScope = audit
     ? `:audit:${audit.ref}:${audit.projectId ?? "new"}`
@@ -210,6 +233,9 @@ function OwnedOnboardingWizard({
   }, []);
   const pendingProjectId = useRef(audit?.projectId ?? "");
   const [reviewProjectId, setReviewProjectId] = useState("");
+  // Setup saved with zero AI calls. AI work is offered afterwards and needs explicit consent.
+  const [completedProjectId, setCompletedProjectId] = useState("");
+  const [aiConsent, setAiConsent] = useState(false);
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [setupPath, setSetupPath] = useState<"website" | "document" | "skip">("website");
   const [intakeProjectId, setIntakeProjectId] = useState("");
@@ -224,6 +250,8 @@ function OwnedOnboardingWizard({
   // the user changes "App language" in step 1 (no project exists in the store yet).
   const t = (key: string, vars?: Record<string, string | number>) =>
     translate(w.appLanguage, key, vars);
+  const c = (key: ContinuityKey, vars?: Record<string, string>) =>
+    continuityText(w.appLanguage, key, vars);
   const [scanning, setScanning] = useState(false);
   const [generating, setGenerating] = useState(false);
   const generatingRef = useRef(false);
@@ -241,6 +269,7 @@ function OwnedOnboardingWizard({
           data?: WizardData;
           projectId?: string;
           review?: boolean;
+          completed?: boolean;
           setupPath?: "website" | "document" | "skip";
           baseline?: Partial<Project>;
         };
@@ -250,6 +279,7 @@ function OwnedOnboardingWizard({
           baseline.current = saved.baseline;
           setIntakeProjectId(ownedProject.id);
           if (saved.review) setReviewProjectId(ownedProject.id);
+          if (saved.completed) setCompletedProjectId(ownedProject.id);
         }
         if (["website", "document", "skip"].includes(saved.setupPath ?? ""))
           setSetupPath(saved.setupPath!);
@@ -317,6 +347,7 @@ function OwnedOnboardingWizard({
             data: w,
             projectId: pendingProjectId.current,
             review: Boolean(reviewProjectId),
+            completed: Boolean(completedProjectId),
             setupPath,
             baseline: baseline.current,
           }),
@@ -324,7 +355,7 @@ function OwnedOnboardingWizard({
     } catch {
       /* ignore */
     }
-  }, [step, w, draftKey, reviewProjectId, setupPath, restoredDraft]);
+  }, [step, w, draftKey, reviewProjectId, completedProjectId, setupPath, restoredDraft]);
 
   const set = <K extends keyof WizardData>(k: K, v: WizardData[K]) =>
     setW((p) => ({ ...p, [k]: v }));
@@ -384,13 +415,8 @@ function OwnedOnboardingWizard({
     }
   }
 
-  async function handleContinue() {
-    if (step === 2) {
-      // Best-effort scan on leaving the website step (non-blocking on failure).
-      if (!audit && setupPath === "website" && w.websiteUrl.trim() && !w.scan) await runScan();
-      setStep(3);
-      return;
-    }
+  function handleContinue() {
+    // Continuing never starts AI work: the website scan is its own explicit control.
     setStep((s) => Math.min(7, s + 1));
   }
 
@@ -502,7 +528,7 @@ function OwnedOnboardingWizard({
     return pendingProjectId.current;
   }
 
-  async function handleGenerate(reviewed = false) {
+  async function handleGenerate(reviewed = false, useAi = false) {
     if (generatingRef.current) return;
     generatingRef.current = true;
     setGenerating(true);
@@ -573,6 +599,14 @@ function OwnedOnboardingWizard({
     }
     if (!reviewed) {
       setReviewProjectId(projectId);
+      generatingRef.current = false;
+      setGenerating(false);
+      return;
+    }
+    // Setup is complete and saved with zero AI calls. Generation below runs only
+    // after the customer explicitly asks for it on the completion screen.
+    if (!useAi) {
+      setCompletedProjectId(projectId);
       generatingRef.current = false;
       setGenerating(false);
       return;
@@ -653,6 +687,131 @@ function OwnedOnboardingWizard({
   }
 
   const canContinue = step === 3 ? Boolean(w.businessName.trim()) : true; // only business name is required
+
+  function leave() {
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {
+      /* The project is saved either way. */
+    }
+  }
+  function openFirstStep(kind: FirstStep["kind"]) {
+    leave();
+    if (kind === "addService") return void navigate({ to: "/app/services" });
+    if (kind === "connectSite") return void navigate({ to: "/app/connect" });
+    void navigate({ to: "/app/setup", search: { new: undefined } });
+  }
+
+  const completedProject = completedProjectId
+    ? getState().projects.find((project) => project.id === completedProjectId)
+    : undefined;
+  if (completedProject && user) {
+    // Built only from what the customer entered: the first gap, never an invented result.
+    const first = firstUsefulStep(
+      completedProject,
+      getState().services.filter((service) => service.projectId === completedProject.id),
+    );
+    const subject = "subject" in first ? { subject: first.subject } : undefined;
+    const paidPlan = paidPlanInterest(planInterest);
+    const suggestion = copyTask(copyFix, w.appLanguage);
+    return (
+      <main lang={w.appLanguage} className="milo-public milo-intake">
+        <div className="access-brand">
+          <strong>milo</strong> Growth
+        </div>
+        <div className="mx-auto max-w-2xl space-y-5">
+          <h1 className="font-display text-3xl">{c("continuity.done.title")}</h1>
+          <p className="text-sm text-muted-foreground">
+            {c("continuity.done.intro", { project: completedProject.name })}
+          </p>
+          {suggestion && copyFix ? (
+            <section className="rounded-xl border border-border bg-card p-5 space-y-3">
+              <h2 className="font-display text-xl">{suggestion.title}</h2>
+              <p className="text-sm text-muted-foreground">{suggestion.reason}</p>
+              <Button
+                className="h-auto min-h-9 whitespace-normal"
+                disabled={generating}
+                onClick={() => {
+                  if (!getState().projects.some((p) => p.id === completedProject.id)) return;
+                  setActiveProject(completedProject.id);
+                  leave();
+                  void navigate({ to: "/app/plan", search: { view: "discover", copyFix } });
+                }}
+              >
+                {handoffLabels[w.appLanguage].review}
+                <ArrowRight className="h-4 w-4" />
+              </Button>
+            </section>
+          ) : null}
+          <section className="rounded-lg border border-border bg-card p-5 space-y-2">
+            <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
+              {c("continuity.step.eyebrow")}
+            </div>
+            <h2 className="font-display text-xl">
+              {c(`continuity.step.${first.kind}.title`, subject)}
+            </h2>
+            <p className="text-sm text-muted-foreground">
+              {c(`continuity.step.${first.kind}.body`)}
+            </p>
+            <Button disabled={generating} onClick={() => openFirstStep(first.kind)}>
+              {c(`continuity.step.${first.kind}.cta`)} <ArrowRight className="h-4 w-4" />
+            </Button>
+          </section>
+          <section className="rounded-lg border border-border bg-card p-5 space-y-3">
+            <h2 className="font-display text-lg">{c("continuity.ai.title")}</h2>
+            <p className="text-sm text-muted-foreground">{c("continuity.ai.body")}</p>
+            <label className="flex items-start gap-2 text-sm">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-4 w-4 shrink-0"
+                checked={aiConsent}
+                disabled={generating}
+                onChange={(e) => setAiConsent(e.target.checked)}
+              />
+              <span>{c("continuity.ai.consent")}</span>
+            </label>
+            <Button
+              variant="outline"
+              className="h-auto min-h-9 whitespace-normal"
+              disabled={!aiConsent || generating}
+              onClick={() => {
+                // The handler is reached only with consent given in this session.
+                if (aiConsent) void handleGenerate(true, true);
+              }}
+            >
+              {generating ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Sparkles className="h-4 w-4" />
+              )}
+              {generating ? genStatus : c("continuity.ai.cta")}
+            </Button>
+          </section>
+          {paidPlan ? (
+            <BillingOffer
+              language={w.appLanguage}
+              plan={paidPlan}
+              disabled={generating}
+              onContinue={() => {
+                leave();
+                void navigate({ to: "/app/billing", search: { plan: paidPlan } as never });
+              }}
+            />
+          ) : null}
+          <Button
+            variant="ghost"
+            disabled={generating}
+            onClick={() => {
+              leave();
+              void navigate({ to: "/app/today" });
+            }}
+          >
+            {c("continuity.today.cta")}
+          </Button>
+        </div>
+      </main>
+    );
+  }
 
   if (reviewProjectId && !generating && user)
     return (
@@ -869,11 +1028,26 @@ function OwnedOnboardingWizard({
                         <Helper>
                           {audit
                             ? auditHandoffText(w.appLanguage, "auditHandoff.pendingSetup")
-                            : t("onboarding.websiteHint")}
+                            : c("continuity.websiteHint")}
                         </Helper>
                         {scanning ? (
                           <div className="mt-2 inline-flex items-center gap-2 text-sm text-muted-foreground">
                             <Loader2 className="h-4 w-4 animate-spin" /> {t("onboarding.reading")}
+                          </div>
+                        ) : null}
+                        {!audit ? (
+                          <div className="mt-4 space-y-1.5">
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              className="h-auto min-h-9 whitespace-normal"
+                              disabled={scanning || knowledgeBusy || !w.websiteUrl.trim()}
+                              onClick={() => void runScan()}
+                            >
+                              <Sparkles className="h-3.5 w-3.5" /> {c("continuity.scan.cta")}
+                            </Button>
+                            <Helper>{c("continuity.scan.hint")}</Helper>
                           </div>
                         ) : null}
                       </>
@@ -1111,7 +1285,7 @@ function OwnedOnboardingWizard({
                 <p className="text-sm text-muted-foreground">
                   {audit
                     ? auditHandoffText(w.appLanguage, "auditHandoff.pendingSetup")
-                    : t("onboarding.summaryIntro")}
+                    : c("continuity.summaryIntro")}
                 </p>
                 <div className="rounded-lg border border-border bg-card p-5 space-y-2 text-sm">
                   <Summary
@@ -1183,16 +1357,32 @@ function OwnedOnboardingWizard({
                 {generating ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
-                  <Sparkles className="h-4 w-4" />
+                  <Check className="h-4 w-4" />
                 )}
                 {generating
                   ? genStatus
                   : audit
                     ? auditHandoffText(w.appLanguage, "auditHandoff.finishSetup")
-                    : t("onboarding.generate")}
+                    : c("continuity.save.cta")}
               </Button>
             )}
           </div>
+          {/* Fast path: the business name is enough. Saves the project with zero AI calls. */}
+          {!audit && step >= 3 && step < 7 ? (
+            <p className="mt-4 text-xs text-muted-foreground">
+              {c("continuity.fast.offer")}{" "}
+              <Button
+                type="button"
+                variant="link"
+                size="sm"
+                className="h-auto p-0 text-xs"
+                disabled={!w.businessName.trim() || generating || scanning || knowledgeBusy}
+                onClick={() => void handleGenerate(true)}
+              >
+                {c("continuity.fast.cta")}
+              </Button>
+            </p>
+          ) : null}
         </div>
       </main>
     </div>
@@ -1219,6 +1409,34 @@ function Field({
       </Label>
       <div className="mt-1.5">{children({ id, required })}</div>
     </div>
+  );
+}
+
+/** Interest only: this opens the billing page for review. It assigns and charges nothing. */
+function BillingOffer({
+  language,
+  plan,
+  disabled,
+  onContinue,
+}: {
+  language: string;
+  plan: PaidPlanId;
+  disabled?: boolean;
+  onContinue: () => void;
+}) {
+  const vars = { plan: PLAN_META[plan].name };
+  return (
+    <section className="mt-5 rounded-lg border border-gold/30 bg-gold/5 p-5 space-y-2">
+      <h2 className="font-display text-lg">
+        {continuityText(language, "continuity.billing.title", vars)}
+      </h2>
+      <p className="text-sm text-muted-foreground">
+        {continuityText(language, "continuity.billing.body", vars)}
+      </p>
+      <Button variant="outline" disabled={disabled} onClick={onContinue}>
+        {continuityText(language, "continuity.billing.cta")} <ArrowRight className="h-4 w-4" />
+      </Button>
+    </section>
   );
 }
 

@@ -3,7 +3,8 @@ import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { useStore } from "@/lib/store";
 import { useAuth } from "@/lib/auth";
-import { useT } from "@/i18n";
+import { useT, useAppLanguage } from "@/i18n";
+import { paymentNotes } from "@/i18n/payment-notes";
 import {
   computeLaunchChecklist,
   computeConnectionStatuses,
@@ -12,7 +13,7 @@ import {
   type ConnectionStatusCard,
 } from "@/lib/launch";
 import { getAnalyticsSummaryFn } from "@/lib/analytics.functions";
-import { getPaddleStatusFn } from "@/lib/billing.functions";
+import { OwnerOperations } from "@/components/OwnerOperations";
 import { getAiRouterStatusFn } from "@/lib/ai.functions";
 import { getGscOAuthStatusFn, type GscOAuthStatus } from "@/lib/gsc.functions";
 import { CheckCircle2, Circle, MinusCircle, ArrowUpRight, BookOpen, Wrench } from "lucide-react";
@@ -48,6 +49,7 @@ function levelClasses(level: ConnectionStatusCard["level"]): string {
 
 function LaunchChecklistPage() {
   const t = useT();
+  const payment = paymentNotes[useAppLanguage()];
   const navigate = useNavigate();
   const { isOwner } = useAuth();
   const activeProjectId = useStore((s) => s.activeProjectId);
@@ -128,6 +130,7 @@ function LaunchChecklistPage() {
         </Button>
       }
     >
+      {isOwner ? <OwnerOperations /> : null}
       {/* Progress */}
       <div className="rounded-lg border border-gold/40 bg-gold/5 px-5 py-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -197,14 +200,18 @@ function LaunchChecklistPage() {
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium text-foreground">{t(it.labelKey)}</span>
+                      <span className="text-sm font-medium text-foreground">
+                        {it.key === "paddlePending" ? payment.title : t(it.labelKey)}
+                      </span>
                       {it.state === "optional" ? (
                         <span className="text-[10px] uppercase tracking-wider text-muted-foreground/70">
                           {t("launch.optional")}
                         </span>
                       ) : null}
                     </div>
-                    <div className="mt-0.5 text-xs text-muted-foreground">{t(it.descKey)}</div>
+                    <div className="mt-0.5 text-xs text-muted-foreground">
+                      {it.key === "paddlePending" ? payment.body : t(it.descKey)}
+                    </div>
                   </div>
                   {it.to ? (
                     <Button asChild variant="ghost" size="sm">
@@ -227,7 +234,6 @@ function LaunchChecklistPage() {
 
 function OwnerQaPanel({ inputs }: { inputs: LaunchInputs }) {
   const t = useT();
-  const [paddle, setPaddle] = useState<{ configured: boolean; environment: string } | null>(null);
   const [ai, setAi] = useState<{
     candidateConfigured: boolean;
     candidateModel?: string | null;
@@ -236,9 +242,6 @@ function OwnerQaPanel({ inputs }: { inputs: LaunchInputs }) {
 
   useEffect(() => {
     let cancelled = false;
-    getPaddleStatusFn()
-      .then((r) => !cancelled && setPaddle(r))
-      .catch(() => {});
     getAiRouterStatusFn()
       .then((r) => !cancelled && setAi(r))
       .catch(() => {});
@@ -290,14 +293,6 @@ function OwnerQaPanel({ inputs }: { inputs: LaunchInputs }) {
       value: ai
         ? ai.candidateConfigured
           ? `${t("launch.qa.yes")} (${ai.candidateModel ?? "?"})`
-          : t("launch.qa.no")
-        : "…",
-    },
-    {
-      label: t("launch.qa.paddle"),
-      value: paddle
-        ? paddle.configured
-          ? `${t("launch.qa.yes")} (${paddle.environment})`
           : t("launch.qa.no")
         : "…",
     },

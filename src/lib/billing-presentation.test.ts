@@ -210,3 +210,13 @@ describe("minor-unit money, dates and counts keep unknown distinct from zero", (
       });
   });
 });
+
+it.each(UI_LANGUAGE_CODES)("advertises only the available homepage check in %s", (language) => {
+  const t = (key: string) => translate(language, key);
+  const audit = "Free AI Visibility Audit";
+  const on = billingFeatureLabel(audit, t, language, true);
+  const off = billingFeatureLabel(audit, t, language, false);
+  expect(on).toBe(t("billingScreen.feature.audit"));
+  expect(off).not.toContain(on);
+  expect(off.length).toBeGreaterThan(5);
+});

@@ -70,6 +70,13 @@ import {
   createStripeLifecycleCheckoutFn,
   getStripeLifecycleStatusFn,
 } from "@/lib/stripe-lifecycle.functions";
+import { continuityText, type ContinuityKey } from "@/i18n/onboarding-continuity";
+import {
+  billingHandoffPlan,
+  billingHandoffReview,
+  checkoutMode,
+  type PaidPlanId,
+} from "@/lib/onboarding-continuity";
 import { Crown, Check, Loader2, Link2, CircleMinus } from "lucide-react";
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -105,11 +112,22 @@ function BillingPage() {
   const [billingCountry, setBillingCountry] = useState(billingProfile?.billingCountry ?? "");
   const [vatId, setVatId] = useState(billingProfile?.vatId ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
+  // The profile store is optimistic. Checkout must wait for an acknowledged save.
+  const [savedCountry, setSavedCountry] = useState(billingProfile?.billingCountry);
+  const [profileSaveFailed, setProfileSaveFailed] = useState(false);
   const [portalBusy, setPortalBusy] = useState<"manage" | "cancel" | null>(null);
-  // Only the server can open checkout, and only for an allowlisted test account.
-  const [checkoutAvailable, setCheckoutAvailable] = useState(false);
+  const c = (key: ContinuityKey, vars?: Record<string, string>) =>
+    continuityText(locale, key, vars);
+  // The server's own answer about checkout for this account: `undefined` until it
+  // answers, `null` when the read failed. Only a verified answer opens checkout.
+  const [lifecycle, setLifecycle] = useState<
+    Awaited<ReturnType<typeof getStripeLifecycleStatusFn>> | null | undefined
+  >(undefined);
+  const [handoff, setHandoff] = useState<{ userId: string | null; plan: PaidPlanId } | null>(null);
+  const mode = checkoutMode(lifecycle);
+  const checkoutAvailable = mode === "test" || mode === "live";
   // Allowlisted testers pay with Stripe test details; everyone else pays for real.
-  const [testCheckout, setTestCheckout] = useState(false);
+  const testCheckout = mode === "test";
   const checkoutErrorKey = testCheckout
     ? "billing.stripeTest.error"
     : commercialReasonKey("operation_unavailable");
@@ -183,17 +201,21 @@ function BillingPage() {
   useEffect(() => {
     const epoch = session.next();
     dispatchCommercial({ type: "identity", userId, epoch });
-    setCheckoutAvailable(false);
-    setTestCheckout(false);
+    setLifecycle(undefined);
+    // The plan picked before setup arrives in this tab's address and is bound to the
+    // account that opened it, so it is never shown to another signed-in user.
+    const plan = userId ? billingHandoffPlan(window.location.search) : undefined;
+    setHandoff(plan ? { userId, plan } : null);
     if (!userId) return;
     void loadSummary(epoch);
     getStripeLifecycleStatusFn()
       .then((status) => {
-        if (!session.current(epoch)) return;
-        setCheckoutAvailable(status.checkoutAvailable);
-        setTestCheckout(status.sandboxAvailable);
+        if (session.current(epoch)) setLifecycle(status);
       })
-      .catch(() => {}); // Unknown availability stays held.
+      .catch(() => {
+        // A failed read is shown as unavailable, and checkout stays closed.
+        if (session.current(epoch)) setLifecycle(null);
+      });
   }, [userId, loadSummary, session]);
 
   /* ---------------------------------------------------------------------- */
@@ -241,6 +263,8 @@ function BillingPage() {
         updatedAt: new Date().toISOString(),
       });
       await saveWorkspaceNow();
+      setSavedCountry(billingCountry || undefined);
+      setProfileSaveFailed(false);
       // The saved billing country decides which catalogue a preview is priced
       // from, so an unconfirmed preview no longer applies. The verified
       // current money and any dispatched intent are untouched.
@@ -248,6 +272,7 @@ function BillingPage() {
       toast.success(t("billing.profileSaved"));
       if (needsReview) toast.message(t("billing.marketReview"));
     } catch {
+      setProfileSaveFailed(true);
       toast.error(t("billingScreen.saveFailed"));
     } finally {
       setSavingProfile(false);
@@ -315,7 +340,13 @@ function BillingPage() {
   }
 
   async function openCheckout(planId: PlanId) {
-    if (!userId) return;
+    if (!userId || savingProfile) return;
+    if (profileSaveFailed || !savedCountry || savedCountry !== billingCountry) {
+      toast.error(t("billingScreen.reason.billingCountry"), {
+        description: t("billing.saveProfile"),
+      });
+      return;
+    }
     const epoch = session.epoch();
     await singleFlight(async () => {
       setCheckoutBusy(true);
@@ -353,7 +384,12 @@ function BillingPage() {
   async function choosePlan(planId: PlanId, opener?: HTMLElement | null) {
     if (planId !== "freePreview") {
       if (checkoutAvailable) await openCheckout(planId);
-      else toast.message(t("publicPricing.hold"));
+      else
+        toast.message(
+          mode === "loading" || mode === "unavailable"
+            ? c(`continuity.status.${mode}`)
+            : t("publicPricing.hold"),
+        );
       return;
     }
     // Moving a Stripe subscription to Free is a CANCELLATION intent with its
@@ -605,7 +641,35 @@ function BillingPage() {
   const verifiedPlanId: PlanId | null = summary?.planId ?? null;
   const limitsPlanId: PlanId = verifiedPlanId ?? "freePreview";
   const verifiedPaid = summary?.access === "paid";
-  const paidPlanNotice = !checkoutAvailable || testCheckout;
+  const paidPlanNotice = mode !== "live";
+  // One honest line about how this account pays, from verified status only.
+  const statusNote =
+    summary?.provider === "manual"
+      ? c("continuity.status.manual")
+      : mode === "unavailable" || mode === "held" || mode === "test"
+        ? c(`continuity.status.${mode}`)
+        : null;
+  const handoffPlan = handoff && handoff.userId === userId ? handoff.plan : null;
+
+  const handoffState = handoffPlan
+    ? savingProfile
+      ? "loading"
+      : profileSaveFailed
+        ? "unsavedCountry"
+        : billingHandoffReview({
+            plan: handoffPlan,
+            summary,
+            summaryLoading: commercial.summaryPhase !== "unavailable",
+            mode,
+            savedCountry,
+            formCountry: billingCountry,
+          })
+    : null;
+  const handoffVars = handoffPlan ? { plan: PLAN_META[handoffPlan].name } : undefined;
+  const savedCountryOption = COUNTRY_OPTIONS.find((option) => option.code === savedCountry);
+  const savedCountryName = savedCountryOption
+    ? billingCountryLabel(savedCountryOption, locale, t)
+    : (savedCountry ?? "");
   const returnMessages = checkoutReturnMessages(
     returnSearch,
     summary?.provider === "stripe" && verifiedPaid,
@@ -620,13 +684,19 @@ function BillingPage() {
 
   return (
     <AppShell title={t("billing.title")} description={t("billing.subtitle")}>
-      <Link
-        to="/app/beta-notes"
-        className="mb-6 flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm transition-colors hover:border-foreground/30"
-      >
-        <span className="text-foreground/85">{t("beta.limit.paddle")}</span>
-        <span className="shrink-0 text-xs text-accent">{t("launch.betaNotesCta")} →</span>
-      </Link>
+      {statusNote ? (
+        <div
+          role="status"
+          className="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border bg-card px-4 py-3 text-sm"
+        >
+          <span className="text-foreground/85">{statusNote}</span>
+          {mode === "held" ? (
+            <Link to="/app/beta-notes" className="shrink-0 text-xs text-accent">
+              {t("launch.betaNotesCta")} →
+            </Link>
+          ) : null}
+        </div>
+      ) : null}
 
       {isOwner ? (
         <div className="mb-8 rounded-xl border border-gold/40 bg-gold/5 p-5 flex items-start gap-4">
@@ -692,6 +762,48 @@ function BillingPage() {
           </div>
         ) : null}
       </section>
+
+      {/* The plan picked before setup. Review only: checkout opens solely from the
+          explicit control below, through the same guarded action as the plan cards. */}
+      {handoffPlan && handoffState && handoffVars ? (
+        <section className="mt-6 rounded-xl border border-gold/40 bg-gold/5 p-6">
+          <h2 className="font-display text-xl">{c("continuity.review.title", handoffVars)}</h2>
+          <p className="mt-1 text-sm text-muted-foreground">
+            {c("continuity.review.intro", handoffVars)}
+          </p>
+          <p role="status" className="mt-3 text-sm">
+            {handoffState === "ready"
+              ? c("continuity.review.price", {
+                  country: savedCountryName,
+                  price: money(planPrice(market, handoffPlan)),
+                })
+              : handoffState === "loading" ||
+                  handoffState === "unavailable" ||
+                  handoffState === "held"
+                ? c(`continuity.status.${handoffState}`)
+                : c(`continuity.review.${handoffState}`, {
+                    ...handoffVars,
+                    country: savedCountryName,
+                  })}
+          </p>
+          <div className="mt-4 flex flex-wrap gap-2">
+            <Button
+              type="button"
+              className="h-auto min-h-9 whitespace-normal"
+              disabled={handoffState !== "ready" || checkoutBusy}
+              onClick={(event) => {
+                // The disabled control is not the guard; this is. Nothing starts on mount.
+                if (handoffState === "ready") void choosePlan(handoffPlan, event.currentTarget);
+              }}
+            >
+              {c(testCheckout ? "continuity.review.ctaTest" : "continuity.review.cta", handoffVars)}
+            </Button>
+            <Button type="button" variant="ghost" onClick={() => setHandoff(null)}>
+              {c("continuity.review.dismiss")}
+            </Button>
+          </div>
+        </section>
+      ) : null}
 
       {returnMessages ? (
         <div
@@ -798,7 +910,7 @@ function BillingPage() {
       {/* A real checkout needs no notice: Stripe's own page states the charge. */}
       {paidPlanNotice ? (
         <p className="mt-2 max-w-3xl text-sm text-muted-foreground" id="paid-plan-hold">
-          {t(checkoutAvailable ? "billing.stripeTest.description" : "publicPricing.hold")}
+          {mode === "held" ? t("publicPricing.hold") : c(`continuity.status.${mode}`)}
         </p>
       ) : null}
       <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
@@ -850,7 +962,7 @@ function BillingPage() {
                 {meta.features.map((f) => (
                   <li key={f} className="flex gap-1.5">
                     <Check className="h-3.5 w-3.5 mt-0.5 text-gold/80 shrink-0" />
-                    {billingFeatureLabel(f, t)}
+                    {billingFeatureLabel(f, t, locale)}
                   </li>
                 ))}
               </ul>
@@ -868,22 +980,20 @@ function BillingPage() {
                   className="mt-4 h-auto min-h-9 whitespace-normal"
                   variant={meta.recommended ? "default" : "outline"}
                   disabled={
-                    pid === "freePreview" ? !freeChoiceAllowed : !checkoutAvailable || checkoutBusy
+                    pid === "freePreview"
+                      ? !freeChoiceAllowed
+                      : !checkoutAvailable || checkoutBusy || savingProfile
                   }
                   aria-describedby={
                     pid !== "freePreview" && paidPlanNotice ? "paid-plan-hold" : undefined
                   }
                   onClick={(event) => void choosePlan(pid, event.currentTarget)}
                 >
-                  {t(
-                    pid === "freePreview"
-                      ? "billing.choose"
-                      : !checkoutAvailable
-                        ? "launch.item.paddlePending"
-                        : testCheckout
-                          ? "billing.stripeTest.open"
-                          : "billing.choose",
-                  )}
+                  {pid === "freePreview" || mode === "live"
+                    ? t("billing.choose")
+                    : mode === "test"
+                      ? t("billing.stripeTest.open")
+                      : c(`continuity.button.${mode}`)}
                 </Button>
               )}
             </div>

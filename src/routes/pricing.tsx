@@ -138,7 +138,7 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
                 {meta.features.map((f) => (
                   <li key={f} className="flex gap-2.5">
                     <ShieldCheck className="h-4 w-4 mt-0.5 shrink-0 text-primary" />
-                    <span>{billingFeatureLabel(f, t)}</span>
+                    <span>{billingFeatureLabel(f, t, language)}</span>
                   </li>
                 ))}
               </ul>

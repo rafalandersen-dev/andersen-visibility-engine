@@ -55,7 +55,7 @@ import {
 import { WorkspaceSaveStatusBar } from "@/components/WorkspaceSaveStatus";
 import { SignOutDialog } from "@/components/SignOutDialog";
 import { useAppLanguage, useT, getUiLocaleOverride, setUiLocaleOverride } from "@/i18n";
-import { getPlanLimitsFor, isActivePaid, MAX_PROJECTS_PER_USER } from "@/lib/billing";
+import { projectLimitFor } from "@/lib/billing";
 import { countPendingForBadge } from "@/lib/pending-actions.ui";
 import {
   DropdownMenu,
@@ -212,9 +212,7 @@ export function AppShell({
   const projects = useStore((state) => state.projects);
   const subscription = useStore((state) => state.subscription);
   // Mirror the create-project guard. Billing entitlements are enforced separately.
-  const projectCap = isActivePaid(subscription)
-    ? Math.max(MAX_PROJECTS_PER_USER, getPlanLimitsFor(subscription).maxProjects)
-    : MAX_PROJECTS_PER_USER;
+  const projectCap = projectLimitFor(subscription);
   const activeProjectId = useStore((state) => state.activeProjectId);
   const activeProject = projects.find((project) => project.id === activeProjectId) ?? projects[0];
   const { user, isOwner, signOut } = useAuth();

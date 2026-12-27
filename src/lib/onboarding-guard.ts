@@ -5,6 +5,7 @@
  * into onboarding?" (P4 review link integration fix, 2026-09-26.)
  */
 import { isProjectSetupComplete } from "./onboarding";
+import { parseSignupInterest } from "./auth-redirect";
 import type { Project } from "./types";
 
 export const ONBOARDING_PATH = "/app/onboarding";
@@ -39,4 +40,30 @@ export function onboardingRedirectNeeded(input: {
   if (ONBOARDING_EXEMPT_PATHS.includes(input.pathname)) return false;
   const active = input.projects.find((p) => p.id === input.activeProjectId) ?? input.projects[0];
   return input.projects.length === 0 || !isProjectSetupComplete(active);
+}
+
+/** The conversation home normally remains exempt. A validated pricing link has its
+ * own destination after hydration. Never intercept an explicit project or conversation. */
+export function signupDestination(input: {
+  pathname: string;
+  searchStr: string;
+  isOwner: boolean;
+  projects: readonly Project[];
+  activeProjectId: string | null | undefined;
+}) {
+  if (input.pathname !== "/app" && input.pathname !== "/app/") return null;
+  const params = new URLSearchParams(input.searchStr);
+  if (["owner", "project", "conversation"].some((k) => params.has(k))) return null;
+  const interest = parseSignupInterest({ plan: params.get("plan"), market: params.get("market") });
+  if (!interest) return null;
+  const active = input.projects.find((p) => p.id === input.activeProjectId) ?? input.projects[0];
+  if (!input.isOwner && (!active || !isProjectSetupComplete(active))) {
+    return {
+      to: ONBOARDING_PATH,
+      search: { plan: interest.plan, market: interest.region },
+    } as const;
+  }
+  return interest.plan && interest.plan !== "freePreview"
+    ? ({ to: "/app/billing", search: { plan: interest.plan } } as const)
+    : null;
 }

@@ -1,3 +1,6 @@
+import { copyTaskPath, handoffLabels } from "@/lib/homepage-task";
+import type { CopyFixId } from "@/lib/homepage-copy-check";
+import { HomepageCopyCheck } from "@/components/HomepageCopyCheck";
 import { siteIntro } from "@/i18n/site-intro";
 import "../public-shell.css";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
@@ -24,11 +27,17 @@ import { Gauge, Loader2, Search, AlertTriangle, ArrowRight } from "lucide-react"
 import { useEffect, useRef, useState } from "react";
 
 const PAGE_URL = "https://milogrowth.com/free-ai-visibility-audit";
-const TITLE = "Free AI Visibility Readiness Audit — Milo Growth";
-const DESCRIPTION =
-  "Check how clearly your website explains your business to modern search engines and AI-assisted discovery tools.";
-const SHARE_DESCRIPTION =
-  "Enter a website address and get a readiness score per category, with the issues, quick wins and signals the page text actually exposes. A readability check, not a ranking prediction.";
+const scannerAvailable =
+  !import.meta.env.PROD || Boolean(import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim());
+const TITLE = scannerAvailable
+  ? "Free AI Visibility Readiness Audit — Milo Growth"
+  : "Free Homepage Copy Check | Milo Growth";
+const DESCRIPTION = scannerAvailable
+  ? "Check how clearly your website explains your business to modern search engines and AI-assisted discovery tools."
+  : "Paste your homepage text to find unclear details and get a practical next step. Free, in your browser, without an account.";
+const SHARE_DESCRIPTION = scannerAvailable
+  ? "Enter a website address and get a readiness score per category, with the issues, quick wins and signals the page text actually exposes. A readability check, not a ranking prediction."
+  : DESCRIPTION;
 
 export const Route = createFileRoute("/free-ai-visibility-audit")({
   head: () => ({
@@ -58,6 +67,20 @@ function PublicAuditPage() {
   const navigate = useNavigate();
   const { language: lang, chooseLanguage, t } = useAuthLanguage();
 
+  function taskAction(id: CopyFixId) {
+    const redirect = copyTaskPath(id);
+    return redirect ? (
+      <>
+        <Button asChild size="sm" className="h-auto min-h-9 whitespace-normal">
+          <Link to="/auth" search={{ mode: "register", redirect }}>
+            {handoffLabels[lang].review}
+          </Link>
+        </Button>
+        <p className="w-full text-xs text-muted-foreground">{handoffLabels[lang].privacy}</p>
+      </>
+    ) : null;
+  }
+
   const [url, setUrl] = useState("");
   const [loading, setLoading] = useState(false);
   const requestPending = useRef(false);
@@ -66,9 +89,9 @@ function PublicAuditPage() {
   const [result, setResult] = useState<PublicAiVisibilityAudit | null>(null);
   const [botProof, setBotProof] = useState("");
   const [turnstileReset, setTurnstileReset] = useState(0);
-  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY as string | undefined;
+  const turnstileSiteKey = import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim() as string | undefined;
 
-  const configured = !import.meta.env.PROD || Boolean(turnstileSiteKey);
+  const configured = scannerAvailable;
   const canRun = !loading && (!import.meta.env.PROD || Boolean(botProof));
 
   async function run() {
@@ -144,8 +167,12 @@ function PublicAuditPage() {
         <div className="text-[10px] uppercase tracking-[0.22em] text-gold inline-flex items-center gap-1.5">
           <Gauge className="h-3.5 w-3.5" /> {t("publicAudit.badge")}
         </div>
-        <h1 className="mt-3 font-display text-4xl md:text-5xl">{t("publicAudit.title")}</h1>
-        <p className="mt-3 text-muted-foreground max-w-2xl">{t("publicAudit.subtitle")}</p>
+        <h1 className="mt-3 font-display text-4xl md:text-5xl">
+          {configured ? t("publicAudit.title") : siteIntro[lang].copyTitle}
+        </h1>
+        <p className="mt-3 text-muted-foreground max-w-2xl">
+          {configured ? t("publicAudit.subtitle") : siteIntro[lang].audit}
+        </p>
 
         {configured && (
           <>
@@ -173,7 +200,7 @@ function PublicAuditPage() {
             <p className="mt-2 text-xs text-muted-foreground">{t("publicAudit.helper")}</p>
           </>
         )}
-        <p className="text-xs text-muted-foreground">{t("publicAudit.safeNote")}</p>
+        {configured && <p className="text-xs text-muted-foreground">{t("publicAudit.safeNote")}</p>}
 
         {turnstileSiteKey ? (
           <div className="mt-4">
@@ -184,12 +211,12 @@ function PublicAuditPage() {
             />
           </div>
         ) : import.meta.env.PROD ? (
-          <div className="mt-6 rounded-2xl bg-secondary p-6">
-            <p role="status">{siteIntro[lang].audit}</p>
+          <div className="mt-6">
+            <HomepageCopyCheck language={lang} showTitle={false} taskAction={taskAction} />
             <div className="mt-4 flex flex-wrap items-center gap-5">
               <Button asChild>
                 <Link to="/auth" search={{ mode: "register" }}>
-                  {t("publicHome.startFree")}
+                  {t("onboarding.getStarted")}
                 </Link>
               </Button>
               <Link
@@ -241,6 +268,11 @@ function PublicAuditPage() {
           </div>
         ) : null}
 
+        {unavailable && error && !loading && configured ? (
+          <div className="mt-6">
+            <HomepageCopyCheck language={lang} taskAction={taskAction} />
+          </div>
+        ) : null}
         {/* Results */}
         {result && !loading ? (
           <div className="mt-10 space-y-7">
@@ -439,7 +471,7 @@ function PublicAuditPage() {
           </div>
         ) : null}
 
-        {!result && !loading ? (
+        {configured && !result && !loading ? (
           <p className="mt-8 text-xs text-muted-foreground">{t("publicAudit.privacy")}</p>
         ) : null}
       </section>
