@@ -1,3 +1,4 @@
+import { datedLabRun, pageSpeedFindings } from "./technical-performance-findings";
 import { inspectionUrl } from "./google-index";
 function object(value: unknown): Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value)
@@ -125,7 +126,13 @@ export function normalizeLighthouse(
     finalUrl !== null &&
     new URL(finalUrl).origin === new URL(requested).origin &&
     device === target.device;
-  const failed = Object.keys(object(result.runtimeError)).length > 0;
+  const runtimeError = result.runtimeError;
+  const failed =
+    runtimeError != null &&
+    (typeof runtimeError !== "object" ||
+      Array.isArray(runtimeError) ||
+      Object.keys(runtimeError).length > 0);
+  const fetchTime = timestamp(result.fetchTime);
   const value = (name: string, unit: string) => {
     const audit = object(audits[name]);
     return matches && !failed && audit.scoreDisplayMode !== "error" && audit.numericUnit === unit
@@ -143,7 +150,11 @@ export function normalizeLighthouse(
     observedAt: target.observedAt,
     identityMatches: matches,
     runtimeFailed: failed,
-    fetchTime: timestamp(result.fetchTime),
+    fetchTime,
+    findings:
+      matches && !failed && finalUrl && datedLabRun(fetchTime, target.observedAt)
+        ? pageSpeedFindings(audits, finalUrl)
+        : [],
     performanceScore:
       matches && !failed && score !== null && score <= 1 ? Math.round(score * 100) : null,
     metrics: {
