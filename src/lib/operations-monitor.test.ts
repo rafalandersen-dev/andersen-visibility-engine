@@ -78,7 +78,44 @@ it("queries the UTC period and returns only aggregate fields, with unavailable d
   expect(db.eq).toHaveBeenCalledWith("state", "unknown");
   expect(db.eq).toHaveBeenCalledWith("period", new Date().toISOString().slice(0, 7));
   expect(db.select).toHaveBeenCalledWith("state", { count: "exact", head: true });
+  expect(result?.coverage).toBeNull();
   db.error = "offline";
   db.maybeSingle.mockResolvedValue({ error: "offline", data: null });
   expect(await ownerOperations("owner")).toMatchObject({ summary: null, unconfirmed: null });
+});
+
+it("reports matches only from a complete month and keeps individual references on the server", async () => {
+  mocks.role.mockResolvedValue({ ok: true, isOwner: true });
+  const row = {
+    state: "unknown",
+    outcome: "succeeded",
+    provider: "openai",
+    model: "gpt-5.6-terra",
+    created_at: new Date().toISOString(),
+    input_tokens: 82,
+    output_tokens: 3,
+    provider_request_id: "private_ref",
+    reserved_microusd: 500000,
+    actual_microusd: null,
+  };
+  const receipts = { data: [row], count: 1, error: null };
+  const unknown = { count: 1, error: null };
+  const single = { data: { ...budget, reserved_microusd: 500000 } };
+  mocks.from.mockImplementation(() => ({
+    select: (cols: string) => {
+      if (cols.startsWith("cap_"))
+        return { eq: () => ({ eq: () => ({ maybeSingle: () => single }) }) };
+      if (cols === "state") return { eq: () => ({ eq: () => unknown }) };
+      expect(cols).not.toMatch(/user_id|job_id|prompt/);
+      return { eq: () => receipts };
+    },
+  }));
+  const result = await ownerOperations("owner");
+  expect(result?.coverage).toMatchObject({ matched: 1, balanced: true, unknown: 1 });
+  expect(JSON.stringify(result)).not.toContain("private_ref");
+  unknown.count = 2;
+  expect((await ownerOperations("owner"))?.coverage).toBeNull();
+  unknown.count = 1;
+  receipts.count = 2;
+  expect((await ownerOperations("owner"))?.coverage).toBeNull();
 });

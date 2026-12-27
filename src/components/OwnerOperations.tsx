@@ -7,7 +7,7 @@ const labels = {
   en: [
     "AI costs",
     "Refresh",
-    "Recorded spend",
+    "Settled by request",
     "Reserved",
     "Remaining",
     "Monthly limit",
@@ -26,7 +26,7 @@ const labels = {
   pl: [
     "Koszty AI",
     "Odśwież",
-    "Zaksięgowane",
+    "Rozliczone za zlecenia",
     "Zarezerwowane",
     "Pozostało",
     "Limit miesięczny",
@@ -45,7 +45,7 @@ const labels = {
   sv: [
     "AI-kostnader",
     "Uppdatera",
-    "Bokfört",
+    "Avräknat per anrop",
     "Reserverat",
     "Kvar",
     "Månadsgräns",
@@ -64,7 +64,7 @@ const labels = {
   da: [
     "AI-omkostninger",
     "Opdater",
-    "Bogført",
+    "Afregnet pr. kald",
     "Reserveret",
     "Tilbage",
     "Månedsgrænse",
@@ -82,6 +82,166 @@ const labels = {
   ],
 } as const;
 type Summary = Awaited<ReturnType<typeof getOwnerOperationsFn>>;
+const activityLabels = {
+  en: {
+    title: "Daily AI usage",
+    reported: "OpenAI reported spend",
+    compared: "Requests matched by day and model",
+    held: "The provider total is rounded to cents. Milo keeps the reservation until each charge is confirmed individually.",
+    balanced: "Requests and budget agree",
+    mismatch: "Request totals differ from the budget. Refresh before comparing costs.",
+    incomplete: "The complete request history is unavailable. Try refreshing.",
+    success: "Successful requests",
+    receipts: "With a unique provider reference and token counts",
+    hint: "Compare these UTC dates with the provider’s bill. A successful request confirms usage only. The charge can still be unknown.",
+    inputs: "Input tokens",
+    outputs: "Output tokens",
+    calls: "Requests",
+  },
+  pl: {
+    title: "Dzienne użycie AI",
+    reported: "Koszt według OpenAI",
+    compared: "Zlecenia dopasowane według dnia i modelu",
+    held: "Suma od dostawcy jest zaokrąglona do centów. Milo utrzymuje rezerwację do potwierdzenia kosztu każdego zlecenia.",
+    balanced: "Suma zleceń zgadza się z budżetem",
+    mismatch: "Suma zleceń różni się od budżetu. Odśwież dane przed porównaniem kosztów.",
+    incomplete: "Pełna historia zleceń jest niedostępna. Odśwież dane.",
+    success: "Udane zlecenia",
+    receipts: "Z unikalnym identyfikatorem dostawcy i liczbą tokenów",
+    hint: "Porównaj te daty UTC z rachunkiem dostawcy. Udane zlecenie potwierdza użycie. Jego koszt może być nadal nieznany.",
+    inputs: "Tokeny wejściowe",
+    outputs: "Tokeny wyjściowe",
+    calls: "Zlecenia",
+  },
+  sv: {
+    title: "AI-användning per dag",
+    reported: "Kostnad enligt OpenAI",
+    compared: "Anrop matchade per dag och modell",
+    held: "Leverantörens belopp är avrundat till cent. Milo behåller reservationen tills kostnaden för varje anrop har bekräftats.",
+    balanced: "Anropen stämmer med budgeten",
+    mismatch: "Summan för anropen skiljer sig från budgeten. Uppdatera innan du jämför kostnader.",
+    incomplete: "Hela historiken är inte tillgänglig. Försök uppdatera.",
+    success: "Lyckade anrop",
+    receipts: "Med unik leverantörsreferens och tokenantal",
+    hint: "Jämför datumen i UTC med leverantörens faktura. Ett lyckat anrop bekräftar användningen. Kostnaden kan fortfarande vara okänd.",
+    inputs: "Indatatoken",
+    outputs: "Utdatatoken",
+    calls: "Anrop",
+  },
+  da: {
+    title: "Dagligt AI-forbrug",
+    reported: "Omkostninger ifølge OpenAI",
+    compared: "Kald matchet efter dag og model",
+    held: "Udbyderens beløb er afrundet til cent. Milo beholder reservationen, indtil prisen på hvert kald er bekræftet.",
+    balanced: "Kald og budget stemmer overens",
+    mismatch: "Summen af kald afviger fra budgettet. Opdater, før du sammenligner omkostninger.",
+    incomplete: "Den fulde historik er ikke tilgængelig. Prøv at opdatere.",
+    success: "Vellykkede kald",
+    receipts: "Med unik leverandørreference og antal tokens",
+    hint: "Sammenlign datoerne i UTC med leverandørens faktura. Et vellykket kald bekræfter brugen. Prisen kan stadig være ukendt.",
+    inputs: "Inputtokens",
+    outputs: "Outputtokens",
+    calls: "Kald",
+  },
+} as const;
+
+export function ExpenseActivity({
+  data,
+  lang,
+}: {
+  data: NonNullable<Summary>;
+  lang: keyof typeof activityLabels;
+}) {
+  const c = data.coverage;
+  const bill = data.statement;
+  const l = activityLabels[lang];
+  const amount = new Intl.NumberFormat(lang, {
+    style: "currency",
+    currency: "USD",
+    maximumFractionDigits: 6,
+  });
+  const n = new Intl.NumberFormat(lang);
+  if (!c) return <p className="mt-3 text-muted-foreground">{l.incomplete}</p>;
+  return (
+    <div className="mt-4 rounded-xl border border-border px-4 py-3">
+      {bill && (
+        <div className="mb-3 border-b border-border pb-3">
+          <div className="flex flex-wrap items-baseline justify-between gap-2">
+            <h3 className="font-semibold">{l.reported}</h3>
+            <strong className="text-xl tabular-nums">{amount.format(bill.cents / 100)}</strong>
+          </div>
+          <p className="mt-1 text-xs text-muted-foreground">
+            {bill.asOf.replace("T", " ")} UTC · {l.compared} · {bill.requests} / {c.requests}
+          </p>
+          {bill.reserved > 0 && <p className="mt-2 text-muted-foreground">{l.held}</p>}
+        </div>
+      )}
+      <p className="font-medium" role={c.balanced ? undefined : "alert"}>
+        {c.balanced ? l.balanced : l.mismatch}
+      </p>
+      <dl className="mt-2 space-y-1">
+        {[
+          [l.success, c.succeeded],
+          [l.receipts, c.matched],
+        ].map(([label, count]) => (
+          <div className="flex items-start justify-between gap-3" key={label}>
+            <dt className="text-muted-foreground">{label}</dt>
+            <dd className="shrink-0 font-medium tabular-nums">
+              {count} / {c.requests}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {c.days.length > 0 && (
+        <details className="mt-3 border-t border-border pt-3">
+          <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline focus-visible:outline-2">
+            {l.title} · UTC
+          </summary>
+          <p className="mt-2 text-muted-foreground">{l.hint}</p>
+          <ul className="divide-y divide-border">
+            {c.days.map((row) => (
+              <li
+                key={JSON.stringify([row.day, row.provider, row.model])}
+                className="py-3 last:pb-0"
+              >
+                <div className="flex flex-wrap justify-between gap-2">
+                  <h4 className="break-words font-medium [overflow-wrap:anywhere]">
+                    <time dateTime={row.day}>{row.day}</time> · {row.provider} · {row.model}
+                  </h4>
+                  {row.provider === "openai" &&
+                    bill?.groups
+                      .filter((g) => g.day === row.day && g.model === row.model)
+                      .map((g) => (
+                        <span className="tabular-nums text-xs" key={g.model}>
+                          {l.reported} · {amount.format(g.cents / 100)}
+                        </span>
+                      ))}
+                </div>
+                <dl className="mt-2 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+                  {[
+                    [l.calls, row.requests],
+                    [l.inputs, row.tokensComplete ? row.inputTokens : labels[lang][15]],
+                    [l.outputs, row.tokensComplete ? row.outputTokens : labels[lang][15]],
+                    [labels[lang][3], amount.format(row.reserved / 1e6)],
+                    [labels[lang][2], amount.format(row.spent / 1e6)],
+                  ].map(([label, value]) => (
+                    <div className="min-w-0" key={label}>
+                      <dt className="break-words text-xs text-muted-foreground">{label}</dt>
+                      <dd className="break-words tabular-nums">
+                        {typeof value === "number" ? n.format(value) : value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </div>
+  );
+}
+
 export function OwnerOperations() {
   const lang = useAppLanguage();
   const t = labels[lang];
@@ -160,6 +320,7 @@ export function OwnerOperations() {
               {t[7]} · {data.unconfirmed ?? t[15]}
             </p>
             <p className="mt-1 text-muted-foreground">{t[8]}</p>
+            {balance && <ExpenseActivity data={data} lang={lang} />}
             <div className="mt-4 border-t pt-4">
               <h3 className="font-semibold">
                 {t[11]} ·{" "}

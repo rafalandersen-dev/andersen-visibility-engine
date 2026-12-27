@@ -1,6 +1,8 @@
 import { resolveOwnerResult } from "./ai-usage.server";
 import { PLAN_IDS, MARKET_CURRENCY } from "./billing";
 import { stripeLifecycleConfig, planPrices } from "./stripe-lifecycle.server";
+import { summarizeExpenseCoverage } from "./expense-coverage";
+import { compareStatement } from "./expense-statement.server";
 
 type Budget = {
   cap_microusd: number;
@@ -45,7 +47,7 @@ export async function ownerOperations(userId: string) {
   if (!owner.ok || !owner.isOwner) return null;
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const period = new Date().toISOString().slice(0, 7);
-  const [budget, uncertain] = await Promise.all([
+  const [budget, uncertain, receipts] = await Promise.all([
     supabaseAdmin
       .from("ai_expense_budgets")
       .select("cap_microusd,spent_microusd,reserved_microusd,paused")
@@ -57,10 +59,25 @@ export async function ownerOperations(userId: string) {
       .select("state", { count: "exact", head: true })
       .eq("period", period)
       .eq("state", "unknown"),
+    // Keep references on the server. An exact count detects truncated API pages.
+    supabaseAdmin
+      .from("ai_expense_requests")
+      .select(
+        "state,outcome,provider,model,created_at,input_tokens,output_tokens,provider_request_id,reserved_microusd,actual_microusd",
+        { count: "exact" },
+      )
+      .eq("period", period),
   ]);
+  const summary = budget.error ? null : summarizeBudget(budget.data);
+  const grouped = receipts.error
+    ? null
+    : summarizeExpenseCoverage(receipts.data, receipts.count, period, summary);
+  const coverage = !uncertain.error && grouped?.unknown === uncertain.count ? grouped : null;
   return {
     period,
-    summary: budget.error ? null : summarizeBudget(budget.data),
+    summary,
+    coverage,
+    statement: compareStatement(process.env.MILO_OPENAI_COST_REVIEW, period, coverage),
     unconfirmed: uncertain.error ? null : uncertain.count,
     checkout: checkoutCoverage(stripeLifecycleConfig()),
   };
