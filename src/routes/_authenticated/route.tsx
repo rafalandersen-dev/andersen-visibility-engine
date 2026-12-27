@@ -1,3 +1,4 @@
+import { copyTaskSetup } from "@/lib/homepage-task";
 /**
  * Authenticated gate. Every route under /app/* lives below this layout.
  * If there's no Supabase session once auth has loaded, redirect to /auth.
@@ -14,8 +15,11 @@ import { createFileRoute, Outlet, useNavigate, useRouterState } from "@tanstack/
 import { useEffect, useState } from "react";
 import { useAuth } from "@/lib/auth";
 import { hydrateForUser, resetStore, useStore } from "@/lib/store";
-import { parseSignupInterest } from "@/lib/auth-redirect";
-import { ONBOARDING_PATH, onboardingRedirectNeeded } from "@/lib/onboarding-guard";
+import {
+  ONBOARDING_PATH,
+  onboardingRedirectNeeded,
+  signupDestination,
+} from "@/lib/onboarding-guard";
 import { useT } from "@/i18n";
 import { Button } from "@/components/ui/button";
 
@@ -92,25 +96,19 @@ function AuthenticatedLayout() {
       !hydrated ||
       hydrating ||
       hydrationFailed ||
-      !roleLoaded ||
-      isOwner
+      !roleLoaded
     )
       return;
-    // Exempt paths (consent, setup, team pages, the scoped citation-review link
-    // an assigned reviewer opens without an owned workspace) render for any
-    // authenticated user; everyone else without a set-up project is onboarded.
-    if (onboardingRedirectNeeded({ pathname, projects, activeProjectId })) {
-      const params = new URLSearchParams(searchStr);
-      const interest =
-        (pathname === "/app" || pathname === "/app/") &&
-        parseSignupInterest({
-          plan: params.get("plan"),
-          market: params.get("market"),
-        });
-      navigate({
+    const signup = signupDestination({ pathname, searchStr, projects, activeProjectId, isOwner });
+    if (signup) {
+      void navigate({ to: signup.to, search: signup.search as never, replace: true });
+      return;
+    }
+    if (!isOwner && onboardingRedirectNeeded({ pathname, projects, activeProjectId })) {
+      void navigate({
         to: ONBOARDING_PATH,
         replace: true,
-        search: interest ? { plan: interest.plan, market: interest.region } : {},
+        search: copyTaskSetup(pathname, searchStr),
       });
     }
   }, [

@@ -26,6 +26,10 @@ import {
 import { STAGED_PANEL_COVERAGE_SOURCE_HASH, stagedPanelCoverage } from "./panel-coverage-fallback";
 import { STAGED_MANUAL_CAPTURE_SOURCE_HASH, stagedManualCapture } from "./manual-capture-fallback";
 import { STAGED_NATIVE_INTAKE_SOURCE_HASH, stagedNativeIntake } from "./native-intake-fallback";
+import {
+  STAGED_AI_EVAL_ACCESS_SOURCE_HASH,
+  stagedAiEvalAccess,
+} from "./ai-evaluation-access-fallback";
 import { roCollaboration } from "./ro-collaboration";
 import { roCommerce } from "./ro-commerce";
 import { roConfiguration } from "./ro-configuration";
@@ -128,8 +132,8 @@ export const RO_STAGED_BATCHES = [
     name: "billing screen",
     copy: stagedBillingScreen(roBillingScreen),
     namespaces: ["billingScreen"],
-    sourceRevision: "5804ec62b92d2a2d957a7b3fb536b7c5225ff128 (126 added keys: English fallback)",
-    sourceHash: "5cfd761dbc49d54fbdb3438efd734fbfa3e36539aca7f1970efdde79ee22e866",
+    sourceRevision: "5804ec62b92d2a2d957a7b3fb536b7c5225ff128 (130 added keys: English fallback)",
+    sourceHash: "4029804ba0c38a8634c929f709181203b86f52e30fc803a55f87f76fd01a859d",
   },
   {
     name: "evidence screen",
@@ -378,6 +382,13 @@ export const RO_STAGED_BATCHES = [
     namespaces: ["nativeIntake"],
     sourceRevision: "89fe9442 + native Google intake (nativeIntake: English fallback)",
     sourceHash: STAGED_NATIVE_INTAKE_SOURCE_HASH,
+  },
+  {
+    name: "ai evaluation access",
+    copy: stagedAiEvalAccess(),
+    namespaces: ["aiEvalAccess"],
+    sourceRevision: "d6ec1a06 + AI Evaluation access (aiEvalAccess: English fallback)",
+    sourceHash: STAGED_AI_EVAL_ACCESS_SOURCE_HASH,
   },
   stagedChatGptChannel,
   stagedWorkspace,

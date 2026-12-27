@@ -213,7 +213,7 @@ function LandingPage() {
           ))}
         </div>
       </section>
-      <PublicFooter t={t} />
+      <PublicFooter language={language} t={t} />
     </main>
   );
 }
@@ -285,7 +285,7 @@ function WorkspaceExample({ t, language }: { t: HomeTranslate; language: keyof t
     </section>
   );
 }
-function PublicFooter({ t }: { t: HomeTranslate }) {
+function PublicFooter({ language, t }: { language: keyof typeof siteIntro; t: HomeTranslate }) {
   return (
     <footer className="landing-footer">
       <div className="mx-auto max-w-[1224px] px-5 py-10 md:px-8">
@@ -298,7 +298,11 @@ function PublicFooter({ t }: { t: HomeTranslate }) {
           </div>
           <div className="grid grid-cols-2 gap-x-10 gap-y-2 text-sm text-[#52606c] sm:grid-cols-4">
             <Link to="/pricing">{t("publicHome.pricing")}</Link>
-            <Link to="/free-ai-visibility-audit">{t("publicHome.freeAudit")}</Link>
+            <Link to="/free-ai-visibility-audit">
+              {import.meta.env.VITE_TURNSTILE_SITE_KEY?.trim()
+                ? t("publicHome.freeAudit")
+                : siteIntro[language].copyLabel}
+            </Link>
             <Link to="/case-studies">{t("publicHome.caseStudies")}</Link>
             <Link to="/beta">{t("publicHome.beta")}</Link>
             {/* The guide itself is written in English only, so the label stays

@@ -375,7 +375,7 @@ export function computeLaunchChecklist(input: LaunchInputs): LaunchChecklist {
           state: "optional",
           labelKey: "launch.item.paddlePending",
           descKey: "launch.item.paddlePending.desc",
-          to: "/app/beta-notes",
+          to: "/app/billing",
         },
       ],
     },

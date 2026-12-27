@@ -47,6 +47,7 @@ function fixture(
     setGenerating: vi.fn(),
     setGenStatus: vi.fn(),
     setReviewProjectId: vi.fn(),
+    setCompletedProjectId: vi.fn(),
     reviewProjectId: "test-project",
     pendingProjectId: { current: "test-project" },
     updateProject: vi.fn(),
@@ -91,7 +92,7 @@ function fixture(
   };
   const run = new Function(...Object.keys(deps), `${executable}\nreturn handleGenerate;`)(
     ...Object.values(deps),
-  ) as (reviewed: boolean) => Promise<void>;
+  ) as (reviewed: boolean, useAi?: boolean) => Promise<void>;
   return { run, deps, events };
 }
 
@@ -107,9 +108,36 @@ describe("real onboarding completion outcome", () => {
     expect(f.deps.runSiteAudit).not.toHaveBeenCalled();
     expect(f.deps.generateContentForOpportunity).not.toHaveBeenCalled();
   });
+  it("completes reviewed setup with zero AI calls unless AI work was explicitly requested", async () => {
+    const f = fixture({ oldOpportunity: true });
+    f.deps.w.websiteUrl = "https://example.invalid";
+    await f.run(true);
+    expect(f.deps.saveWorkspaceNow).toHaveBeenCalled();
+    expect(f.deps.setCompletedProjectId).toHaveBeenCalledWith("test-project");
+    for (const ai of [
+      f.deps.generateSeoOpportunities,
+      f.deps.generateContentCalendar,
+      f.deps.runSiteAudit,
+      f.deps.runCompetitorGap,
+      f.deps.generateContentForOpportunity,
+    ])
+      expect(ai).not.toHaveBeenCalled();
+    // The customer stays on the completion screen: no navigation, no "ready" claim.
+    expect(f.deps.navigate).not.toHaveBeenCalled();
+    expect(f.events).toEqual([]);
+    expect(f.deps.generatingRef.current).toBe(false);
+  });
+  it("does not show the completion screen when the save fails", async () => {
+    const f = fixture();
+    f.deps.saveWorkspaceNow.mockRejectedValue(new Error("offline"));
+    await f.run(true);
+    expect(f.deps.setCompletedProjectId).not.toHaveBeenCalled();
+    expect(f.deps.toast.error).toHaveBeenCalledWith("onboarding.toast.saveError");
+    expect(f.deps.generateSeoOpportunities).not.toHaveBeenCalled();
+  });
   it("keeps saved setup when an unfunded plan fails and reports the partial outcome after navigation", async () => {
     const f = fixture({ planFails: true, oldOpportunity: true });
-    await f.run(true);
+    await f.run(true, true);
     expect(f.deps.saveWorkspaceNow).toHaveBeenCalled();
     expect(f.deps.generateSeoOpportunities).toHaveBeenCalledTimes(1);
     expect(f.deps.generateContentCalendar).not.toHaveBeenCalled();
@@ -119,22 +147,22 @@ describe("real onboarding completion outcome", () => {
   });
   it("does not announce a complete plan when the calendar fails", async () => {
     const f = fixture({ calendarFails: true });
-    await f.run(true);
+    await f.run(true, true);
     expect(f.events).toEqual(["navigation", "onboarding.toast.partial"]);
   });
   it("records an independent audit failure instead of converting it into success", async () => {
     const f = fixture({ auditFails: true });
-    await f.run(true);
+    await f.run(true, true);
     expect(f.events).toEqual(["navigation", "onboarding.toast.partial"]);
   });
   it("announces a completed plan only after successful generation and navigation", async () => {
     const f = fixture();
-    await f.run(true);
+    await f.run(true, true);
     expect(f.events).toEqual(["navigation", "onboarding.toast.ready"]);
   });
   it("still opens a successfully prepared first draft", async () => {
     const f = fixture({ oldOpportunity: true });
-    await f.run(true);
+    await f.run(true, true);
     expect(f.deps.navigate).toHaveBeenCalledWith({
       to: "/app/editor",
       search: { id: "sample-draft" },

@@ -35,6 +35,7 @@ import { stagedAnswerCoverage } from "./answer-coverage-fallback";
 import { stagedPanelCoverage } from "./panel-coverage-fallback";
 import { stagedManualCapture } from "./manual-capture-fallback";
 import { stagedNativeIntake } from "./native-intake-fallback";
+import { stagedAiEvalAccess } from "./ai-evaluation-access-fallback";
 import { deEvidenceScreen } from "./de-evidence-screen";
 import { dePlanScreen } from "./de-plan-screen";
 import { deCitationReview } from "./de-citation-review";
@@ -158,6 +159,7 @@ export const DE_STAGED_BATCHES = [
   { name: "panel coverage", copy: stagedPanelCoverage(), namespaces: ["panelCoverage"] },
   { name: "manual capture", copy: stagedManualCapture(), namespaces: ["manualCapture"] },
   { name: "native intake", copy: stagedNativeIntake(), namespaces: ["nativeIntake"] },
+  { name: "ai evaluation access", copy: stagedAiEvalAccess(), namespaces: ["aiEvalAccess"] },
   stagedChatGptChannel,
   stagedWorkspace,
 ] as const;

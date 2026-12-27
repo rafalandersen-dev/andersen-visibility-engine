@@ -15,7 +15,7 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   // R21 billing source head 5804ec62b92d2a2d957a7b3fb536b7c5225ff128. The 54 reviewed German
   // messages are unchanged; the 126 messages R21 added are reviewed English fallback pending
   // translation and interface acceptance, so this fingerprint is not a German review record.
-  "billing screen": "5cfd761dbc49d54fbdb3438efd734fbfa3e36539aca7f1970efdde79ee22e866",
+  "billing screen": "4029804ba0c38a8634c929f709181203b86f52e30fc803a55f87f76fd01a859d",
   "evidence screen": "2c7e9ccb48b02cd12911d0df6c31a96ec8ddfc6c558dfda3b3e14790d156c136",
   "plan screen": "2bbe51606245c7a6fa86d34f4c932c7ecb9ac0332b116270fff96c3c8e5175c4",
   "editor screen": "541d9eb0143c53f9f6995353a0f17830e8603f3a91e43a94fca6187c398d6b92",
@@ -66,6 +66,9 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   // reviewed English fallback pending translation (./native-intake-fallback.ts), not a German review
   // record. Covers the 120-key Google+Bing + native-review-binding English source.
   "native intake": "509f421f0153f618c42973ed2deb6ccbbc889ea9cb9566c31b3e741d72a9d8eb",
+  // AI Evaluation access source after d6ec1a06; English source in src/i18n/ai-evaluation-access.ts. The batch
+  // is reviewed English fallback pending translation (./ai-evaluation-access-fallback.ts), not a German review record.
+  "ai evaluation access": "658ca0828e313ff7f58bf91632ea803209c77ec5a5263a9cfbe1911a25a228ce",
   "ChatGPT channel": "e119796bfa8d63e8f48a160500d0f204ff1596f965cc4583eef2ff1f3e323364",
   Workspace: "2496ea496e3ed42dbc946c9b1268662aaefebb706befdff4d6e44d7b95fe8a18",
 };

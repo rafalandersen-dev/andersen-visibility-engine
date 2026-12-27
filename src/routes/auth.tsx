@@ -194,7 +194,7 @@ function AuthPage() {
         provider,
         {
           origin: window.location.origin,
-          redirect: mode === "signup" ? postSignupPath(search.redirect, interest) : search.redirect,
+          redirect: postSignupPath(search.redirect, interest),
         },
         (p, opts) => lovable.auth.signInWithOAuth(p, opts),
       );

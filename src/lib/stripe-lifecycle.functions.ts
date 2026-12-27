@@ -50,7 +50,11 @@ export const getStripeLifecycleStatusFn = createServerFn({ method: "POST" })
       checkoutAvailable: mode !== null,
       portalAvailable: mode !== null,
       message:
-        "New paid Stripe subscriptions are held pending payment setup, acceptance and release.",
+        mode === "live"
+          ? "Stripe checkout is available."
+          : mode === "test"
+            ? "Stripe test checkout is available."
+            : "New paid Stripe subscriptions are held pending payment setup, acceptance and release.",
     };
   });
 

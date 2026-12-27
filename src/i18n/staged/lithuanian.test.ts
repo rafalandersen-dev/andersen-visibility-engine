@@ -10,6 +10,7 @@ import { answerCoverageCopy } from "../answer-coverage";
 import { panelCoverageCopy } from "../panel-coverage";
 import { manualCaptureCopy } from "../manual-capture";
 import { nativeIntakeCopy } from "../native-google-intake";
+import { aiEvaluationAccessCopy } from "../ai-evaluation-access";
 import { euEmailCopy } from "../email-copy-eu";
 import { LT_STAGED_BATCHES, LT_STAGED_CATALOG } from "./lt";
 import { ltBillingScreen } from "./lt-billing-screen";
@@ -82,7 +83,7 @@ it("keeps staged Lithuanian outside runtime and assigns each authored key once",
   const keys = LT_STAGED_BATCHES.flatMap((batch) => Object.keys(batch.copy));
   expect(new Set(keys).size).toBe(keys.length);
   expect(Object.keys(LT_STAGED_CATALOG).sort()).toEqual(keys.sort());
-  expect(keys).toHaveLength(5260);
+  expect(keys).toHaveLength(5266);
   expect(Object.isFrozen(LT_STAGED_CATALOG)).toBe(true);
 });
 it("covers the complete current English interface key set", () => {
@@ -102,7 +103,7 @@ it("does not copy English text into authored Lithuanian values", () => {
       (key) => key.split(".")[0] === "billingScreen" && !(key in ltBillingScreen),
     ),
   );
-  expect(fallback.size).toBe(126);
+  expect(fallback.size).toBe(130);
   // The CG-01A first-use messages are likewise DECLARED English fallback (see
   // ./first-use-fallback.ts), excluded by their own exact partition.
   const firstUse = new Set(
@@ -139,6 +140,12 @@ it("does not copy English text into authored Lithuanian values", () => {
   );
   expect([...nativeIntake].sort()).toEqual(Object.keys(nativeIntakeCopy.en).sort());
   expect(nativeIntake.size).toBe(120);
+  // The AI Evaluation access messages too (./ai-evaluation-access-fallback.ts), by their own exact partition.
+  const aiEvalAccess = new Set(
+    Object.keys(UI_CATALOGS.en).filter((key) => key.split(".")[0] === "aiEvalAccess"),
+  );
+  expect([...aiEvalAccess].sort()).toEqual(Object.keys(aiEvaluationAccessCopy.en).sort());
+  expect(aiEvalAccess.size).toBe(2);
   expect(Object.keys(stagedWorkspace.copy)).toHaveLength(56);
   for (const [key, text] of Object.entries(stagedWorkspace.copy))
     expect(LT_STAGED_CATALOG[key], key).toBe(text);
@@ -153,6 +160,7 @@ it("does not copy English text into authored Lithuanian values", () => {
       !panelCoverage.has(key) &&
       !manualCapture.has(key) &&
       !nativeIntake.has(key) &&
+      !aiEvalAccess.has(key) &&
       !Object.hasOwn(stagedConsentFallback, key) &&
       !Object.hasOwn(stagedChatGptChannel.copy, key) &&
       !Object.hasOwn(stagedWorkspace.copy, key),
@@ -180,6 +188,10 @@ it("does not copy English text into authored Lithuanian values", () => {
     );
   for (const key of nativeIntake)
     expect(LT_STAGED_CATALOG[key], key).toBe(nativeIntakeCopy.en[key]);
+  for (const key of aiEvalAccess)
+    expect(LT_STAGED_CATALOG[key], key).toBe(
+      aiEvaluationAccessCopy.en[key as keyof typeof aiEvaluationAccessCopy.en],
+    );
   for (const [key, value] of Object.entries(ltBillingScreen))
     expect(LT_STAGED_CATALOG[key], key).toBe(value);
 });

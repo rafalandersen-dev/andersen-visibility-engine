@@ -27,8 +27,9 @@ const en = {
   ownership: "You choose what goes live",
   limits:
     "Search data depends on your connections. AI mentions are snapshots, and no position in search or AI answers is guaranteed.",
-  audit:
-    "The free audit is temporarily unavailable. You can still start a project or read the guide below.",
+  copyLabel: "Free homepage copy check",
+  copyTitle: "Check your homepage copy",
+  audit: "Check the words visitors see. Automatic URL scanning is temporarily unavailable.",
   guide: "Read the local SEO guide (English)",
   home: "Home",
   answer: "A draft example",
@@ -63,8 +64,10 @@ export const siteIntro: Record<OnboardingLanguage, Copy> = {
     ownership: "Ty decydujesz o publikacji",
     limits:
       "Dane zależą od połączonych usług. Wzmianki w AI to wyniki z chwili pomiaru. Nie gwarantujemy pozycji w wyszukiwarkach ani w odpowiedziach AI.",
+    copyLabel: "Bezpłatne sprawdzenie tekstu strony",
+    copyTitle: "Sprawdź tekst strony głównej",
     audit:
-      "Bezpłatny audyt jest chwilowo niedostępny. Możesz rozpocząć projekt lub przeczytać poradnik poniżej.",
+      "Sprawdź tekst, który widzą odwiedzający. Automatyczne skanowanie adresów jest chwilowo niedostępne.",
     guide: "Poradnik lokalnego SEO (po angielsku)",
     home: "Strona główna",
     answer: "Przykładowy szkic",
@@ -96,8 +99,10 @@ export const siteIntro: Record<OnboardingLanguage, Copy> = {
     ownership: "Du väljer vad som publiceras",
     limits:
       "Sökdata beror på anslutna tjänster. AI-omnämnanden är ögonblicksbilder. Vi garanterar ingen placering i sökresultat eller AI-svar.",
+    copyLabel: "Gratis textgranskning",
+    copyTitle: "Granska texten på startsidan",
     audit:
-      "Den kostnadsfria granskningen är tillfälligt otillgänglig. Du kan fortfarande starta ett projekt eller läsa guiden nedan.",
+      "Granska texten som dina besökare ser. Automatisk granskning via webbadress är tillfälligt avstängd.",
     guide: "Läs guiden om lokal SEO (på engelska)",
     home: "Startsida",
     answer: "Exempel på utkast",
@@ -129,8 +134,10 @@ export const siteIntro: Record<OnboardingLanguage, Copy> = {
     ownership: "Du vælger, hvad der udgives",
     limits:
       "Søgedata afhænger af tilsluttede tjenester. Omtaler i AI er øjebliksbilleder. Vi garanterer ingen placering i søgeresultater eller AI-svar.",
+    copyLabel: "Gratis teksttjek",
+    copyTitle: "Tjek teksten på din forside",
     audit:
-      "Den gratis analyse er midlertidigt utilgængelig. Du kan stadig starte et projekt eller læse guiden nedenfor.",
+      "Tjek den tekst, dine besøgende ser. Automatisk scanning af webadresser er midlertidigt utilgængelig.",
     guide: "Læs guiden om lokal SEO (på engelsk)",
     home: "Forside",
     answer: "Eksempel på udkast",

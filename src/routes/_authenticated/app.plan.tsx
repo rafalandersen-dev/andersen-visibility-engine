@@ -1,3 +1,4 @@
+import { copyTask } from "@/lib/homepage-task";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
 import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
 import { isAuditOpportunity, savedAuditAction } from "@/lib/public-audit-handoff";
@@ -112,6 +113,7 @@ import { contentCover } from "@/lib/growth-work";
 import { toast } from "sonner";
 
 const searchSchema = z.object({
+  copyFix: z.string().optional().catch(undefined),
   view: z.enum(["discover", "list", "board", "calendar"]).optional().catch("list"),
   scale: z.enum(["day", "week", "month"]).optional().catch("week"),
   selected: z.string().optional(),
@@ -777,6 +779,8 @@ function PlanPage() {
     >
       {view === "discover" ? (
         <DiscoverView
+          key={project?.id}
+          copySuggestion={copyTask(search.copyFix, locale)}
           project={project}
           suggestions={suggestions}
           onOpenPlan={() => setView("list")}
@@ -1092,11 +1096,13 @@ function ScheduleDropDialog({
 
 /** Exported for the static accessibility test and the local harness; the route renders it unchanged. */
 export function DiscoverView({
+  copySuggestion,
   project,
   suggestions,
   onOpenPlan,
 }: {
   project?: Project;
+  copySuggestion?: { title: string; reason: string };
   suggestions: DiscoverySuggestion[];
   onOpenPlan: () => void;
 }) {
@@ -1159,8 +1165,11 @@ export function DiscoverView({
     scope: project?.id ?? null,
   });
   const savePending = saveStatus.kind === "pending";
-  const [title, setTitle] = useState("");
-  const [reason, setReason] = useState("");
+  const [title, setTitle] = useState(copySuggestion?.title ?? "");
+  const [reason, setReason] = useState(copySuggestion?.reason ?? "");
+  const [savingTask, setSavingTask] = useState(false);
+  const pendingTask = useRef<string | null>(null);
+  const manualLock = useRef(false);
   const [intent, setIntent] = useState<Opportunity["searchIntent"]>("Informational");
   const [priority, setPriority] = useState<Opportunity["priority"]>("Medium");
 
@@ -1219,30 +1228,50 @@ export function DiscoverView({
   }
 
   async function createManual() {
-    if (!project || !title.trim()) return;
-    const created = addOpportunity({
-      projectId: project.id,
-      title: title.trim(),
-      summary: reason.trim() || undefined,
-      language: projectContentLanguage(project),
-      contentType: "Blog Article",
-      searchIntent: intent,
-      targetAudience: project.targetAudience || "Potential customers",
-      businessValue: reason.trim() || "Manually created business opportunity.",
-      recommendedCta: "Contact us",
-      priority,
-      creationMode: "manual",
-      primarySource: "manual",
-      source: "manual",
-      reasonDiscovered: reason.trim() || "Created manually by the project team.",
-      businessImpact: priority.toLowerCase() as "low" | "medium" | "high",
-    });
-    await saveWorkspaceNow();
-    setTitle("");
-    setReason("");
-    toast.success(t("planScreen.manual.added", { title: created.title, stage: ideaStage }), {
-      action: { label: t("planScreen.discovery.viewPlan"), onClick: onOpenPlan },
-    });
+    if (!project || !title.trim() || manualLock.current) return;
+    manualLock.current = true;
+    setSavingTask(true);
+    const origin = getWorkspaceSaveContext();
+    const current = () =>
+      mountedRef.current &&
+      scopeRef.current === project.id &&
+      getWorkspaceSaveContext().epoch === origin.epoch;
+    try {
+      if (!pendingTask.current) {
+        const created = addOpportunity({
+          projectId: project.id,
+          title: title.trim(),
+          summary: reason.trim() || undefined,
+          language: projectContentLanguage(project),
+          contentType: copySuggestion ? "Landing Page" : "Blog Article",
+          searchIntent: intent,
+          targetAudience: project.targetAudience || "Potential customers",
+          businessValue: reason.trim() || "Manually created business opportunity.",
+          recommendedCta: "Contact us",
+          priority,
+          creationMode: "manual",
+          primarySource: "manual",
+          source: "manual",
+          reasonDiscovered: reason.trim() || "Created manually by the project team.",
+          businessImpact: priority.toLowerCase() as "low" | "medium" | "high",
+        });
+        pendingTask.current = created.id;
+      }
+      await saveWorkspaceNow();
+      if (!current()) return;
+      pendingTask.current = null;
+      setTitle("");
+      setReason("");
+      toast.success(t("planScreen.manual.added", { title: title.trim(), stage: ideaStage }), {
+        action: { label: t("planScreen.discovery.viewPlan"), onClick: onOpenPlan },
+      });
+      if (copySuggestion) onOpenPlan();
+    } catch {
+      if (current()) toast.error(t("billingScreen.saveFailed"));
+    } finally {
+      manualLock.current = false;
+      if (mountedRef.current) setSavingTask(false);
+    }
   }
 
   return (
@@ -1303,57 +1332,73 @@ export function DiscoverView({
           </div>
         </section>
 
-        <section className="rounded-lg border border-[#e2e6eb] bg-[#ffffff]/75 p-5">
+        <section
+          className={
+            "rounded-lg border border-[#e2e6eb] bg-[#ffffff]/75 p-5" +
+            (copySuggestion ? " max-xl:order-first" : "")
+          }
+        >
           <h2 className="font-display text-xl">{t("planScreen.manual.title")}</h2>
-          <p className="mt-1 text-xs leading-5 text-[#697282]">
-            {t("planScreen.manual.help", { stage: ideaStage })}
-          </p>
-          <label className="mt-4 grid gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5f6872]">
-            {t("planScreen.manual.opportunityTitle")}
-            <input
-              id="manual-opportunity"
-              value={title}
-              onChange={(event) => setTitle(event.target.value)}
-              placeholder={t("planScreen.manual.placeholder")}
-              className="min-h-10 rounded-md border border-[#e2e6eb] bg-white/70 px-3 text-xs font-normal normal-case tracking-normal outline-none focus:border-[#076ee5]"
-            />
-          </label>
-          <label className="mt-3 grid gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5f6872]">
-            {t("planScreen.manual.reason")}
-            <textarea
-              value={reason}
-              onChange={(event) => setReason(event.target.value)}
-              rows={2}
-              className="resize-y rounded-md border border-[#e2e6eb] bg-white/70 px-3 py-2 text-xs font-normal normal-case tracking-normal outline-none focus:border-[#076ee5]"
-            />
-          </label>
-          <div className="mt-3 grid grid-cols-2 gap-2">
-            <select
-              value={intent}
-              onChange={(event) => setIntent(event.target.value as Opportunity["searchIntent"])}
-              className="h-9 rounded-md border border-[#e2e6eb] bg-white px-2 text-[11px]"
-            >
-              <option value="Informational">{t("planScreen.intent.Informational")}</option>
-              <option value="Commercial">{t("planScreen.intent.Commercial")}</option>
-              <option value="Transactional">{t("planScreen.intent.Transactional")}</option>
-              <option value="Navigational">{t("planScreen.intent.Navigational")}</option>
-            </select>
-            <select
-              value={priority}
-              onChange={(event) => setPriority(event.target.value as Opportunity["priority"])}
-              className="h-9 rounded-md border border-[#e2e6eb] bg-white px-2 text-[11px]"
-            >
-              <option value="High">{t("planScreen.priority.High")}</option>
-              <option value="Medium">{t("planScreen.priority.Medium")}</option>
-              <option value="Low">{t("planScreen.priority.Low")}</option>
-            </select>
-          </div>
+          {copySuggestion && project ? (
+            <p className="mt-1 break-words text-sm font-medium">{project.name}</p>
+          ) : null}
+          <fieldset disabled={savingTask || !!pendingTask.current} className="min-w-0">
+            <p className="mt-1 text-xs leading-5 text-[#697282]">
+              {t("planScreen.manual.help", { stage: ideaStage })}
+            </p>
+            <label className="mt-4 grid gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5f6872]">
+              {t("planScreen.manual.opportunityTitle")}
+              <input
+                id="manual-opportunity"
+                value={title}
+                onChange={(event) => setTitle(event.target.value)}
+                placeholder={t("planScreen.manual.placeholder")}
+                className="min-h-10 rounded-md border border-[#e2e6eb] bg-white/70 px-3 text-xs font-normal normal-case tracking-normal outline-none focus:border-[#076ee5]"
+              />
+            </label>
+            <label className="mt-3 grid gap-1.5 text-[10px] font-semibold uppercase tracking-[0.12em] text-[#5f6872]">
+              {t("planScreen.manual.reason")}
+              <textarea
+                value={reason}
+                onChange={(event) => setReason(event.target.value)}
+                rows={2}
+                className="resize-y rounded-md border border-[#e2e6eb] bg-white/70 px-3 py-2 text-xs font-normal normal-case tracking-normal outline-none focus:border-[#076ee5]"
+              />
+            </label>
+            <div className="mt-3 grid grid-cols-2 gap-2">
+              <select
+                value={intent}
+                onChange={(event) => setIntent(event.target.value as Opportunity["searchIntent"])}
+                className="h-9 rounded-md border border-[#e2e6eb] bg-white px-2 text-[11px]"
+              >
+                <option value="Informational">{t("planScreen.intent.Informational")}</option>
+                <option value="Commercial">{t("planScreen.intent.Commercial")}</option>
+                <option value="Transactional">{t("planScreen.intent.Transactional")}</option>
+                <option value="Navigational">{t("planScreen.intent.Navigational")}</option>
+              </select>
+              <select
+                value={priority}
+                onChange={(event) => setPriority(event.target.value as Opportunity["priority"])}
+                className="h-9 rounded-md border border-[#e2e6eb] bg-white px-2 text-[11px]"
+              >
+                <option value="High">{t("planScreen.priority.High")}</option>
+                <option value="Medium">{t("planScreen.priority.Medium")}</option>
+                <option value="Low">{t("planScreen.priority.Low")}</option>
+              </select>
+            </div>
+          </fieldset>
           <Button
             className="mt-4 w-full"
             onClick={createManual}
-            disabled={!title.trim() || !project}
+            disabled={savingTask || !title.trim() || !project}
           >
-            <Plus size={16} /> {t("planScreen.manual.add", { stage: ideaStage })}
+            {pendingTask.current ? (
+              t("common.retry")
+            ) : (
+              <>
+                <Plus size={16} /> {t("planScreen.manual.add", { stage: ideaStage })}
+              </>
+            )}
           </Button>
         </section>
       </div>
