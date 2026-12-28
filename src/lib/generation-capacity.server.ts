@@ -9,6 +9,7 @@ interface Query extends PromiseLike<Response> {
   select(columns: string): Query;
   eq(column: string, value: unknown): Query;
   limit(n: number): Query;
+  abortSignal?(signal: AbortSignal): { retry(on: false): PromiseLike<Response> };
 }
 export interface CapacityReader {
   from(table: string): Query;
@@ -38,23 +39,33 @@ export async function readGenerationCapacity(
   userId: string,
   now: Date,
   db: CapacityReader,
+  signal?: AbortSignal,
 ): Promise<GenerationCapacity> {
   const period = usagePeriod(now);
+  const read = (query: Query) => {
+    if (!signal) return query;
+    if (!query.abortSignal || signal.aborted) throw new Error("capacity_unavailable");
+    return query.abortSignal(signal).retry(false);
+  };
   try {
     const [entitlement, owner, usage] = await Promise.all([
-      db
-        .from("entitlements")
-        .select("plan_id,status,current_period_end")
-        .eq("user_id", userId)
-        .limit(2),
-      db.from("user_roles").select("role").eq("user_id", userId).eq("role", "owner").limit(2),
-      db
-        .from("ai_usage")
-        .select("used")
-        .eq("user_id", userId)
-        .eq("period", period)
-        .eq("bucket", "contentGeneration")
-        .limit(2),
+      read(
+        db
+          .from("entitlements")
+          .select("plan_id,status,current_period_end")
+          .eq("user_id", userId)
+          .limit(2),
+      ),
+      read(db.from("user_roles").select("role").eq("user_id", userId).eq("role", "owner").limit(2)),
+      read(
+        db
+          .from("ai_usage")
+          .select("used")
+          .eq("user_id", userId)
+          .eq("period", period)
+          .eq("bucket", "contentGeneration")
+          .limit(2),
+      ),
     ]);
     if (entitlement.error || owner.error || usage.error) throw new Error("capacity_unavailable");
     const plan = effectivePlanId(

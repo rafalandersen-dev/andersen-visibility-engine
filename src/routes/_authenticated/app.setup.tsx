@@ -6,6 +6,7 @@ import {
 } from "@/lib/content-languages";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
+import { ScheduleForecast } from "@/components/ScheduleForecast";
 import { WeeklyPreparationPanel } from "@/components/WeeklyPreparationPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -89,6 +90,7 @@ function ProjectSetup() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [form, setForm] = useState<Project>(active ?? blankProject());
+  const [forecastRevision, setForecastRevision] = useState(0);
   const [creating, setCreating] = useState(Boolean(search.new) || !active);
   const contentLanguage = projectContentLanguage(form);
 
@@ -557,6 +559,13 @@ function ProjectSetup() {
                     <div className="md:col-span-2 text-xs text-muted-foreground">
                       {t("autoSched.modeHint")}
                     </div>
+                    {(creating || (active && form.id === active.id)) && (
+                      <ScheduleForecast
+                        projectId={creating ? null : form.id}
+                        config={cfg}
+                        revision={forecastRevision}
+                      />
+                    )}
                   </>
                 ) : null}
               </>
@@ -565,7 +574,11 @@ function ProjectSetup() {
         </Section>
 
         {!creating && active ? (
-          <WeeklyPreparationPanel key={`weekly:${active.id}`} project={active} />
+          <WeeklyPreparationPanel
+            key={`weekly:${active.id}`}
+            project={active}
+            onControlChange={() => setForecastRevision((n) => n + 1)}
+          />
         ) : null}
 
         {!creating && active ? (
