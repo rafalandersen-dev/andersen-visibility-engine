@@ -1,5 +1,6 @@
+import { sameQuestionLanguage } from "./panel-language";
 import { z } from "zod";
-import type { AnswerEvidence } from "./answer-evidence";
+import type { AnswerEvidence, EvidencePrompt } from "./answer-evidence";
 import { evidenceUrl } from "./answer-evidence";
 import {
   discoveryScheduleDeviations,
@@ -9,6 +10,8 @@ import {
 } from "./citation-panel";
 import {
   canonicalUuid,
+  manualCaptureDocument,
+  MAX_CAPTURE_DOCUMENT_BYTES,
   parseManualCaptureInput,
   type CitationReport,
   type ErasedSlot,
@@ -92,6 +95,8 @@ export type SlotChoice = {
   questionLanguage: string;
   promptId: string;
   promptRevision: number;
+  /** Current immutable snapshot for local size checks. Never sent as part of the capture. */
+  prompt: EvidencePrompt | null;
   /** The approved intended instant for this round, verbatim from the stored schedule. */
   intendedSlotAt: string;
   state: SlotState;
@@ -114,7 +119,7 @@ const slotKey = (panelId: string, version: number, questionId: string, round: nu
 export function manualCaptureChoices(input: {
   panels: readonly PanelProtocol[];
   reports: readonly Pick<CitationReport, "panelId" | "panelVersion" | "coverageComplete">[];
-  prompts: readonly { id: string; revision: number }[];
+  prompts: readonly EvidencePrompt[];
   /** True only while the scoped protocol, coverage and prompt reads are all currently successful. */
   readsCurrent: boolean;
   captures: readonly Pick<ResolvedCapture, "panelId" | "panelVersion" | "slot" | "brandRunId">[];
@@ -141,8 +146,12 @@ export function manualCaptureChoices(input: {
   );
   const promptKey = (id: string, revision: unknown) =>
     Number.isInteger(revision) ? `${canonicalUuid(id)}:${revision as number}` : null;
-  const prompts = new Set(input.prompts.map((p) => promptKey(p.id, p.revision)));
-  prompts.delete(null);
+  const prompts = new Map<string, EvidencePrompt | null>();
+  for (const prompt of input.prompts) {
+    const key = promptKey(prompt.id, prompt.revision);
+    // A duplicated library entry cannot identify a unique source document.
+    if (key !== null) prompts.set(key, prompts.has(key) ? null : prompt);
+  }
   return input.panels
     .filter(
       (p) =>
@@ -166,9 +175,17 @@ export function manualCaptureChoices(input: {
           const key = slotKey(panel.panelId, panel.version, q.id, round);
           const due = (supportedInstantMs(intendedSlotAt) ?? Infinity) <= input.nowMs;
           const known = complete.has(`${canonicalUuid(panel.panelId)}:${panel.version}`);
+          const binding = promptKey(q.promptId, q.promptRevision);
+          const source = binding === null ? null : prompts.get(binding);
+          const prompt =
+            source &&
+            source.data.prompt === q.text &&
+            sameQuestionLanguage(source.data.language, q.language)
+              ? source
+              : null;
           const state: SlotState = !input.readsCurrent
             ? "readsUnavailable"
-            : !prompts.has(promptKey(q.promptId, q.promptRevision))
+            : !prompt
               ? "promptMissing"
               : occupied.has(key)
                 ? "occupied"
@@ -187,6 +204,7 @@ export function manualCaptureChoices(input: {
             questionLanguage: q.language,
             promptId: q.promptId,
             promptRevision: q.promptRevision,
+            prompt,
             intendedSlotAt,
             state,
           };
@@ -346,6 +364,8 @@ export type ManualCaptureIssue =
   | "sourceUrl"
   | "capacity"
   | "deviationNotes"
+  | "answerTooLarge"
+  | "documentTooLarge"
   /** A bounded text field is longer than the stored schema accepts (never cut). */
   | `tooLong:${BoundedField}`
   /** The stored schema refused this field's value for another reason. */
@@ -462,6 +482,7 @@ export function issueStep(issue: ManualCaptureIssue): 1 | 2 | 3 {
     case "failureNotAllowed":
     case "rawAnswer":
     case "citations":
+    case "answerTooLarge":
       return 2;
     default:
       return 3;
@@ -529,7 +550,16 @@ export function buildManualCapture(input: {
   if (/\p{Cc}/u.test(form.accountTier.trim())) issues.push("invalid:accountTier");
   const notes = lines(form.deviationNotes);
   if (notes.length > 20 || notes.some((n) => n.length > 500)) issues.push("deviationNotes");
+  // This subset alone may already be too large at step 2. The exact document
+  // check below also catches smaller answers with substantial context or analysis.
+  if (
+    !issues.some((issue) => issueStep(issue) === 2) &&
+    new TextEncoder().encode(JSON.stringify({ rawAnswer: form.rawAnswer, citations })).length >
+      MAX_CAPTURE_DOCUMENT_BYTES
+  )
+    issues.push("answerTooLarge");
   if (issues.length) return { ok: false, issues };
+  if (!slot.prompt) return { ok: false, issues: ["promptMissing"] };
 
   const modelVersion = orNull(form.modelLabel);
   const payload = {
@@ -602,6 +632,8 @@ export function buildManualCapture(input: {
   };
   try {
     const parsed = parseManualCaptureInput(payload);
+    if (!manualCaptureDocument(parsed.input, slot.prompt))
+      return { ok: false, issues: ["documentTooLarge"] };
     // Compare the reported instant, never the day the owner entered it. Use the same
     // Stockholm weekly boundaries as the saved evidence, including the final round.
     const outsideWeek = discoveryScheduleDeviations(version.panel, parsed.captureContext).includes(

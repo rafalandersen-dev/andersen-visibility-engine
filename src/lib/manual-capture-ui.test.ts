@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import { buildPanelDraft, emptyPanelDraftForm } from "./citation-panel-ui";
 import { protocolDeviations, type CaptureContext, type PanelProtocol } from "./citation-panel";
 import { manualCaptureCopy } from "@/i18n/manual-capture";
+import { analyzeAnswer } from "./answer-evidence";
+import { importManualCapture } from "./citation-protocol.server";
 import {
   citationReports,
   panelVersionKey,
@@ -36,6 +38,22 @@ const prompts = Array.from({ length: 10 }, (_, i) => ({
   revision: 1,
   text: `FIXTURE Who services heat pumps in Oslo? (#${i + 1})`,
   language: "en",
+}));
+const promptRows = prompts.map(({ id, revision, text, language }) => ({
+  id,
+  revision,
+  createdAt: "2026-08-01T00:00:00Z",
+  data: {
+    prompt: text,
+    intent: "discovery",
+    source: "manual" as const,
+    market: "NO",
+    language,
+    brand: "Nordlys",
+    websiteUrl: "https://nordlys.example.com",
+    competitorUrls: [],
+    active: true,
+  },
 }));
 /** Weekly slots at 10:00 Stockholm from 7 September 2026 (CEST: 08:00Z): rounds on 7, 14, 21 and 28 Sept. */
 function panel(version: number, over: Partial<PanelProtocol> = {}): PanelProtocol {
@@ -78,7 +96,7 @@ const choicesFor = (
       panelVersion: p.version,
       coverageComplete: true,
     })),
-    prompts,
+    prompts: promptRows,
     readsCurrent: true,
     captures: [],
     erasedSlots: [],
@@ -262,7 +280,7 @@ describe("authoritative eligibility for a NEW original", () => {
   });
 
   it("requires the question's exact prompt id and integer revision in the current scoped prompt set", () => {
-    const without = (i: number) => prompts.filter((_, n) => n !== i);
+    const without = (i: number) => promptRows.filter((_, n) => n !== i);
     // Deleted prompt.
     let [v] = choicesFor([panel(1)], { prompts: without(1) });
     expect(states(v, "NO-D02")).toEqual([
@@ -273,21 +291,39 @@ describe("authoritative eligibility for a NEW original", () => {
     ]);
     expect(states(v, "NO-D01")).toEqual(["available", "available", "available", "notDue"]);
     // Only a newer revision is current: the approved revision 1 is no longer there.
-    [v] = choicesFor([panel(1)], { prompts: [...without(0), { ...prompts[0], revision: 2 }] });
+    [v] = choicesFor([panel(1)], { prompts: [...without(0), { ...promptRows[0], revision: 2 }] });
     expect(states(v, "NO-D01")[0]).toBe("promptMissing");
     // A non-integer spelling of the revision is not the integer revision.
     [v] = choicesFor([panel(1)], {
-      prompts: [...without(0), { id: prompts[0].id, revision: "1" as unknown as number }],
+      prompts: [
+        ...without(0),
+        { ...promptRows[0], id: prompts[0].id, revision: "1" as unknown as number },
+      ],
     });
     expect(states(v, "NO-D01")[0]).toBe("promptMissing");
     // Another project's prompt (a different id) is not this question's prompt.
     [v] = choicesFor([panel(1)], {
-      prompts: [...without(0), { id: "c0c0c0c0-0000-4000-8000-0000000000ff", revision: 1 }],
+      prompts: [
+        ...without(0),
+        { ...promptRows[0], id: "c0c0c0c0-0000-4000-8000-0000000000ff", revision: 1 },
+      ],
     });
     expect(states(v, "NO-D01")[0]).toBe("promptMissing");
+    for (const sources of [
+      [...promptRows, promptRows[0]],
+      [...without(0), { ...promptRows[0], data: { ...promptRows[0].data, language: "sv" } }],
+      [
+        ...without(0),
+        { ...promptRows[0], data: { ...promptRows[0].data, prompt: "Unrelated text" } },
+      ],
+    ]) {
+      [v] = choicesFor([panel(1)], { prompts: sources });
+      expect(states(v, "NO-D01")[0]).toBe("promptMissing");
+      expect(states(v, "NO-D02")[0]).toBe("available");
+    }
     // A UUID case variant is the same prompt.
     [v] = choicesFor([panel(1)], {
-      prompts: [...without(0), { id: prompts[0].id.toUpperCase(), revision: 1 }],
+      prompts: [...without(0), { ...promptRows[0], id: prompts[0].id.toUpperCase(), revision: 1 }],
     });
     expect(states(v, "NO-D01")).toEqual(["available", "available", "available", "notDue"]);
   });
@@ -307,7 +343,7 @@ describe("authoritative eligibility for a NEW original", () => {
     };
     expect(reason({ readsCurrent: false })).toEqual(["readsUnavailable"]);
     expect(reason({ reports: [] })).toEqual(["occupancyUnknown"]);
-    expect(reason({ prompts: prompts.slice(1) })).toEqual(["promptMissing"]);
+    expect(reason({ prompts: promptRows.slice(1) })).toEqual(["promptMissing"]);
     for (const i of [
       "readsUnavailable",
       "promptMissing",
@@ -369,6 +405,65 @@ describe("R2: first-send capacity, status recovery, field limits and truthful la
     return out.ok ? [] : out.issues;
   };
   const pick = { key: `${PANEL}:1`, questionId: "NO-D01", round: 2 };
+
+  it("catches oversized UTF-8 and JSON-escaped answers at the answer step", () => {
+    for (const rawAnswer of ["å".repeat(45000), '"'.repeat(45000), "界".repeat(30000)]) {
+      const out = buildManualCapture({
+        version: v(),
+        slot: slot2(),
+        form: { ...emptyManualCaptureForm(), affirmQuestion: true, status: "complete", rawAnswer },
+        answerCount: 0,
+        nowMs: NOW,
+      });
+      if (out.ok) throw Error("fixture");
+      expect(out.issues.filter((i) => issueStep(i) <= 2)).toEqual(["answerTooLarge"]);
+    }
+    expect(issuesOf({ rawAnswer: "å".repeat(45000) })).toEqual(["answerTooLarge"]);
+  });
+
+  it("matches the server's 90,000-byte limit including the exact saved prompt and analysis", async () => {
+    const base = build({ rawAnswer: "x" });
+    if (!base.ok) throw Error("fixture");
+    const input = base.frozen;
+    const prompt = promptRows[0];
+    const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+    const extra = 90000 - bytes({ input, prompt, analysis: analyzeAnswer(input, prompt) });
+    const rawAnswer = "x" + "å".repeat(Math.floor(extra / 2)) + "a".repeat(extra % 2);
+    const atLimit = build({ rawAnswer });
+    if (!atLimit.ok) throw Error(atLimit.issues.join(","));
+    expect(atLimit.frozen.rawAnswer).toBe(rawAnswer);
+    expect(atLimit.frozen).not.toHaveProperty("prompt");
+    expect(Object.isFrozen(prompt)).toBe(false);
+    expect(issuesOf({ rawAnswer: rawAnswer + "x" })).toEqual(["documentTooLarge"]);
+    expect(issuesOf({ rawAnswer, missingReason: "optional note" })).toEqual(["documentTooLarge"]);
+    expect(issueStep("documentTooLarge")).toBe(3);
+
+    // Same typed input, but a different immutable snapshot changes the byte count.
+    const larger = { ...prompt, data: { ...prompt.data, market: "NO — Oslo" } };
+    const [version] = choicesFor([panel(1)], { prompts: [larger, ...promptRows.slice(1)] });
+    const slot = version.slots.find((s) => s.questionId === "NO-D01" && s.round === 2)!;
+    expect(
+      buildManualCapture({ version, slot, form: form({ rawAnswer }), answerCount: 0, nowMs: NOW }),
+    ).toEqual({ ok: false, issues: ["documentTooLarge"] });
+
+    const writes: unknown[] = [];
+    const rpc = async (name: string, args: Record<string, unknown>) => {
+      if (name === "read_ai_answer_evidence")
+        return { data: { prompts: promptRows, answers: [] }, error: null };
+      if (name !== "save_citation_capture") throw Error("unexpected call");
+      writes.push(args.p_document);
+      return { data: "5a5a5a5a-0000-4000-8000-000000000009", error: null };
+    };
+    const scope = { ownerId: OWNER, projectId: "fixture" };
+    await importManualCapture(scope, atLimit.frozen, rpc);
+    expect(bytes(writes[0])).toBe(90000);
+    for (const answer of [rawAnswer + "x", "å".repeat(45000)]) {
+      await expect(
+        importManualCapture(scope, { ...input, rawAnswer: answer }, rpc),
+      ).rejects.toThrow("answer_evidence_too_large");
+    }
+    expect(writes).toHaveLength(1);
+  });
 
   it("rechecks the current answer count before a NEW first send; reviewed at 99, blocked at 100", () => {
     expect(build({}, 99).ok).toBe(true); // reviewed with 99 stored records

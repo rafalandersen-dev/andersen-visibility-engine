@@ -255,16 +255,10 @@ function stockholmOffsetMs(instantMs: number): number {
     instantMs
   );
 }
-/** The instant exactly one Stockholm WALL-CLOCK week later (same local time to the millisecond, seven
- * local days later), DST-correct — so the LAST round's window uses the same weekly cadence as the
- * explicit inter-round gaps even across a spring/autumn transition (a fixed 168h would be an hour off),
- * and a fractional-second slot's window is neither shifted nor lost. Resolves the target local wall clock
- * to an instant by subtracting the offset and refining once for any DST change in that week. */
-function stockholmWeekLater(iso: string): number | null {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms)) return null;
+/** Wall-clock components one local week later, encoded as UTC for arithmetic only. */
+function stockholmWeekTarget(ms: number): number {
   const p = stockholmParts(ms);
-  const targetLocalAsUTC = Date.UTC(
+  return Date.UTC(
     p.year,
     p.month - 1,
     p.day + 7,
@@ -273,6 +267,33 @@ function stockholmWeekLater(iso: string): number | null {
     p.second,
     p.fractionalSecond ?? 0,
   );
+}
+
+/** For NEW schedules and lock attempts only. After discoveryScheduleValid, the last window
+ * also needs an unambiguous end, one Stockholm week after the final slot. A clock change
+ * can skip or repeat that time even when every explicit round exists exactly once.
+ * Never use this admission check to reclassify a stored observation. */
+export function discoveryFinalBoundaryIssue(
+  panel: Pick<PanelProtocol, "kind" | "rounds" | "schedule">,
+): "nonexistent" | "ambiguous" | null {
+  if (panel.kind !== "discovery") return null;
+  const last = panel.schedule?.slots.find((slot) => slot.round === panel.rounds);
+  const ms = last ? supportedInstantMs(last.intendedAt) : null;
+  if (ms === null) return null;
+  const target = stockholmWeekTarget(ms);
+  // Try the offsets on both sides of any Stockholm clock change. Count only
+  // candidates that round-trip to the target wall time, including milliseconds.
+  const offsets = new Set([-12, 12].map((h) => stockholmOffsetMs(target + h * 3600000)));
+  const matches = [...offsets].filter((offset) => stockholmOffsetMs(target - offset) === offset);
+  return matches.length === 0 ? "nonexistent" : matches.length > 1 ? "ambiguous" : null;
+}
+
+/** Preserve the original read-side rule for already approved windows. For a unique target
+ * wall time the second offset accounts for any clock change during the week. */
+function stockholmWeekLater(iso: string): number | null {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return null;
+  const targetLocalAsUTC = stockholmWeekTarget(ms);
   let guess = targetLocalAsUTC - stockholmOffsetMs(ms);
   guess = targetLocalAsUTC - stockholmOffsetMs(guess);
   return guess;

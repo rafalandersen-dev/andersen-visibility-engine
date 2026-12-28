@@ -122,11 +122,22 @@ describe("panel question editor", () => {
   const renderChoices = (questionKeys: string[], library: PromptChoice[] = prompts) =>
     renderToStaticMarkup(
       createElement(PanelQuestionFields, {
-        bindings: resolvePanelQuestions({ kind: "discovery", questionKeys }, library),
+        bindings: resolvePanelQuestions(
+          { kind: "discovery", questionKeys, questionLanguage: "en" },
+          library,
+        ),
         busy: false,
         onChange: vi.fn(),
       }),
     );
+  it("points out the specific question in a different language", () => {
+    const html = renderChoices(
+      keys,
+      prompts.map((p, i) => (i === 4 ? { ...p, language: "sv-SE" } : p)),
+    );
+    expect(html.match(/data-panel-binding-issue="language"/g)).toHaveLength(1);
+    expect(html).toContain(panelQuestionCopy.en.language);
+  });
   it("shows a missing fifth revision in place, never the first prompt as a substitute", () => {
     const html = renderChoices(
       keys,

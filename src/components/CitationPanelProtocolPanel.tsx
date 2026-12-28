@@ -1,7 +1,9 @@
+import { panelBindingIssue } from "@/lib/panel-language";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppLanguage, useT } from "@/i18n";
 import { discoveryLockCopy } from "@/i18n/discovery-lock";
+import { studyGuardCopy } from "@/i18n/study-guards";
 import { Button } from "./ui/button";
 import { ManualCaptureEntry } from "./ManualCaptureEntry";
 import { readAnswerEvidenceFn } from "@/lib/answer-evidence.functions";
@@ -24,7 +26,7 @@ import {
   panelCoverageEntries,
   panelHeads,
   resolvePanelQuestions,
-  stockholmLocalLabel,
+  stockholmSlotLabel,
   weeklyStockholmSlotsResult,
   type PanelDraftForm,
   type PromptChoice,
@@ -156,10 +158,7 @@ export function PanelDetailView({ panel }: { panel: PanelProtocol }) {
           {row(t("citationAuthoring.panels.detail.timezone"), panel.schedule.timezone)}
           {row(t("citationAuthoring.panels.detail.rounds"), String(panel.rounds))}
           {panel.schedule.slots.map((s) =>
-            row(
-              `${s.round}`,
-              `${stockholmLocalLabel(s.intendedAt)} (${panel.schedule!.timezone}) · ${s.intendedAt}`,
-            ),
+            row(`${s.round}`, `${stockholmSlotLabel(s.intendedAt)} · ${s.intendedAt}`),
           )}
         </dl>
       ) : (
@@ -292,7 +291,9 @@ export function CitationPanelProtocolPanel({
 }) {
   const t = useT();
   const qc = useQueryClient();
-  const guidance = discoveryLockCopy[useAppLanguage()];
+  const locale = useAppLanguage();
+  const guidance = discoveryLockCopy[locale];
+  const boundaryMessage = studyGuardCopy[locale].finalBoundary;
   const scope = { projectId, expectedOwnerId: ownerId };
   const reviewHeadingId = useId();
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -333,6 +334,10 @@ export function CitationPanelProtocolPanel({
       })),
     [evidence.data],
   );
+  const bindingCopy = usePanelQuestionCopy();
+  const waitingForPrompts = !evidence.data || evidence.isFetching || evidence.isError;
+  const storedIssue = (p: PanelProtocol) =>
+    waitingForPrompts ? null : panelBindingIssue(p, prompts);
   // Draft form and lock candidate are bound to the owner+project identity they were started in: after the
   // AppShell project picker swaps the active project in place, a previous project's draft is neither shown nor
   // saved/locked under the new one.
@@ -409,7 +414,7 @@ export function CitationPanelProtocolPanel({
     if (!editing || !canSave) return;
     const built = buildPanelDraft(editing.form, editing.panelId, editing.expected, prompts);
     if (!built.ok) {
-      setIssues(built.issues);
+      setIssues(built.issues.map((issue) => (issue === "finalBoundary" ? boundaryMessage : issue)));
       return;
     }
     setBusy(true);
@@ -442,7 +447,15 @@ export function CitationPanelProtocolPanel({
     }
   }
   async function lock() {
-    if (!lockCandidate || busy || protocol.isFetching || protocol.isError) return;
+    if (
+      !lockCandidate ||
+      busy ||
+      protocol.isFetching ||
+      protocol.isError ||
+      waitingForPrompts ||
+      storedIssue(lockCandidate)
+    )
+      return;
     if (lockIssues(lockCandidate, Date.now()).length) {
       setLockCandidate(null);
       return;
@@ -515,6 +528,7 @@ export function CitationPanelProtocolPanel({
             <ul className="space-y-2">
               {heads.map((p) => {
                 const draft = p.status === "draft";
+                const problem = draft && !blocked(p) ? storedIssue(p) : null;
                 const why = draft && !blocked(p) ? lockIssues(p, Date.now()) : [];
                 return (
                   <li
@@ -572,7 +586,13 @@ export function CitationPanelProtocolPanel({
                           ) : (
                             <Button
                               size="sm"
-                              disabled={busy || protocol.isFetching || why.length > 0}
+                              disabled={
+                                busy ||
+                                protocol.isFetching ||
+                                waitingForPrompts ||
+                                !!problem ||
+                                why.length > 0
+                              }
                               onClick={() => setLockCandidate(p)}
                             >
                               {t("citationAuthoring.panels.reviewLock")}
@@ -586,12 +606,21 @@ export function CitationPanelProtocolPanel({
                         <PanelDetailView panel={p} />
                       </div>
                     ) : null}
+                    {problem && (
+                      <p role="alert" className="mt-2 text-sm text-destructive">
+                        {bindingCopy[problem]}
+                      </p>
+                    )}
                     {why.length ? (
                       <div className="mt-2 text-xs text-amber-600">
                         {t("citationAuthoring.panels.lockIssues")}
                         <ul className="list-disc pl-4">
                           {why.map((w) => (
-                            <li key={w}>{t(`citationAuthoring.lockIssue.${w}`)}</li>
+                            <li key={w}>
+                              {w === "finalBoundary"
+                                ? boundaryMessage
+                                : t(`citationAuthoring.lockIssue.${w}`)}
+                            </li>
                           ))}
                         </ul>
                       </div>
@@ -628,7 +657,11 @@ export function CitationPanelProtocolPanel({
                 <Button
                   size="sm"
                   disabled={
-                    busy || protocol.isFetching || lockIssues(lockCandidate, Date.now()).length > 0
+                    busy ||
+                    protocol.isFetching ||
+                    waitingForPrompts ||
+                    !!storedIssue(lockCandidate) ||
+                    lockIssues(lockCandidate, Date.now()).length > 0
                   }
                   onClick={lock}
                 >
@@ -927,14 +960,20 @@ export function CitationPanelProtocolPanel({
                         <ul>
                           {r.slots.map((s) => (
                             <li key={s.round}>
-                              {s.round}: {stockholmLocalLabel(s.intendedAt)} ·{" "}
+                              {s.round}: {stockholmSlotLabel(s.intendedAt)} ·{" "}
                               {s.intendedAt.slice(0, 16).replace("T", " ")} UTC
                             </li>
                           ))}
                         </ul>
                       ) : (
                         <p className="text-amber-600" role="status">
-                          {r.round}: {t(`citationAuthoring.panels.slotIssue.${r.reason}`)}
+                          {r.reason === "finalBoundary" ? (
+                            boundaryMessage
+                          ) : (
+                            <>
+                              {r.round}: {t(`citationAuthoring.panels.slotIssue.${r.reason}`)}
+                            </>
+                          )}
                         </p>
                       );
                     })()}

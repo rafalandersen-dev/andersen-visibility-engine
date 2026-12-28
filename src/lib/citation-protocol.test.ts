@@ -1615,9 +1615,90 @@ describe("citation protocol server, no provider or URL calls", () => {
     );
     expect(rpc).not.toHaveBeenCalled();
   });
+  const savedQuestions = discoveryQuestions.map((q) => ({
+    ...promptRow,
+    id: q.promptId,
+    data: { ...promptRow.data, prompt: q.text },
+  }));
+  const bindingDraft = discoveryPanel({ version: 1, status: "draft", approval: null });
+  const approvalRead = () =>
+    vi
+      .fn()
+      .mockResolvedValueOnce({
+        data: { answers: [], panels: [bindingDraft], brandRuns: [] },
+        error: null,
+      })
+      .mockResolvedValueOnce({ data: { answers: [], prompts: savedQuestions }, error: null });
+
+  it.each(["wrong language", "different region", "missing", "duplicate", "text drift"])(
+    "protects new and stored drafts from %s before an irreversible lock",
+    async (reason) => {
+      const prompts = structuredClone(savedQuestions);
+      if (reason === "missing") prompts.splice(3, 1);
+      else if (reason === "duplicate") prompts.push(prompts[3]);
+      else if (reason === "text drift") prompts[3].data.prompt += " changed";
+      else prompts[3].data.language = reason === "wrong language" ? "en" : "sv-FI";
+      const rpc = vi.fn().mockImplementation(async (name: string) => ({
+        data:
+          name === "read_citation_protocol"
+            ? { answers: [], panels: [bindingDraft], brandRuns: [] }
+            : { answers: [], prompts },
+        error: null,
+      }));
+      await expect(saveCitationPanelDraft(scope, uuid(1), 0, bindingDraft, rpc)).rejects.toThrow(
+        "citation_panel_prompt_",
+      );
+      await expect(lockCitationPanel(scope, uuid(1), 1, rpc)).rejects.toThrow(
+        "citation_panel_prompt_",
+      );
+      expect(rpc.mock.calls.map((args) => args[0])).toEqual([
+        "read_ai_answer_evidence",
+        "read_citation_protocol",
+        "read_ai_answer_evidence",
+      ]);
+      for (const args of rpc.mock.calls) expect(args[1]).toEqual({ p_user: owner, p_project: "p" });
+    },
+  );
+  it.each(["2027-02-28T01:30:00Z", "2027-10-03T00:30:00Z"])(
+    "refuses an ambiguous final weekly boundary before locking the stored draft from %s",
+    async (first) => {
+      const slots = [1, 2, 3, 4].map((round) => ({
+        round,
+        intendedAt: new Date(Date.parse(first) + (round - 1) * 604800000).toISOString(),
+      }));
+      const rpc = vi.fn().mockResolvedValue({
+        data: {
+          answers: [],
+          panels: [{ ...bindingDraft, schedule: { timezone: "Europe/Stockholm", slots } }],
+          brandRuns: [],
+        },
+        error: null,
+      });
+      await expect(lockCitationPanel(scope, uuid(1), 1, rpc)).rejects.toThrow(
+        "citation_panel_schedule_invalid",
+      );
+      expect(rpc.mock.calls.map((args) => args[0])).toEqual(["read_citation_protocol"]);
+    },
+  );
+  it("refuses to lock when the selected version was replaced or the read failed", async () => {
+    for (const response of [
+      {
+        data: { answers: [], panels: [{ ...bindingDraft, version: 2 }], brandRuns: [] },
+        error: null,
+      },
+      { data: null, error: "unavailable" },
+    ]) {
+      const rpc = vi.fn().mockResolvedValue(response);
+      await expect(lockCitationPanel(scope, uuid(1), 1, rpc)).rejects.toThrow();
+      expect(rpc.mock.calls.map((args) => args[0])).toEqual(["read_citation_protocol"]);
+    }
+  });
   it("saves a draft and passes the exact document to the RPC", async () => {
     const draft = discoveryPanel({ version: 1, status: "draft", approval: null });
-    const rpc = vi.fn().mockResolvedValue({ data: draft, error: null });
+    const rpc = vi
+      .fn()
+      .mockResolvedValueOnce({ data: { answers: [], prompts: savedQuestions }, error: null })
+      .mockResolvedValue({ data: draft, error: null });
     await saveCitationPanelDraft(scope, uuid(1), 0, draft, rpc);
     expect(rpc).toHaveBeenCalledWith("save_citation_panel_draft", {
       p_user: owner,
@@ -1628,7 +1709,7 @@ describe("citation protocol server, no provider or URL calls", () => {
     });
   });
   it("locks a panel and confirms the server-derived owner approval", async () => {
-    const rpc = vi.fn().mockResolvedValue({ data: discoveryPanel(), error: null });
+    const rpc = approvalRead().mockResolvedValue({ data: discoveryPanel(), error: null });
     const locked = await lockCitationPanel(scope, uuid(1), 1, rpc);
     expect(locked.approval?.approvedBy).toBe(owner);
     await expect(
@@ -1636,7 +1717,7 @@ describe("citation protocol server, no provider or URL calls", () => {
         scope,
         uuid(1),
         1,
-        vi.fn().mockResolvedValue({
+        approvalRead().mockResolvedValue({
           data: discoveryPanel({
             approval: { approvedBy: other, approvedAt: "2026-09-01T00:00:00Z" },
           }),
@@ -1649,7 +1730,7 @@ describe("citation protocol server, no provider or URL calls", () => {
     // Server-minted approvedBy is canonical lowercase; the caller's ownerId here is UPPERCASE — one uuid.
     const ownerLower = "0000abcd-0000-4000-8000-0000000000f1";
     const upperScope = { ownerId: ownerLower.toUpperCase(), projectId: "p" };
-    const rpc = vi.fn().mockResolvedValue({
+    const rpc = approvalRead().mockResolvedValue({
       data: discoveryPanel({
         approval: { approvedBy: ownerLower, approvedAt: "2026-09-01T00:00:00Z" },
       }),
@@ -1664,7 +1745,7 @@ describe("citation protocol server, no provider or URL calls", () => {
         upperScope,
         uuid(1),
         1,
-        vi.fn().mockResolvedValue({
+        approvalRead().mockResolvedValue({
           data: discoveryPanel({
             approval: { approvedBy: other, approvedAt: "2026-09-01T00:00:00Z" },
           }),

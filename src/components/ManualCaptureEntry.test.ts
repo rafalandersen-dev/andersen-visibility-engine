@@ -48,7 +48,11 @@ vi.mock("@/lib/store", () => ({
 }));
 vi.mock("@tanstack/react-query", () => ({ useQueryClient: () => ({}) }));
 vi.mock("@tanstack/react-router", () => ({ useBlocker: () => ({ status: "idle" }) }));
-vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useAppLanguage: () => "en" }));
+vi.mock("@/i18n", () => ({
+  useT: () => (key: string, vars?: { date?: string; at?: string }) =>
+    vars?.date || vars?.at ? key + " " + (vars.date ?? vars.at) : key,
+  useAppLanguage: () => "en",
+}));
 vi.mock("@/lib/citation-protocol.functions", () => ({ importManualCaptureFn: h.send }));
 
 const prompts = Array.from({ length: 10 }, (_, i) => ({
@@ -56,6 +60,22 @@ const prompts = Array.from({ length: 10 }, (_, i) => ({
   revision: 1,
   text: `Synthetic question ${i}?`,
   language: "en",
+}));
+const promptRows = prompts.map(({ id, revision, text, language }) => ({
+  id,
+  revision,
+  createdAt: "2026-08-01T00:00:00Z",
+  data: {
+    prompt: text,
+    intent: "discovery",
+    source: "manual" as const,
+    market: "NO",
+    language,
+    brand: "Nordlys",
+    websiteUrl: "https://nordlys.example.com",
+    competitorUrls: [],
+    active: true,
+  },
 }));
 const panel = (id: string) => {
   const draft = buildPanelDraft(
@@ -112,7 +132,7 @@ function draw(panels = [a, b], projectId = "p", ownerId = h.owner) {
       ownerId,
       projectId,
       panels,
-      prompts,
+      prompts: promptRows,
       captures: [],
       erasedSlots: [],
       readsCurrent: true,
@@ -161,7 +181,45 @@ beforeEach(() => {
 });
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+it("shows Stockholm slots on a device one day behind and preserves the entered clock and offset", () => {
+  vi.stubEnv("TZ", "Pacific/Honolulu");
+  const original = a.schedule!.slots[0].intendedAt;
+  expect(original).toBe("2026-09-07T08:00:00.000Z");
+  expect(new Date(original).getDate()).toBe(6);
+  draw();
+  const labels = () => controls().map((c) => c.children);
+  const planned = "2026-09-07 10:00 (Europe/Stockholm)";
+  expect(labels()).toContain("manualCapture.roundOption " + planned);
+  expect(labels()).toContain("manualCapture.intendedSlot " + planned);
+
+  change(3, true);
+  click("continue");
+  change(0, "complete");
+  change(1, "Synthetic answer");
+  click("continue");
+  ["2026-09-06", "22:30:17", "-10:00", "Synthetic", "web", "consumer-web", "yes", "0"].forEach(
+    (value, index) => change(index, value),
+  );
+  click("review");
+  expect(labels()).toContain("manualCapture.reviewPlanned " + planned);
+  expect(labels()).toContain("manualCapture.reviewWhen 2026-09-06 22:30:17 (UTC-10:00)");
+  expect(a.schedule!.slots[0].intendedAt).toBe(original);
+  expect(h.send).not.toHaveBeenCalled();
+});
+it("holds an oversized answer before context or send and keeps it verbatim for the owner", () => {
+  change(3, true);
+  click("continue");
+  change(0, "complete");
+  const raw = "å".repeat(45000);
+  change(1, raw);
+  click("continue");
+  expect(fields()[1].value).toBe(raw);
+  expect(controls().some((c) => String(c.children).includes("90,000 bytes"))).toBe(true);
+  expect(h.send).not.toHaveBeenCalled();
 });
 
 it("keeps all prior fields on Stay, then requires a blank observation for an identical second panel", () => {
