@@ -691,7 +691,10 @@ export type WorkspaceReloadResult = "applied" | "unsaved" | "unavailable" | "ski
  * response can never apply: nothing awaits it any more. */
 export const WORKSPACE_RELOAD_TIMEOUT_MS = 15_000;
 const RELOAD_TIMED_OUT = Symbol("reload timed out");
-export async function reloadWorkspaceForUser(userId: string): Promise<WorkspaceReloadResult> {
+export async function reloadWorkspaceForUser(
+  userId: string,
+  mayApply?: () => boolean,
+): Promise<WorkspaceReloadResult> {
   if (typeof window === "undefined") return "skipped";
   const epoch = workspaceEpoch;
   const sequence = ++workspaceReloadSequence;
@@ -738,6 +741,9 @@ export async function reloadWorkspaceForUser(userId: string): Promise<WorkspaceR
       return "skipped";
     if (!isClean()) return "unsaved";
     if (!bundleRaw) return "unavailable";
+    // A local editor can acquire unsaved typing while the server read is in flight.
+    // It lives outside the workspace snapshot until the owner presses Save.
+    if (mayApply && !mayApply()) return "unsaved";
     const bundle = bundleRaw as unknown as WorkspaceBundle;
     const doc = assembleWorkspaceDoc(bundle);
     // Workspace rows cannot grant or revoke a plan. Keep the latest display

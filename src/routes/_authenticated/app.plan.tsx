@@ -1,3 +1,4 @@
+import { bookingCopy } from "@/i18n/booking-check";
 import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
 import { copyTask } from "@/lib/homepage-task";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
@@ -632,6 +633,31 @@ function PlanPage() {
       return instant;
     };
     armLock.current = true;
+    let attempted = false;
+    const showCheck = () => {
+      if (
+        getWorkspaceSaveContext().epoch !== dropIntent.epoch ||
+        getState().userId !== actor ||
+        getState().activeProjectId !== project.id
+      )
+        return;
+      toast.error(bookingCopy[locale].interrupted, {
+        action: {
+          label: bookingCopy[locale].check,
+          onClick: () => {
+            const state = getState();
+            if (
+              getWorkspaceSaveContext().epoch !== dropIntent.epoch ||
+              state.userId !== actor ||
+              state.activeProjectId !== project.id ||
+              !state.content.some((c) => c.id === asset.id && c.projectId === project.id)
+            )
+              return;
+            void navigate({ to: "/app/editor", search: { id: asset.id, panel: "publish" } });
+          },
+        },
+      });
+    };
     setArming(true);
     try {
       const proposed = check();
@@ -655,6 +681,7 @@ function PlanPage() {
       const instant = check();
       if (hasUnsavedWorkspaceChanges() || +instant !== +proposed)
         throw new Error(t("flow.changed"));
+      attempted = true;
       const booked = await scheduleContentPublishFn({
         data: {
           assetId: dropIntent.asset.id,
@@ -668,10 +695,13 @@ function PlanPage() {
       const sameView = currentIntent();
       setDropIntent(null);
       if (sameView) showDay(instant);
-      if (!(await refresh()) || !sameView) return;
+      if (!(await refresh()) || !sameView) {
+        if (sameView) showCheck();
+        return;
+      }
       if (getState().userId !== actor || getState().activeProjectId !== project.id) return;
       if (!confirmedSlot(getState().content, asset, booked)) {
-        toast.error(t("flow.changed"));
+        showCheck();
         return;
       }
       toast.success(
@@ -694,23 +724,16 @@ function PlanPage() {
           if (day) showDay(day);
         }
       }
+      const code = error instanceof Error ? error.message : "";
       if (
-        error instanceof Error &&
-        (error.message === "schedule_changed" || error.message === "schedule_unconfirmed")
+        code === "schedule_changed" ||
+        (attempted &&
+          code !== "publication_approval_required" &&
+          code !== "publication_approval_unavailable")
       ) {
         setDropIntent(null);
         await refresh();
-        if (
-          getWorkspaceSaveContext().epoch === dropIntent.epoch &&
-          getState().activeProjectId === project.id
-        )
-          toast.error(
-            t(
-              error.message === "schedule_changed"
-                ? "flow.changed"
-                : "editorScreen.scheduleUnconfirmed",
-            ),
-          );
+        showCheck();
         return;
       }
       toast.error(

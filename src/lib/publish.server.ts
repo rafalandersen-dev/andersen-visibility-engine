@@ -12,6 +12,11 @@
  * with the browser path (`publish-targets.ts`, `*Direct` functions) so a
  * scheduled publish and a manual one can never diverge.
  */
+import {
+  assertPublishingBooking,
+  bookingHold,
+  type PublicationBooking,
+} from "./publication-queue-guard.server";
 import { instantKey } from "./schedule-instant";
 import {
   mutateWorkspace as mutateWorkspaceUnserialized,
@@ -131,9 +136,14 @@ async function runConnectorPublishTransport(
   project: Project,
   userId: string,
   delivery: ScheduledDelivery,
+  booking: PublicationBooking,
   knownInternalPaths: string[] = [],
 ): Promise<{ result: ServerPublishResult; assetPatch: Partial<ContentAsset> }> {
   const publishedAt = new Date().toISOString();
+  // Evidence admission and credential reads can outlive a claim. Recheck
+  // immediately before each remote write, including both custom steps.
+  const confirmClaim = () =>
+    assertPublishingBooking(userId, { projectId: project.id, assetId: asset.id }, booking);
 
   // Link-safety gate for EVERY connector, including the custom endpoint (which
   // sends raw markdown downstream and so never passes through markdownToHtml).
@@ -156,6 +166,7 @@ async function runConnectorPublishTransport(
     // workspace blob, so the transport credential comes from the resolver.
     const { resolveWordPressAppPassword } = await import("./publish-secret.server");
     args.applicationPassword = await resolveWordPressAppPassword(userId, project);
+    await confirmClaim();
     const res = await publishWordPressLiveDirect(args);
     if (!res.success) {
       // Retry only when the connector proved nothing was created.
@@ -193,6 +204,7 @@ async function runConnectorPublishTransport(
     // Same store-first resolution as WordPress above.
     const { resolveShopifyAdminToken } = await import("./publish-secret.server");
     args.adminAccessToken = await resolveShopifyAdminToken(userId, project);
+    await confirmClaim();
     const res = await upsertArticle(args, true);
     if (!res.success) {
       throw new PublishTransportError(
@@ -241,6 +253,7 @@ async function runConnectorPublishTransport(
   // after an old send would have published the STALE draft from that send.
   let externalId = asset.publishExternalId ?? "";
   {
+    await confirmClaim();
     const draft = await publishDraftDirect({
       ...draftPayloadFor(asset, project, knownInternalPaths),
       endpoint: (project.publishEndpoint ?? "").trim(),
@@ -287,6 +300,7 @@ async function runConnectorPublishTransport(
       bindDelivery(delivery, { ...asset, publishExternalId: draft.externalId }, project);
   }
 
+  await confirmClaim();
   const res = await publishLiveDirect({
     endpoint: liveEndpoint,
     secret,
@@ -318,6 +332,7 @@ async function runConnectorPublish(
   userId: string,
   knownInternalPaths: string[],
   delivery: ScheduledDelivery,
+  booking: PublicationBooking,
   actor?: { actorId: string; initiator: "interactive" | "scheduler" },
 ) {
   const { assertAssetSourcesCurrent } = await import("./source-publication.server");
@@ -330,6 +345,7 @@ async function runConnectorPublish(
     throw error;
   }
   await assertAssetSourcesCurrent(userId, asset);
+  await assertPublishingBooking(userId, { projectId: project.id, assetId: asset.id }, booking);
   const { withPublicationEvidence } = await import("./publication-evidence.server");
   return withPublicationEvidence({
     ownerId: userId,
@@ -338,7 +354,7 @@ async function runConnectorPublish(
     paths: knownInternalPaths,
     actor,
     publish: () =>
-      runConnectorPublishTransport(asset, project, userId, delivery, knownInternalPaths),
+      runConnectorPublishTransport(asset, project, userId, delivery, booking, knownInternalPaths),
     outcome: (r) => ({
       success: true,
       liveUrl: r.result.liveUrl,
@@ -361,6 +377,8 @@ export async function publishAssetServerSide(
     actor?: { actorId: string; initiator: "interactive" | "scheduler" };
     /** The firing queue row; the only thing that can authorise a live UPDATE. */
     queueId?: string;
+    publishAt?: string;
+    claimedAt?: string;
     delivery?: ScheduledDelivery;
   },
 ): Promise<ServerPublishResult> {
@@ -374,30 +392,20 @@ export async function publishAssetServerSide(
     if (!row) throw new PublishNotPossibleError("The workspace no longer exists.");
     const { asset, project } = scheduledTarget(row.data, assetId, options.projectId);
     bindDelivery(delivery, asset, project);
-    if (
-      options.queueId &&
-      asset.scheduledPublishQueueId !== undefined &&
-      asset.scheduledPublishQueueId !== options.queueId
-    )
-      throw new PublishNotPossibleError("The scheduled booking changed before this send.");
-
     // The owner can change the project's live mode or withdraw editorial
     // consent after arming and before the queue fires.
     assertLivePublicationAllowed(asset, project);
-
-    // Recognise "already live" even when we never learned the URL: a publish can
-    // legitimately succeed with an unknown permalink, and requiring liveUrl here
-    // would send such an asset back through the connector and duplicate it.
     const updateIntent = firingUpdateIntent(asset, options.queueId);
-    if (!updateIntent && asset.livePublishStatus === "failed" && hasPriorPublication(asset))
-      throw new PublishNotPossibleError(
-        "An earlier edit failed. Review the existing page and schedule an update before publishing.",
-      );
-    if (isLivePublished(asset) && !updateIntent) {
-      // Already live (e.g. the user published manually before the slot came up).
-      // Treat as success rather than publishing a second time. Only a queue row
-      // armed as an update of this live article (see scheduled-published-updates)
-      // may continue; first-publication, replayed and legacy rows stop here.
+    // Inspecting a previously published asset without an actual claim is a
+    // read-only no-op. A runner must never credit a lost update as published.
+    if (
+      options.actor?.initiator !== "scheduler" &&
+      options.publishAt === undefined &&
+      options.claimedAt === undefined &&
+      isLivePublished(asset) &&
+      !updateIntent &&
+      asset.livePublishStatus !== "failed"
+    ) {
       return {
         result: {
           liveUrl: asset.liveUrl ?? "",
@@ -408,9 +416,29 @@ export async function publishAssetServerSide(
               ? "shopify"
               : "customEndpoint") as ServerPublishResult["platform"],
         },
-        assetPatch: {} as Partial<ContentAsset>,
+        assetPatch: null,
       };
     }
+    if (!options.queueId || !options.publishAt || !options.claimedAt) throw bookingHold();
+    const booking = {
+      queueId: options.queueId,
+      publishAt: options.publishAt,
+      claimedAt: options.claimedAt,
+    };
+    if (!matchesScheduledBooking(asset, booking)) {
+      // A review_required transition writes the claimed time into the editor.
+      // Never let an older job replace a conflicting mirror with its own date.
+      if (
+        asset.scheduledPublishQueueId !== undefined ||
+        asset.scheduledPublishAt !== undefined ||
+        asset.scheduledPublishStatus !== undefined ||
+        asset.scheduledPublishedUpdate !== undefined
+      )
+        throw new PublishNotPossibleError("The scheduled booking changed before this send.");
+      throw bookingHold();
+    }
+    if (!updateIntent && hasPriorPublication(asset)) throw bookingHold();
+
     // Deterministic safety gate — the SAME publishing checklist the editor uses,
     // so a scheduled publish is refused for exactly what would block a manual one
     // (unresolved links, invalid cited source, missing image alt / required image,
@@ -452,9 +480,12 @@ export async function publishAssetServerSide(
       userId,
       activeInternalPaths,
       delivery,
+      booking,
       options.actor,
     );
   })();
+
+  if (assetPatch === null) return result;
 
   // 2. Record the outcome under the rev guard (retries on a lost race).
   //

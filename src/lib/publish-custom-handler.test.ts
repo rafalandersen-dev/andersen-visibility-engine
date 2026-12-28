@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
+  active: vi.fn(),
   read: vi.fn(),
   approval: vi.fn(),
   sources: vi.fn(),
   fetch: vi.fn(),
 }));
+vi.mock("./schedule-booking.server", () => ({ activeRow: h.active }));
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
     const chain = {
@@ -25,7 +27,7 @@ vi.mock("./publication-evidence.server", () => ({
   withPublicationEvidence: async (args: { publish: () => Promise<unknown> }) => args.publish(),
 }));
 vi.mock("./source-publication.server", () => ({ assertAssetSourcesCurrent: h.sources }));
-import { publishLiveFn } from "./publish.functions";
+import { publishLiveFn, publishContentFn } from "./publish.functions";
 const run = publishLiveFn as unknown as (args: {
   data: Record<string, string>;
   context: { userId: string };
@@ -287,5 +289,35 @@ describe("custom publication receipts", () => {
     h.fetch.mockResolvedValueOnce(Response.json({ ok: false }, { status: 429 }));
     await expect(run(input)).rejects.toMatchObject({ retryable: true, status: 429 });
     expect(h.fetch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("custom publication respects the queue even when the editor has no receipt", () => {
+  it.each(["draft", "live"])(
+    "refuses a manual %s when there is an unseen booking or the queue read fails",
+    async (step) => {
+      const handler = step === "draft" ? (publishContentFn as unknown as typeof run) : run;
+      const args = {
+        ...input,
+        data: { projectId: "p", assetId: "a", slug: "approved-slug", destinationType: "faq" },
+      };
+      h.active
+        .mockResolvedValueOnce({ status: "pending" })
+        .mockRejectedValueOnce(Error("private diagnostics"));
+      await expect(handler(args)).rejects.toThrow("schedule_unconfirmed");
+      await expect(handler(args)).rejects.toThrow("schedule_unconfirmed");
+      expect(h.active).toHaveBeenCalledWith("owner", { projectId: "p", assetId: "a" });
+      expect(h.fetch).not.toHaveBeenCalled();
+    },
+  );
+  it("rechecks the queue between the accepted draft and live send", async () => {
+    h.active.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ status: "publishing" });
+    h.fetch.mockResolvedValueOnce(Response.json({ ok: true, externalId: "saved-page" }));
+    await expect(run(input)).rejects.toMatchObject({
+      permanent: true,
+      message: "schedule_unconfirmed",
+    });
+    expect(h.fetch).toHaveBeenCalledOnce();
+    expect(h.active).toHaveBeenCalledTimes(2);
   });
 });

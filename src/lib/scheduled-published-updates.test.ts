@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ContentAsset } from "./types";
 
 const h = vi.hoisted(() => ({
+  active: vi.fn(),
   store: { rev: 1, data: {} as Record<string, unknown> },
   wp: vi.fn(),
   approved: vi.fn(),
@@ -12,6 +13,7 @@ const h = vi.hoisted(() => ({
   draft: vi.fn(),
   liveSend: vi.fn(),
 }));
+vi.mock("./schedule-booking.server", () => ({ activeRow: h.active }));
 vi.mock("./workspace.server", () => ({
   readWorkspaceRow: async () => ({ rev: h.store.rev, data: structuredClone(h.store.data) }),
   mutateWorkspace: async (
@@ -106,12 +108,26 @@ const seed = (asset: ContentAsset, project: Record<string, unknown> = {}) => {
     },
   };
 };
+const claimedAt = "2026-11-17T08:01:00.654321Z";
 const stored = () => (h.store.data.content as ContentAsset[])[0];
 const fire = (queueId: string | undefined = QUEUE) =>
-  publishAssetServerSide(owner, "a", { queueId, projectId: "p" });
+  publishAssetServerSide(owner, "a", {
+    queueId,
+    projectId: "p",
+    publishAt: live.scheduledPublishAt,
+    claimedAt,
+    actor: { actorId: owner, initiator: "scheduler" },
+  });
+const inspect = () => publishAssetServerSide(owner, "a", { queueId: QUEUE, projectId: "p" });
 
 beforeEach(() => {
   vi.resetAllMocks();
+  h.active.mockResolvedValue({
+    status: "publishing",
+    id: QUEUE,
+    publish_at: live.scheduledPublishAt,
+    claimed_at: claimedAt,
+  });
   h.approved.mockResolvedValue(undefined);
   h.sources.mockResolvedValue(undefined);
   h.blockers.mockReturnValue([]);
@@ -177,20 +193,29 @@ describe("scheduled published update at fire time", () => {
   it("does not send again for a replay of the spent queue row", async () => {
     seed(armed());
     await fire();
-    await fire();
+    const before = structuredClone(h.store);
+    await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+    await inspect();
+    expect(h.store).toEqual(before);
     expect(h.wp).toHaveBeenCalledOnce();
   });
 
-  it("leaves a first-publication row for an article published manually before the slot a no-op", async () => {
+  it("never credits a claimed update without an intent or mutates a previously published asset on inspection", async () => {
     seed(live); // no update intent: the row was armed before the manual publish
-    await expect(fire()).resolves.toMatchObject({ liveUrl: live.liveUrl });
+    const before = structuredClone(h.store);
+    await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+    await expect(inspect()).resolves.toMatchObject({ liveUrl: live.liveUrl });
+    expect(h.store).toEqual(before);
     expect(h.wp).not.toHaveBeenCalled();
     expect(h.approved).not.toHaveBeenCalled();
   });
 
   it("ignores an intent that belongs to a different queue row", async () => {
     seed(armed());
-    await fire("00000000-0000-4000-8000-0000000000bb");
+    await expect(fire("00000000-0000-4000-8000-0000000000bb")).rejects.toMatchObject({
+      permanent: true,
+    });
+    expect(h.store.rev).toBe(1);
     expect(h.wp).not.toHaveBeenCalled();
   });
 
@@ -392,7 +417,7 @@ describe("scheduled published update at fire time", () => {
       slug: "friskvard",
       externalId: "ext-1",
     });
-    await fire(); // replay of the spent row
+    await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true }); // spent row
     expect(h.liveSend).toHaveBeenCalledOnce();
   });
 

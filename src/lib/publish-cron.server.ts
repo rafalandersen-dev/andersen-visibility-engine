@@ -221,6 +221,8 @@ export async function runScheduledPublishes(
           actor: { actorId: row.user_id, initiator: "scheduler" },
           projectId: row.project_id,
           queueId: row.id,
+          publishAt: row.publish_at,
+          claimedAt: row.claimed_at,
           delivery,
         });
         const recorded = await setRow(admin, row, {

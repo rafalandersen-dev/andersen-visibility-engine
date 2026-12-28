@@ -478,6 +478,19 @@ describe("AZ — five reviewed corrections", () => {
     }));
 
   for (const live of [false, true]) {
+    it(`keeps the existing receipt after a queue refusal on a ${live ? "live" : "draft"} send`, async () => {
+      publishable();
+      const before = structuredClone(getState().content[0]);
+      const pending = live
+        ? publishContentLive("c1")
+        : sendContentToWebsite("c1", "blogPost", "draft");
+      const held = pending.catch((e: unknown) => e);
+      await flush();
+      h.reject(live ? "publishLiveFn" : "publishContentFn", new Error("schedule_unconfirmed"));
+      expect(await held).toMatchObject({ message: "schedule_unconfirmed" });
+      expect(getState().content[0]).toEqual(before);
+      expect(h.backend.state.batches).toHaveLength(0);
+    });
     it(`1. a late ${live ? "live" : "draft"} publication refusal after a same-user re-login is NOT projected or saved`, async () => {
       publishable();
       expect(

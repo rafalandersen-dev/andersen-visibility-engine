@@ -2122,6 +2122,9 @@ export async function sendContentToWebsite(
     } catch (e) {
       if (e instanceof ProducerSessionError) throw e; // never project a failure into another session
       session.check(); // a late refusal from the old session is not projected either
+      // Queue checks refuse the action before any connector request. A refusal
+      // must not overwrite an existing successful draft or live receipt.
+      if (e instanceof Error && e.message === "schedule_unconfirmed") throw e;
       const msg = e instanceof Error ? e.message : "Publishing failed. Please try again.";
       markContentAssetPublishFailed(assetId, msg, new Date().toISOString());
       await saveWorkspaceNow();
@@ -2184,6 +2187,9 @@ export async function publishContentLive(assetId: string) {
     } catch (e) {
       if (e instanceof ProducerSessionError) throw e;
       session.check(); // a late refusal from the old session is not projected either
+      // Queue checks refuse the action before any connector request. A refusal
+      // must not overwrite an existing successful draft or live receipt.
+      if (e instanceof Error && e.message === "schedule_unconfirmed") throw e;
       const msg = e instanceof Error ? e.message : "Live publish failed. Please try again.";
       markContentAssetLivePublishFailed(assetId, msg, new Date().toISOString());
       await saveWorkspaceNow();

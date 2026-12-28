@@ -4,6 +4,7 @@ import type { WorkspaceData } from "./workspace.server";
 import { scheduledUpdateIntent } from "./scheduled-published-updates";
 
 const h = vi.hoisted(() => ({
+  active: vi.fn(),
   row: { rev: 1, data: {} as WorkspaceData },
   beforeWrite: vi.fn(),
   wp: vi.fn(),
@@ -11,6 +12,7 @@ const h = vi.hoisted(() => ({
   draft: vi.fn(),
   live: vi.fn(),
 }));
+vi.mock("./schedule-booking.server", () => ({ activeRow: h.active }));
 vi.mock("./workspace.server", async (importOriginal) => {
   const { runWorkspaceMutation } = await importOriginal<typeof import("./workspace.server")>();
   return {
@@ -59,6 +61,7 @@ import { publishAssetServerSide, recordScheduledPublishFailure } from "./publish
 
 const queueId = "00000000-0000-4000-8000-000000000006";
 const publishAt = "2099-12-01T10:00:00Z";
+const claimedAt = "2099-12-01T10:00:01.123456Z";
 type Delivery = NonNullable<Parameters<typeof publishAssetServerSide>[2]["delivery"]>;
 const delivery = (): Delivery => ({});
 const project = () => (h.row.data.projects as Project[])[0];
@@ -67,7 +70,14 @@ const arm = () => {
   asset().scheduledPublishedUpdate = scheduledUpdateIntent(asset(), queueId, "a".repeat(64));
 };
 const fire = (attempt = delivery()) =>
-  publishAssetServerSide("owner", "a", { projectId: "p", queueId, delivery: attempt });
+  publishAssetServerSide("owner", "a", {
+    projectId: "p",
+    queueId,
+    publishAt,
+    claimedAt,
+    actor: { actorId: "owner", initiator: "scheduler" },
+    delivery: attempt,
+  });
 const record = (attempt: Delivery, terminal = true) =>
   recordScheduledPublishFailure("owner", "a", "Old error", terminal, false, "p", {
     queueId,
@@ -93,8 +103,18 @@ const beforeRetry = (edit: () => void) =>
     h.row.rev++;
   });
 
+const claim = {
+  id: queueId,
+  user_id: "owner",
+  project_id: "p",
+  asset_id: "a",
+  status: "publishing",
+  publish_at: publishAt,
+  claimed_at: claimedAt,
+};
 beforeEach(() => {
   vi.resetAllMocks();
+  h.active.mockResolvedValue(claim);
   h.row = {
     rev: 1,
     data: {
@@ -293,10 +313,7 @@ describe("scheduled delivery stays with the original CMS destination", () => {
     "records an unaffected %s success across a workspace conflict",
     async (kind) => {
       if (kind === "automatic") asset().autoSchedulerPlannedAt = publishAt;
-      if (kind === "legacy") {
-        delete asset().scheduledPublishStatus;
-        delete asset().scheduledPublishAt;
-      }
+      if (kind === "legacy") asset().scheduledPublishAt = "2099-12-01T11:00:00+01:00";
       if (kind === "update") {
         Object.assign(asset(), {
           wordpressPostId: 77,
@@ -346,4 +363,131 @@ describe("scheduled delivery stays with the original CMS destination", () => {
       );
     },
   );
+});
+
+describe("a claimed booking needs the saved schedule and an active queue row", () => {
+  it.each([
+    "absent",
+    "date only",
+    "status only",
+    "held",
+    "one microsecond later",
+    "intent for another row",
+  ])("stops before dispatch and preserves conflicting schedule fields (%s)", async (change) => {
+    if (change === "absent" || change === "date only") delete asset().scheduledPublishStatus;
+    if (change === "absent" || change === "status only") delete asset().scheduledPublishAt;
+    if (change === "held") asset().scheduledPublishStatus = "review_required";
+    if (change === "one microsecond later")
+      asset().scheduledPublishAt = "2099-12-01T10:00:00.000001Z";
+    if (change === "intent for another row")
+      asset().scheduledPublishedUpdate = {
+        queueId: "00000000-0000-4000-8000-000000000099",
+        versionHash: "a".repeat(64),
+        identity: "test",
+      };
+    const before = structuredClone(h.row.data);
+    const attempt = delivery();
+    await expect(fire(attempt)).rejects.toMatchObject({
+      permanent: true,
+      ...(change === "absent" ? { publicationHold: true } : {}),
+    });
+    if (change !== "absent") await record(attempt);
+    expect(h.row.data).toEqual(before);
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.active).not.toHaveBeenCalled();
+  });
+
+  it.each(["unavailable", "reaped", "pending", "replacement", "later time", "review_required"])(
+    "revalidates the authoritative booking before a scheduled write (%s)",
+    async (change) => {
+      if (change === "unavailable") h.active.mockRejectedValueOnce(Error("private diagnostics"));
+      else if (change === "reaped") h.active.mockResolvedValueOnce(undefined);
+      else if (change === "replacement")
+        h.active.mockResolvedValueOnce({ ...claim, id: "00000000-0000-4000-8000-000000000099" });
+      else if (change === "later time")
+        h.active.mockResolvedValueOnce({ ...claim, publish_at: "2099-12-01T10:00:00.000001Z" });
+      else h.active.mockResolvedValueOnce({ ...claim, status: change });
+      project().connectorType = "shopify";
+      const before = structuredClone(h.row);
+      await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+      expect(h.active).toHaveBeenCalledExactlyOnceWith(
+        "owner",
+        { projectId: "p", assetId: "a" },
+        "claim",
+      );
+      expect(h.shop).not.toHaveBeenCalled();
+      expect(h.row).toEqual(before);
+    },
+  );
+
+  const newClaim = { ...claim, claimed_at: "2099-12-01T10:00:01.123457Z" };
+  it.each(["wordpress", "shopify", "custom"] as const)(
+    "rechecks the same queue row for a replacement claim immediately before %s dispatch",
+    async (connector) => {
+      project().connectorType = connector;
+      h.active.mockResolvedValueOnce(claim).mockResolvedValueOnce(newClaim);
+      const before = structuredClone(h.row);
+      await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+      expect(h.active).toHaveBeenCalledTimes(2);
+      expect(h.wp).not.toHaveBeenCalled();
+      expect(h.shop).not.toHaveBeenCalled();
+      expect(h.draft).not.toHaveBeenCalled();
+      expect(h.live).not.toHaveBeenCalled();
+      expect(h.row).toEqual(before);
+    },
+  );
+
+  it.each([
+    undefined,
+    null,
+    "",
+    "invalid",
+    "2099-12-01T10:00:01.1234560Z",
+    "2099-12-01T10:00:01.123Z",
+  ])("blocks missing, malformed, or truncated claim proof (%s)", async (value) => {
+    h.active.mockResolvedValueOnce({ ...claim, claimed_at: value });
+    await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+    expect(h.wp).not.toHaveBeenCalled();
+  });
+
+  it("requires the original claim token even with a matching row and publish time", async () => {
+    await expect(
+      publishAssetServerSide("owner", "a", {
+        projectId: "p",
+        queueId,
+        publishAt,
+        actor: { actorId: "owner", initiator: "scheduler" },
+      }),
+    ).rejects.toMatchObject({ permanent: true, publicationHold: true });
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.active).not.toHaveBeenCalled();
+  });
+
+  it("accepts an equivalent claim expressed at a non-hour offset", async () => {
+    h.active.mockResolvedValue({ ...claim, claimed_at: "2099-12-01T15:45:01.123456+05:45" });
+    await expect(fire()).resolves.toMatchObject({ platform: "wordpress" });
+    expect(h.wp).toHaveBeenCalledOnce();
+  });
+
+  it.each(["reaped", "replaced", "unavailable"])(
+    "stops a %s custom booking after the acknowledged draft and before the live request",
+    async (change) => {
+      project().connectorType = "custom";
+      h.active.mockResolvedValueOnce(claim).mockResolvedValueOnce(claim);
+      if (change === "unavailable") h.active.mockRejectedValueOnce(Error("private diagnostics"));
+      else h.active.mockResolvedValueOnce(change === "reaped" ? undefined : newClaim);
+      await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+      expect(h.draft).toHaveBeenCalledOnce();
+      expect(h.live).not.toHaveBeenCalled();
+      expect(asset()).toMatchObject({ publishStatus: "sent", publishExternalId: "draft-1" });
+    },
+  );
+
+  it("does not attribute a fresh publication to an unclaimed call", async () => {
+    await expect(
+      publishAssetServerSide("owner", "a", { projectId: "p", queueId }),
+    ).rejects.toMatchObject({ permanent: true });
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.row.rev).toBe(1);
+  });
 });

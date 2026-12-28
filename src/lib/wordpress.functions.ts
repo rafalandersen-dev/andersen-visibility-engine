@@ -341,6 +341,8 @@ export const sendContentToWordPressDraftFn = createServerFn({ method: "POST" })
         retryable: false,
       };
     }
+    const { assertManualQueueClear } = await import("./publication-queue-guard.server");
+    await assertManualQueueClear(context.userId, data);
     return sendWordPressDraftDirect(args);
   });
 
@@ -450,6 +452,8 @@ export const publishWordPressContentFn = createServerFn({ method: "POST" })
         retryable: false,
       };
     }
+    const { assertManualQueueClear } = await import("./publication-queue-guard.server");
+    await assertManualQueueClear(context.userId, data);
     try {
       const { withManualPublicationEvidence } = await import("./publication-evidence.server");
       return await withManualPublicationEvidence({

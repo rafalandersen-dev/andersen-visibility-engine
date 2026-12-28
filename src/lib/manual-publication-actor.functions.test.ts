@@ -4,13 +4,15 @@
  * payload value — so genuine new manual publications carry performer provenance for independent inspection.
  * The wrapper's ordering/failure behaviour is covered in `publication-evidence.test.ts`.
  */
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 const h = vi.hoisted(() => ({
+  active: vi.fn(),
   auth: Symbol("auth"),
   manual: vi.fn(),
   wpPlan: vi.fn(),
   shopifyPlan: vi.fn(),
 }));
+vi.mock("./schedule-booking.server", () => ({ activeRow: h.active }));
 vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: h.auth }));
 vi.mock("@tanstack/react-start", () => ({
   createServerFn: () => {
@@ -28,12 +30,14 @@ vi.mock("@tanstack/react-start", () => ({
   },
 }));
 vi.mock("./connector-guard.server", () => ({
+  serverWpArgs: h.wpPlan,
+  serverShopifyArgs: h.shopifyPlan,
   serverWpPublication: h.wpPlan,
   serverShopifyPublication: h.shopifyPlan,
 }));
 vi.mock("./publication-evidence.server", () => ({ withManualPublicationEvidence: h.manual }));
-import { publishWordPressContentFn } from "./wordpress.functions";
-import { publishShopifyContentFn } from "./shopify.functions";
+import { publishWordPressContentFn, sendContentToWordPressDraftFn } from "./wordpress.functions";
+import { publishShopifyContentFn, sendContentToShopifyDraftFn } from "./shopify.functions";
 
 const USER = "00000000-0000-4000-8000-000000000001";
 const CONNECTOR_OWNER = "00000000-0000-4000-8000-0000000000c0";
@@ -127,4 +131,54 @@ describe("manual publisher endpoints carry the authenticated actor", () => {
     expect(noBlog).toMatchObject({ success: false });
     expect(h.manual).not.toHaveBeenCalled();
   });
+});
+
+describe("manual queue admission", () => {
+  const scope = { projectId: "p", assetId: "asset-1" };
+  const wp = {
+    ...scope,
+    siteUrl: "https://site.example",
+    username: "u",
+    applicationPassword: "",
+    slug: "t",
+    title: "t",
+  };
+  const shop = {
+    ...scope,
+    shopDomain: "fixture.myshopify.com",
+    adminAccessToken: "",
+    blogGid: "gid://shopify/Blog/1",
+  };
+  beforeEach(() => {
+    vi.resetAllMocks();
+    vi.stubGlobal("fetch", vi.fn().mockRejectedValue(Error("unexpected transport")));
+    h.wpPlan.mockResolvedValue({ ...wp, ...plan(wp) });
+    h.shopifyPlan.mockResolvedValue({ ...shop, ...plan(shop) });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+  for (const [label, handler, data] of [
+    ["WordPress draft", sendContentToWordPressDraftFn, wp],
+    ["WordPress live", publishWordPressContentFn, wp],
+    ["Shopify draft", sendContentToShopifyDraftFn, shop],
+    ["Shopify live", publishShopifyContentFn, shop],
+  ] as const) {
+    it.each(["pending", "publishing", "review_required", "read failure"])(
+      label + " refuses %s even with no saved schedule",
+      async (status) => {
+        if (status === "read failure") h.active.mockRejectedValueOnce(Error("private diagnostics"));
+        else h.active.mockResolvedValueOnce({ status });
+        await expect(
+          handler({
+            data: { ...data, queueId: "attacker", userId: CONNECTOR_OWNER },
+            context: { userId: USER },
+          } as never),
+        ).rejects.toThrow("schedule_unconfirmed");
+        expect(h.active).toHaveBeenCalledExactlyOnceWith(USER, scope);
+        expect(h.manual).not.toHaveBeenCalled();
+        expect(fetch).not.toHaveBeenCalled();
+      },
+    );
+  }
 });

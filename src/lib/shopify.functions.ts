@@ -406,6 +406,8 @@ export const sendContentToShopifyDraftFn = createServerFn({ method: "POST" })
     } catch (e) {
       return { success: false, error: e instanceof Error ? e.message : FRIENDLY_CONNECT };
     }
+    const { assertManualQueueClear } = await import("./publication-queue-guard.server");
+    await assertManualQueueClear(context.userId, data);
     try {
       if (!args.blogGid)
         return { success: false, error: "Select a Shopify blog in Project Setup first." };
@@ -439,6 +441,8 @@ export const publishShopifyContentFn = createServerFn({ method: "POST" })
     } catch (e) {
       return { success: false, error: e instanceof Error ? e.message : FRIENDLY_CONNECT };
     }
+    const { assertManualQueueClear } = await import("./publication-queue-guard.server");
+    await assertManualQueueClear(context.userId, data);
     try {
       if (!plan.args.blogGid && !plan.args.articleGid)
         return { success: false, error: "Select a Shopify blog in Project Setup first." };

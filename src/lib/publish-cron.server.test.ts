@@ -204,13 +204,15 @@ it("defers preflight failures with a separate retry budget and preserves connect
   );
 });
 
-it("passes the claimed queue row id so only that row can authorise a live update", async () => {
+it("passes the original queue, slot and exact claim timestamp to the scheduled publisher", async () => {
   mocked.publish.mockResolvedValue({ publishedAt: "2026-09-12T12:00:00Z", platform: "wordpress" });
   await runScheduledPublishes();
   expect(mocked.publish).toHaveBeenCalledExactlyOnceWith(owner, "a", {
     actor: { actorId: owner, initiator: "scheduler" },
     projectId: "p",
     queueId: row.id,
+    publishAt: row.publish_at,
+    claimedAt: row.claimed_at,
     delivery: expect.any(Object),
   });
 });

@@ -23,6 +23,7 @@ const queueRow = z.object({
   publish_at: z.string().datetime({ offset: true }),
   status: z.enum(["pending", "publishing", "review_required", "cancelled"]),
 });
+const claimRow = queueRow.extend({ claimed_at: z.string().datetime({ offset: true }) });
 const changed = (): never => {
   throw new Error("schedule_changed");
 };
@@ -56,10 +57,12 @@ function mirrorMatches(asset: ContentAsset, booking: Omit<Confirmed, "expectedRe
       asset.scheduledPublishedUpdate.queueId === booking.queueId)
   );
 }
-export async function activeRow(owner: string, scope: Scope) {
+// Only a publishing worker needs the exact claim token. Keep it out of
+// cancellation, editor and manual checks.
+export async function activeRow(owner: string, scope: Scope, mode?: "claim") {
   const result = await supabaseAdmin
     .from("scheduled_publishes")
-    .select(projection)
+    .select(mode === "claim" ? projection + ",claimed_at" : projection)
     .eq("user_id", owner)
     .eq("project_id", scope.projectId)
     .eq("asset_id", scope.assetId)
@@ -67,7 +70,10 @@ export async function activeRow(owner: string, scope: Scope) {
     .limit(2)
     .abortSignal(AbortSignal.timeout(10000))
     .retry(false);
-  const parsed = z.array(queueRow).max(1).safeParse(result.data);
+  const parsed = z
+    .array(mode === "claim" ? claimRow : queueRow)
+    .max(1)
+    .safeParse(result.data);
   if (result.error !== null || !parsed.success) return changed();
   const row = parsed.data[0];
   if (row && (!inScope(row, owner, scope) || row.status === "cancelled")) return changed();
