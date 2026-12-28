@@ -129,6 +129,9 @@ const independentCandidates = [
   // GA4 Synergy daily report (22 November): service-only table referencing ga4_project_properties,
   // vault secret and pg_cron job; executed by ga4-migration.test.ts. Unapplied until reviewed.
   "20261122180000_ga4_synergy_daily_sync.sql",
+  // Service-only publication holds have their own approval, evidence and queue fixtures in
+  // publication-send-holds-migration.test.ts. Track separately until the production receipt.
+  "20261228160000_publication_send_holds.sql",
 ];
 const allowed = async (role: string, fn: string) =>
   (
