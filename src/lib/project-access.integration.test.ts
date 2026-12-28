@@ -563,11 +563,11 @@ describe("refusing partial, ambiguous and withdrawn access", () => {
     expect(data(await call(access, "list_content"))).toEqual([]);
     expect(await call(access, "get_content", { contentId: "show" })).toMatchObject(denied);
   });
-  it("does not give a new generation rights to the old project's records", async () => {
+  it("retires a project when its business identity changes alongside its display name", async () => {
     const { access } = await issue("milo.projects.read", owner, "unrelated");
     await root();
     await db.query(
-      "UPDATE public.workspace_entities SET data=data||'{\"name\":\"Replacement\"}' WHERE user_id=$1 AND collection='projects' AND entity_id='unrelated'",
+      'UPDATE public.workspace_entities SET data=data||\'{"name":"Replacement","businessName":"New owner"}\' WHERE user_id=$1 AND collection=\'projects\' AND entity_id=\'unrelated\'',
       [owner],
     );
     await serve();

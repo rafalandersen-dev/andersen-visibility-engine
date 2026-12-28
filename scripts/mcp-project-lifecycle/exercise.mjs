@@ -339,6 +339,60 @@ try {
     await no(a);
     await no(c);
   });
+  await test("renaming with setup fields requires fresh consent and leaves a sibling usable", async () => {
+    await insert("rename");
+    await service();
+    const old = await grant("rename"),
+      pending = await prepare("rename"),
+      peer = await grant("one");
+    await asOwner();
+    const edited = {
+      ...profile("rename", "New label"),
+      primaryContentLanguage: "en",
+      additionalLanguages: ["da"],
+    };
+    await batch("rename", edited);
+    await service();
+    await no(old);
+    assert.equal(await approve(pending), null);
+    const fresh = await grant("rename");
+    await asOwner();
+    await batch("rename", edited);
+    await service();
+    assert.equal(await active(fresh), true);
+    await asOwner();
+    await batch("rename", profile("rename"));
+    await service();
+    await no(old);
+    await no(fresh);
+    assert.equal(await approve(pending), null);
+    assert.equal(await active(peer), true);
+    await grant("rename");
+  });
+  await test("a label change cannot hide replacement of the ID, business, site or a malformed label", async () => {
+    const changes = [
+      { id: "different" },
+      { businessName: "Different" },
+      { websiteUrl: "https://changed.example" },
+      { name: null },
+      { name: "   " },
+      { name: "x".repeat(201) },
+      { name: "control\ncharacter" },
+    ];
+    for (const [i, change] of changes.entries()) {
+      const key = "replacement_" + i;
+      await root();
+      await insert(key);
+      await service();
+      const old = await grant(key);
+      await asOwner();
+      await update(key, { ...profile(key, "New label"), ...change });
+      await update(key, profile(key));
+      await service();
+      await no(old);
+      assert.equal((await prepare(key)).handle, null);
+    }
+  });
   await test("direct owner replacement then restoration cannot revive a watched identity", async () => {
     await service();
     const a = await grant("replace"),

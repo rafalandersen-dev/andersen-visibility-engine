@@ -204,6 +204,31 @@ try {
     await disconnect(client)();
     assert.deepEqual(await state(client), closed);
     assert.equal(await prepare(owner, client, waiting.id), null);
+    // On a millisecond clock a subsequent transaction can share the cutoff.
+    // Prove exact equality is denied, then observe a later database tick before
+    // issuing a new request. No backdating or retries of a denied operation.
+    const boundary = await fixture(() =>
+      scalar(
+        `INSERT INTO public.oauth_authorization_requests
+         (client_id,redirect_uri,scope,code_challenge,resource,created_at,expires_at)
+       SELECT $1,$2,$3,'sample-challenge',$4,cutoff,cutoff+interval '10 minutes'
+       FROM pilot_disconnect.pair WHERE owner_id=$5 AND client_id=$1 RETURNING id`,
+        [client, redirect, scope, audience, owner],
+      ),
+    );
+    assert.ok(boundary);
+    assert.equal(await prepare(owner, client, boundary), null);
+    await fixture(async () => {
+      const deadline = performance.now() + 2000;
+      while (
+        !(await scalar(
+          "SELECT clock_timestamp() > cutoff FROM pilot_disconnect.pair WHERE owner_id=$1 AND client_id=$2",
+          [owner, client],
+        ))
+      ) {
+        assert.ok(performance.now() < deadline, "Fixture clock did not advance");
+      }
+    });
     const fresh = await request(client);
     assert.notEqual(fresh.generation, waiting.generation);
     assert.equal(await approve({ ...fresh, generation: waiting.generation })(), false);

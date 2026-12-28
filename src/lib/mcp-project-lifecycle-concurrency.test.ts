@@ -284,7 +284,7 @@ it.skipIf(!bin)(
       expect(
         sql("SELECT project_id FROM pilot_life.project; SELECT project_id FROM pilot_life.choice;"),
       ).toBe("winner\nwinner");
-      sql(`BEGIN; ${asOwner} UPDATE workspace_entities SET data=data||'{"name":"Changed"}'::jsonb
+      sql(`BEGIN; ${asOwner} UPDATE workspace_entities SET data=data||'{"businessName":"Changed"}'::jsonb
         WHERE user_id='${owner}' AND collection='projects' AND entity_id='loser'; COMMIT;`);
       expect(call(prepare("loser", randomUUID()))).toMatch(uuid);
 
@@ -374,6 +374,41 @@ it.skipIf(!bin)(
         SELECT count(*),count(live_owner) FROM pilot_life.project;
         SELECT count(*) FROM oauth_tokens; SELECT count(*) FROM oauth_consents;`),
       ).toBe("9|9|6|6|3\n9|7\n0\n0");
+
+      // A project rename serializes with the first watch and with existing readers.
+      // A failed save must leave the original decision usable. A committed one
+      // permits another review, but cannot carry the previous decision forward.
+      const rename = (key: string) =>
+        `${asOwner} UPDATE workspace_entities SET data=data||'{"name":"Updated"}'::jsonb
+         WHERE user_id='${owner}' AND collection='projects' AND entity_id='${key}' RETURNING entity_id`;
+      const firstRequest = randomUUID();
+      insertProject("watch_first");
+      const initial = await race(op(prepare("watch_first", firstRequest)), rename("watch_first"));
+      expect(initial.first).toMatch(uuid);
+      expect(initial.second).toBe("watch_first");
+      expect(
+        call(
+          none(
+            `pilot_life.approve('${owner}','watch_first','trial','${firstRequest}','${initial.first}')`,
+          ),
+        ),
+      ).toBe("none");
+      expect(call(prepare("watch_first", randomUUID()))).toMatch(uuid);
+      for (const key of ["read_first", "rename_first"]) {
+        const c = choice(key);
+        const old = call(c.approve);
+        expect(old).toMatch(uuid);
+        const check = c.active(old);
+        expect(await race(rename(key), op(check), check, "ROLLBACK")).toEqual({
+          first: key,
+          second: "t",
+        });
+        if (key === "read_first")
+          expect(await race(op(check), rename(key))).toEqual({ first: "t", second: key });
+        else expect(await race(rename(key), op(check), check)).toEqual({ first: key, second: "f" });
+        expect(call(check)).toBe("f");
+        expect(call(prepare(key, randomUUID()))).toMatch(uuid);
+      }
 
       // The service can only use the review API. Workspace writes use the owner's
       // RLS path. The shared lifecycle counts above remain an independent check.
@@ -885,9 +920,15 @@ it.skipIf(!bin)(
         ${isolatedDesign()}
         BEGIN;
         ${service}
-        SELECT pilot_bound.connections('${owner}',NULL,5)->'connections'='[]'::jsonb;
+        SELECT public.pilot_project_connections(p_owner => '${owner}', p_limit => 5, p_after => NULL)->'connections'='[]'::jsonb;
+        SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace
+          AND proname ~ '^pilot_project_' AND NOT prosecdef AND pronargdefaults=0
+          AND NOT has_function_privilege('authenticated',oid,'EXECUTE')
+          AND NOT has_function_privilege('anon',oid,'EXECUTE')
+          AND has_function_privilege('service_role',oid,'EXECUTE');
         COMMIT;
         ${isolatedRollback()}
+        SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname ~ '^pilot_project_';
         SELECT count(*) FROM pg_namespace WHERE nspname IN ('pilot_oauth','pilot_disconnect','pilot_life','pilot_bound');
         SELECT count(*) FROM public.workspace_entities WHERE user_id='${owner}' AND entity_id='records';
         SELECT count(*) FROM pg_trigger WHERE tgrelid='public.workspace_entities'::regclass AND tgname LIKE 'pilot_%';
@@ -896,7 +937,7 @@ it.skipIf(!bin)(
         SELECT count(*) FROM public.oauth_tokens WHERE access_token_hash='${old}' AND revoked_at IS NULL;
         SELECT has_function_privilege('service_role','public.consume_refresh_token(text,timestamptz)','EXECUTE');
         COMMIT;`),
-      ).toBe("t\n0\n1\n0\n1\nt");
+      ).toBe("t\n15\n0\n0\n1\n0\n1\nt");
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {

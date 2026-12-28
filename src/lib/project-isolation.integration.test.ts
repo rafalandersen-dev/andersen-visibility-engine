@@ -1,3 +1,6 @@
+import { createClient } from "@supabase/supabase-js";
+import type { Database } from "@/integrations/supabase/types";
+import { projectRpc } from "./project-rpc.server";
 import { ownerOperation } from "./project-owner.server";
 import {
   projectEndpoint,
@@ -45,7 +48,7 @@ const scope = "milo.projects.read milo.content.read offline_access";
 const verifier = "pkce_example_".repeat(4);
 const resource = PROJECT_RESOURCE_URL;
 const base = { client_id: client, resource } as const;
-const one: Scalar = async (sql, params) => {
+const direct: Scalar = async (sql, params) => {
   const { rows } = await db.query<Record<string, unknown>>(sql, [...params]);
   if (rows.length !== 1 || Object.keys(rows[0]).length !== 1) throw Error("Receipt");
   return Object.values(rows[0])[0];
@@ -53,6 +56,62 @@ const one: Scalar = async (sql, params) => {
 const service = () =>
   db.exec("RESET ROLE;SET ROLE service_role;SET request.jwt.claim.role='service_role'");
 const root = () => db.exec("RESET ROLE");
+
+// Use the installed SDK but keep transport entirely in memory. Resolve requests
+// by the fixture catalogue and the argument names received over JSON. Neither
+// request data nor an arbitrary client-supplied identifier ever enters SQL.
+const procedures = new Map<string, { sql: string; names: string[] }>();
+const used = new Set<string>();
+const serviceUrl = "https://project-fixture.invalid";
+const sdk = createClient<Database>(serviceUrl, "local-fixture", {
+  auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+  global: {
+    fetch: async (url, init) => {
+      const target = String(url);
+      const method = procedures.get(target);
+      if (!method || init?.method !== "POST" || typeof init.body !== "string")
+        throw Error("Unexpected RPC");
+      const args = JSON.parse(init.body);
+      expect(Object.keys(args).sort()).toEqual([...method.names].sort());
+      used.add(target);
+      const data = await direct(
+        method.sql,
+        method.names.map((key) => args[key]),
+      );
+      return Response.json(data);
+    },
+  },
+});
+const one = projectRpc(sdk, new AbortController().signal);
+async function verifyProcedures() {
+  const { rows } = await db.query<{ name: string; names: string[]; restricted: boolean }>(`
+    SELECT proname AS name, proargnames AS names,
+      (NOT prosecdef AND pronargdefaults=0 AND
+      NOT has_function_privilege('anon',oid,'EXECUTE') AND
+      NOT has_function_privilege('authenticated',oid,'EXECUTE') AND
+      has_function_privilege('service_role',oid,'EXECUTE')) AS restricted
+    FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname ~ '^pilot_project_'
+  `);
+  expect(rows).toHaveLength(15);
+  for (const { name, names, restricted } of rows) {
+    expect(restricted).toBe(true);
+    if (!/^pilot_project_[a-z_]+$/.test(name) || !names.every((key) => /^p_[a-z_]+$/.test(key)))
+      throw Error("Invalid procedure");
+    const named = names.map((key, i) => key + " => $" + (i + 1)).join(",");
+    procedures.set(serviceUrl + "/rest/v1/rpc/" + name, {
+      sql: "SELECT public." + name + "(" + named + ")",
+      names,
+    });
+  }
+  expect(procedures.size).toBe(rows.length);
+  for (const role of ["anon", "authenticated"]) {
+    await db.exec("SET ROLE " + role);
+    await expect(
+      direct("SELECT public.pilot_project_resolve($1)", ["a".repeat(64)]),
+    ).rejects.toThrow(/permission denied/);
+    await root();
+  }
+}
 const consent = projectConsentService(one),
   records = projectRecordService(one);
 const logs: ProjectAudit[] = [];
@@ -142,17 +201,17 @@ const post = (
 const extract = async (resp: Response) => JSON.parse((await resp.json()).result.content[0].text);
 const unchanged = async () => {
   expect(
-    await one(
+    await direct(
       "SELECT count(*)::int FROM public.oauth_tokens WHERE revoked_at IS NULL AND rotated_at IS NULL AND access_token_hash=$1",
       [await sha256Hex("fixture-legacy")],
     ),
   ).toBe(1);
-  expect(await one("SELECT count(*)::int FROM public.oauth_tokens", [])).toBe(1);
-  expect(await one("SELECT count(*)::int FROM public.oauth_authorization_requests", [])).toBe(0);
-  expect(await one("SELECT count(*)::int FROM public.oauth_authorization_codes", [])).toBe(0);
-  expect(await one("SELECT count(*)::int FROM public.oauth_consents", [])).toBe(0);
+  expect(await direct("SELECT count(*)::int FROM public.oauth_tokens", [])).toBe(1);
+  expect(await direct("SELECT count(*)::int FROM public.oauth_authorization_requests", [])).toBe(0);
+  expect(await direct("SELECT count(*)::int FROM public.oauth_authorization_codes", [])).toBe(0);
+  expect(await direct("SELECT count(*)::int FROM public.oauth_consents", [])).toBe(0);
   expect(
-    await one(
+    await direct(
       "SELECT has_function_privilege('service_role','public.consume_refresh_token(text,timestamptz)','EXECUTE')",
       [],
     ),
@@ -192,7 +251,18 @@ beforeAll(async () => {
   await unchanged();
   await root();
   await db.exec("SET pilot_disconnect.fixture='local-pglite'");
+  // A pre-existing overload would make a named request ambiguous. Reject
+  // it without replacing the pre-existing function or installing the triggers.
+  await db.exec(
+    "CREATE FUNCTION public.pilot_project_resolve(int) RETURNS int LANGUAGE sql AS $$ SELECT 41 $$",
+  );
+  await expect(db.exec(isolatedDesign())).rejects.toThrow(/RPC name already in use/);
+  await db.exec("ROLLBACK");
+  expect(await direct("SELECT public.pilot_project_resolve(1)", [])).toBe(41);
+  expect(await direct("SELECT to_regnamespace('pilot_oauth') IS NULL", [])).toBe(true);
+  await db.exec("DROP FUNCTION public.pilot_project_resolve(int) RESTRICT");
   await db.exec(isolatedDesign());
+  await verifyProcedures();
   await service();
 }, 60000);
 afterAll(async () => {
@@ -201,11 +271,11 @@ afterAll(async () => {
 });
 it("keeps the existing credential store working and disallows cross-channel access", async () => {
   await unchanged();
-  expect(await one("SELECT has_schema_privilege('service_role','pilot_oauth','USAGE')", [])).toBe(
-    false,
-  );
   expect(
-    await one(
+    await direct("SELECT has_schema_privilege('service_role','pilot_oauth','USAGE')", []),
+  ).toBe(false);
+  expect(
+    await direct(
       "SELECT has_function_privilege('service_role','pilot_bound.mint(uuid,text,text,text,text,text,text,text)','EXECUTE')",
       [],
     ),
@@ -576,6 +646,89 @@ it("guards owner decisions separately from connector requests and keeps withdraw
   await unchanged();
 });
 
+it("requires fresh project and record decisions after a rename, including a return to the original label", async () => {
+  const changeName = async (name: string) => {
+    await root();
+    await db.exec(
+      `SET ROLE authenticated; SET request.jwt.claim.role='authenticated'; SET request.uid='${owner}'`,
+    );
+    try {
+      const row = {
+        collection: "projects",
+        entity_id: "garden",
+        ord: 0,
+        data: { id: "garden", name },
+      };
+      await direct(
+        "SELECT public.apply_workspace_entity_batch($1,$2::jsonb,'[]'::jsonb,'{}'::jsonb,NULL)",
+        [owner, JSON.stringify([row])],
+      );
+    } finally {
+      await db.exec("RESET ROLE; RESET request.uid");
+      await service();
+    }
+  };
+  const connect = async (name: string) => {
+    const { target, exchange } = await allow();
+    const minted = await exchangeProjectToken(exchange, one);
+    if (minted.status !== 200) throw Error("No credential");
+    const { access_token: access, refresh_token: refresh } = minted.body;
+    expect(await extract(await post(access))).toEqual([{ id: "garden", name }]);
+    expect(await extract(await post(access, "list_content"))).toEqual([]);
+    const read = () => post(access, "get_content", { contentId: "guide" });
+    expect((await (await read()).json()).error.code).toBe(-32002);
+    const item = await records.preview(owner, { ...target, collection: "content", key: "guide" });
+    if (!item) throw Error("No preview");
+    expect(item.name).toBe(name);
+    const share = { ...target, action: "share", ticket: item.ticket };
+    expect(await records.decide(owner, share)).toEqual(share);
+    expect(await extract(await read())).toEqual(item.record);
+    return { access, refresh, read, target };
+  };
+  const original = await connect("Garden");
+  const pending = await review();
+  const unspent = await allow();
+  const waiting = await allow();
+  expect((await exchangeProjectToken(waiting.exchange, one)).status).toBe(200);
+  const ticket = await records.preview(owner, {
+    ...waiting.target,
+    collection: "content",
+    key: "guide",
+  });
+  if (!ticket) throw Error("No pending ticket");
+  const checkOld = async () => {
+    expect((await post(original.access)).status).toBe(401);
+    expect((await original.read()).status).toBe(401);
+    expect(await finishProjectRequest(owner, pending, one, fresh())).toBeNull();
+    expect((await exchangeProjectToken(unspent.exchange, one)).status).toBe(400);
+    expect(
+      (
+        await exchangeProjectToken(
+          { ...base, grant_type: "refresh_token", refresh_token: original.refresh },
+          one,
+        )
+      ).status,
+    ).toBe(400);
+    expect(
+      await records.decide(owner, { ...waiting.target, action: "share", ticket: ticket.ticket }),
+    ).toBeNull();
+  };
+  await changeName("Garden Studio");
+  await checkOld();
+  const second = await connect("Garden Studio");
+  await changeName("Garden");
+  await checkOld();
+  expect((await second.read()).status).toBe(401);
+  const current = await connect("Garden");
+  for (const prior of [original, unspent, waiting, second]) {
+    expect(prior.target.grantId).not.toBe(current.target.grantId);
+    expect(await records.revoke(owner, prior.target)).toEqual(prior.target);
+    expect((await extract(await current.read())).id).toBe("guide");
+  }
+  expect(await records.revoke(owner, current.target)).toEqual(current.target);
+  await unchanged();
+});
+
 it("retains the owner controls and current read when a dependency blocks teardown", async () => {
   const choice = await allow();
   const minted = await exchangeProjectToken(choice.exchange, one);
@@ -611,12 +764,34 @@ it("retains the owner controls and current read when a dependency blocks teardow
   await service();
 });
 
+it("keeps all service methods intact when an RPC dependency blocks removal", async () => {
+  await root();
+  await db.exec(
+    "CREATE VIEW public.rpc_dependency AS SELECT public.pilot_project_review(NULL,NULL,NULL) AS sample",
+  );
+  await expect(db.exec(isolatedRollback())).rejects.toThrow(/other objects depend/);
+  await db.exec("ROLLBACK");
+  await verifyProcedures();
+  await db.exec("DROP VIEW public.rpc_dependency RESTRICT");
+  await service();
+  const choice = await allow();
+  expect(await records.revoke(owner, choice.target)).toEqual(choice.target);
+  await unchanged();
+});
+
 it("removes the isolated fixture without touching the old token or the project records", async () => {
   await root();
+  expect(used).toEqual(new Set(procedures.keys()));
   await db.exec(isolatedRollback());
-  expect(await one("SELECT to_regnamespace('pilot_oauth') IS NULL", [])).toBe(true);
   expect(
-    await one("SELECT count(*)::int FROM public.workspace_entities WHERE user_id=$1", [owner]),
+    await direct(
+      "SELECT count(*)::int FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname ~ '^pilot_project_'",
+      [],
+    ),
+  ).toBe(0);
+  expect(await direct("SELECT to_regnamespace('pilot_oauth') IS NULL", [])).toBe(true);
+  expect(
+    await direct("SELECT count(*)::int FROM public.workspace_entities WHERE user_id=$1", [owner]),
   ).toBe(3);
   await service();
   await unchanged();

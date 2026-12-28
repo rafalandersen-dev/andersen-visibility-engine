@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
+import { rpcIds, rpcInstall, rpcRollback } from "./rpc-design.mjs";
 
 const legacyResource = "https://milogrowth.com/api/mcp";
 export const PROJECT_RESOURCE = legacyResource + "/project";
@@ -77,7 +78,7 @@ const stores = [
 const sources = [
   [
     "lifecycle",
-    "6d84bb29e3b477b2cb143720ac41ca2aa5a070b97910c782cedf95147e1a79af",
+    "fbdcff114ae824ac555cf5580aa2e046f12f2d27bcb5ff70bdd3a89d90b17713",
     [0, 0, 0, 0, 0, 0],
   ],
   [
@@ -270,7 +271,9 @@ export function isolatedDesign() {
     "REVOKE ALL ON ALL TABLES IN SCHEMA pilot_oauth FROM PUBLIC,anon,authenticated,service_role;",
     request,
     ...sources.filter(([name]) => name === "return" || name === "manage").map(overlay),
-    `CREATE TEMP TABLE pilot_isolated_install AS SELECT ${capture} AS namespaces;`,
+    rpcInstall,
+    `CREATE TEMP TABLE pilot_isolated_install AS
+      SELECT ${capture} AS namespaces, ${rpcIds} AS wrappers;`,
     "COMMIT;",
   ].join("\n");
   assert.doesNotMatch(
@@ -307,10 +310,12 @@ export function isolatedRollback() {
     guard,
     `DO $$
 BEGIN
-  IF NOT EXISTS (SELECT FROM pg_temp.pilot_isolated_install WHERE namespaces=${capture})
+  IF NOT EXISTS (SELECT FROM pg_temp.pilot_isolated_install
+      WHERE namespaces=${capture} AND cardinality(wrappers)=15 AND wrappers=${rpcIds})
     THEN RAISE EXCEPTION 'same-session fixture required'; END IF;
 END;
 $$;`,
+    rpcRollback,
     ...drops,
     "DROP TABLE pg_temp.pilot_isolated_install;",
     "COMMIT;",

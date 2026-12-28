@@ -12,6 +12,12 @@ Run `node scripts/mcp-project-lifecycle/exercise-isolated.mjs` with the reposito
 
 The registry stays in `public.oauth_clients`. Project requests, codes, consents and tokens are separate under `pilot_oauth`. The service has no direct table access there. Public OAuth rows and their grants, including `public.consume_refresh_token`, stay intact. The exercise compares snapshots before, during and after teardown and tests legacy rotation inside a rolled-back transaction. Project disconnect never revokes the legacy client connection. Shared client disablement still applies to both flows.
 
+## Service adapter
+
+The isolated installer includes 15 named functions from `rpc-design.mjs` in the fixture's public schema. Each uses invoker privileges, an empty search path and a single explicit call. Only the service role among the three application roles can execute them. Installation refuses pre-existing overloads. Removal checks the installed object IDs and stops if a dependency remains.
+
+`project-rpc.server.ts` maps exact internal statements to these functions and requires every named parameter, including a null cursor. It accepts a server-side client and cancellation signal. Each call is independent. A failed or late response leaves the outcome unknown. No transaction is retried. The integration suite serializes all fifteen methods through the installed Supabase client, then substitutes an in-memory transport that runs the named calls under the PostgreSQL service role. This exercises the SQL and JSON contract. Real PostgREST schema discovery, network policy and production privileges still need private verification.
+
 ## Request and exchange
 
 The service calls `pilot_bound.request(client, redirect, scope, challenge, state)` with text parameters and receives a UUID or SQL NULL. The client must be an enabled public client with the exact registered redirect, allowed grant types and a 43-character S256 challenge. The state may be null. The scope requires `milo.projects.read` and may add `milo.content.read`, `milo.authority.read` and `offline_access` once each, in the submitted order. SQL sets a ten-minute deadline and fixes the resource to `https://milogrowth.com/api/mcp/project`.

@@ -11,7 +11,7 @@ it("tests isolated record approval and withdrawal in a disposable database", () 
       timeout: 60000,
     },
   );
-  expect(result).toContain("PASS 28 isolated lifecycle cases.");
+  expect(result).toContain("PASS 30 isolated lifecycle cases.");
 }, 65000);
 
 it("tests disconnect, fresh authorization and rollback in an empty database", () => {
