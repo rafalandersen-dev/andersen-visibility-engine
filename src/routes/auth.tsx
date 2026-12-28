@@ -13,6 +13,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
+import { AuthStorageNotice } from "@/components/AuthStorageNotice";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { z } from "zod";
 import { PLAN_META } from "@/lib/billing";
@@ -90,7 +91,7 @@ function modeFromParam(p: string | undefined, fromPublicEntry = false): Mode {
 
 function AuthPage() {
   const { language, chooseLanguage, t } = useAuthLanguage();
-  const { session, loading } = useAuth();
+  const { session, loading, storageBlocked } = useAuth();
   const navigate = useNavigate();
   const search = Route.useSearch();
   const fromPublicEntry = isPublicEntry(search);
@@ -138,6 +139,16 @@ function AuthPage() {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, session, navigate]);
+
+  if (storageBlocked)
+    return (
+      <AuthStorageNotice
+        headingKey={headingKey}
+        language={language}
+        chooseLanguage={chooseLanguage}
+        t={t}
+      />
+    );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

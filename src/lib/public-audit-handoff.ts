@@ -47,8 +47,10 @@ export interface AuditFirstAction {
 
 export type HandoffStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length">;
 
+type AuditReceipt = { projectId: string; opportunityId: string };
+type ReadFailure = { status: "missing" | "expired" | "unavailable" };
 export type HandoffRead =
-  { status: "ok"; action: AuditFirstAction } | { status: "missing" | "expired" | "unavailable" };
+  { status: "ok"; action: AuditFirstAction } | ({ status: "receipt" } & AuditReceipt) | ReadFailure;
 
 export function auditWebsiteParam(value: unknown): string | undefined {
   if (typeof value !== "string") return;
@@ -201,6 +203,8 @@ export function createHandoff(
 ): string | null {
   if (!storage || !isVerifiedAction(action)) return null;
   try {
+    if (typeof navigator === "undefined" || typeof navigator.locks?.request !== "function")
+      return null;
     purgeExpired(storage, now);
     const ref = randomHex();
     if (!REF_RE.test(ref)) return null;
@@ -224,7 +228,16 @@ type StoredHandoff = {
   expiresAt: number;
   ownerId?: string;
 };
-type StoredRead = { status: "ok"; entry: StoredHandoff } | Exclude<HandoffRead, { status: "ok" }>;
+type StoredReceipt = { v: 3; ownerId: string; expiresAt: number } & AuditReceipt;
+type StoredRead = { status: "ok"; entry: StoredHandoff | StoredReceipt } | ReadFailure;
+
+export function isHandoffChange(key: string | null, ref: string): boolean {
+  return key === null || key === KEY_PREFIX + ref;
+}
+
+function validId(id: unknown): id is string {
+  return typeof id === "string" && !!id.trim() && id.length <= 512;
+}
 
 function readEntry(
   storage: HandoffStorage | null | undefined,
@@ -235,11 +248,15 @@ function readEntry(
   try {
     const raw = storage.getItem(KEY_PREFIX + ref);
     if (!raw) return { status: "missing" };
-    const entry = JSON.parse(raw) as StoredHandoff | null;
+    const entry = JSON.parse(raw) as StoredHandoff | StoredReceipt | null;
     if (
       !entry ||
-      entry.v !== 2 ||
-      !isVerifiedAction(entry.action) ||
+      !(entry.v === 2
+        ? isVerifiedAction(entry.action)
+        : entry.v === 3 &&
+          validId(entry.ownerId) &&
+          validId(entry.projectId) &&
+          validId(entry.opportunityId)) ||
       !Number.isSafeInteger(entry.expiresAt) ||
       entry.expiresAt > now + HANDOFF_TTL_MS ||
       (entry.ownerId !== undefined && (typeof entry.ownerId !== "string" || !entry.ownerId.trim()))
@@ -265,9 +282,11 @@ export function readHandoff(
   if (!ownerId) return { status: "unavailable" };
   const read = readEntry(storage, ref, now);
   if (read.status !== "ok") return read;
-  return read.entry.ownerId === ownerId
-    ? { status: "ok", action: read.entry.action }
-    : { status: "unavailable" };
+  if (read.entry.ownerId !== ownerId) return { status: "unavailable" };
+  const entry = read.entry;
+  return entry.v === 3
+    ? { status: "receipt", projectId: entry.projectId, opportunityId: entry.opportunityId }
+    : { status: "ok", action: entry.action };
 }
 
 /** First authenticated account claims this anonymous scan under a same-origin, cross-tab lock. */
@@ -281,7 +300,7 @@ export async function claimHandoff(
     return await navigator.locks.request(KEY_PREFIX + ref, () => {
       const read = readEntry(storage, ref, Date.now());
       if (read.status !== "ok") return read;
-      if (read.entry.ownerId === undefined) {
+      if (read.entry.v === 2 && read.entry.ownerId === undefined) {
         storage.setItem(KEY_PREFIX + ref, JSON.stringify({ ...read.entry, ownerId }));
       }
       return readHandoff(storage, ref, ownerId);
@@ -289,6 +308,74 @@ export async function claimHandoff(
   } catch {
     return { status: "unavailable" };
   }
+}
+
+/** Consume the finding on confirmation. Keep only the owner's row pointers for the remaining lifetime. */
+export function rememberAuditSave(
+  storage: HandoffStorage | null,
+  ref: string,
+  ownerId: string,
+  receipt: AuditReceipt,
+): void {
+  if (
+    !storage ||
+    !validId(ownerId) ||
+    !validId(receipt.projectId) ||
+    !validId(receipt.opportunityId)
+  )
+    return;
+  const read = readEntry(storage, ref, Date.now());
+  if (read.status !== "ok" || read.entry.v !== 2 || read.entry.ownerId !== ownerId) return;
+  const entry: StoredReceipt = {
+    v: 3,
+    ownerId,
+    projectId: receipt.projectId,
+    opportunityId: receipt.opportunityId,
+    expiresAt: read.entry.expiresAt,
+  };
+  try {
+    storage.setItem(KEY_PREFIX + ref, JSON.stringify(entry));
+  } catch {
+    // Don't leave the original text behind if the browser now refuses writes.
+    discardHandoff(storage, ref, ownerId);
+  }
+}
+
+/** A browser pointer alone cannot prove a save or supply any of the displayed content. */
+export function resolveAuditReceipt(
+  receipt: AuditReceipt,
+  projects: readonly Project[],
+  confirmed: readonly Opportunity[],
+) {
+  const project = projects.find((p) => p.id === receipt.projectId);
+  const record = confirmed.find(
+    (o) => o.id === receipt.opportunityId && o.projectId === receipt.projectId,
+  );
+  if (
+    !project ||
+    !auditProjectReady(project) ||
+    !record ||
+    record.deletedAt ||
+    record.status === "archived" ||
+    record.status === "Discarded"
+  )
+    return null;
+  const action = savedAuditAction(record);
+  if (
+    !action ||
+    record.requestId !== auditRequestId(action) ||
+    !matchingProjects([project], action.url).length
+  )
+    return null;
+  return {
+    action,
+    result: {
+      status: "already-saved" as const,
+      opportunityId: record.id,
+      projectId: project.id,
+      projectName: project.name,
+    },
+  };
 }
 
 export function discardHandoff(
@@ -335,7 +422,7 @@ export function auditSetupPath(
 
 export function auditProjectReady(project: Project): boolean {
   // Only projects created before the setup flag existed use business name as the fallback.
-  return project.setupComplete !== false && isProjectSetupComplete(project);
+  return isProjectSetupComplete(project);
 }
 
 /** A subdirectory project covers its own pages; sibling storefronts on the same host stay separate. */
@@ -348,9 +435,7 @@ export function matchingProjects(projects: readonly Project[], url: string): Pro
     const website = auditWebsiteParam(project.websiteUrl);
     if (!website || siteHost(website) !== pageHost) return false;
     const projectPath = new URL(website).pathname.replace(/\/+$/, "");
-    return (
-      projectPath === "" || pagePath === projectPath || pagePath.startsWith(projectPath + "/")
-    );
+    return projectPath === "" || pagePath === projectPath || pagePath.startsWith(projectPath + "/");
   });
 }
 

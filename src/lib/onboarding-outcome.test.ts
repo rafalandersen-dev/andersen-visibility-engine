@@ -49,6 +49,16 @@ function fixture(
     setReviewProjectId: vi.fn(),
     setCompletedProjectId: vi.fn(),
     reviewProjectId: "test-project",
+    completedProjectId: "test-project",
+    pendingCompletion: { current: null },
+    ownerId: "test-owner",
+    setupEpoch: 1,
+    canRetryCompletion: (id: string) => id === "test-project",
+    selectSetupProject: (id: string) => id === "test-project",
+    currentSetupProject: (id: string) =>
+      id === "test-project"
+        ? { id, websiteUrl: options.auditFails ? "https://example.invalid" : "" }
+        : null,
     pendingProjectId: { current: "test-project" },
     updateProject: vi.fn(),
     persistSetupProject: vi.fn(),

@@ -442,23 +442,33 @@ export async function recordScheduledPublishFailure(
   preserveSourceSchedule = false,
   // The legacy stale-claim reaper returns only owner and asset identifiers.
   projectId?: string,
+  booking?: { queueId: string; publishAt: string },
 ): Promise<void> {
-  await mutateWorkspace(userId, (data) => ({
-    data: applyAssetPatch(
-      data,
-      assetId,
-      scheduledPublishFailurePatch(
-        (projectId === undefined
-          ? findAssetAndProject(data, assetId)
-          : scheduledTarget(data, assetId, projectId)
-        ).asset,
-        message,
-        terminal,
-        preserveSourceSchedule,
+  await mutateWorkspace(userId, (data) => {
+    const { asset } =
+      projectId === undefined
+        ? findAssetAndProject(data, assetId)
+        : scheduledTarget(data, assetId, projectId);
+    // The owner may have moved the slot after a stale worker was reaped.
+    // Recheck the mirror on every revision retry before writing this failure.
+    // First sends have a time only. Updates also carry a specific queue ID.
+    if (
+      booking &&
+      (asset.scheduledPublishStatus !== "pending" ||
+        Date.parse(asset.scheduledPublishAt ?? "") !== Date.parse(booking.publishAt) ||
+        (asset.scheduledPublishedUpdate &&
+          asset.scheduledPublishedUpdate.queueId !== booking.queueId))
+    )
+      return { data, result: null };
+    return {
+      data: applyAssetPatch(
+        data,
+        assetId,
+        scheduledPublishFailurePatch(asset, message, terminal, preserveSourceSchedule),
       ),
-    ),
-    result: null,
-  }));
+      result: null,
+    };
+  });
 }
 
 /** Clear the schedule mirror when a queued publish is cancelled by the user. */

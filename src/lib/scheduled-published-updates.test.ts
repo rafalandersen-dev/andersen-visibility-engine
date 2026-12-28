@@ -396,6 +396,65 @@ describe("scheduled published update at fire time", () => {
     expect(h.liveSend).toHaveBeenCalledOnce();
   });
 
+  // The earlier claim's workspace mutation can run after the owner rebooked
+  // or after a concurrent edit forced the mutation to read a newer revision.
+  const booking = { queueId: QUEUE, publishAt: "2026-11-17T09:00:00+01:00" };
+  it.each([true, false])(
+    "preserves a same-time replacement with a different update ID (terminal=%s)",
+    async (terminal) => {
+      const next = "00000000-0000-4000-8000-0000000000bb";
+      seed({ ...live, scheduledPublishedUpdate: scheduledUpdateIntent(live, next, HASH) });
+      const before = structuredClone(h.store.data);
+      await recordScheduledPublishFailure(owner, "a", "Old request", terminal, true, "p", booking);
+      expect(h.store.data).toEqual(before);
+    },
+  );
+
+  it.each(["2026-11-17T08:30:00Z", "2026-11-18T08:00:00Z", "2026-11-18T08:30:00Z"])(
+    "does not erase a first send rescheduled for %s",
+    async (at) => {
+      seed({
+        id: "a",
+        projectId: "p",
+        scheduledPublishAt: at,
+        scheduledPublishStatus: "pending",
+      } as ContentAsset);
+      const before = structuredClone(h.store.data);
+      await recordScheduledPublishFailure(
+        owner,
+        "a",
+        "Stale confirmation",
+        true,
+        false,
+        "p",
+        booking,
+      );
+      expect(h.store.data).toEqual(before);
+    },
+  );
+
+  it("preserves a later review hold even if its instant and update ID still match", async () => {
+    seed({
+      ...armed(),
+      scheduledPublishStatus: "review_required",
+      scheduledPublishError: "publication_approval_required",
+    });
+    const before = structuredClone(h.store.data);
+    await recordScheduledPublishFailure(owner, "a", "Late failure", true, false, "p", booking);
+    expect(h.store.data).toEqual(before);
+  });
+
+  it("still records a source hold for the same booking at an equivalent offset", async () => {
+    seed(armed());
+    await recordScheduledPublishFailure(owner, "a", "Source unavailable", true, true, "p", booking);
+    expect(stored()).toMatchObject({
+      scheduledPublishStatus: "failed",
+      scheduledPublishError: "Source unavailable",
+      sourceHeldPublishAt: live.scheduledPublishAt,
+      scheduledPublishedUpdate: undefined,
+    });
+  });
+
   it("keeps the intent through a retryable preflight failure, then still updates on retry", async () => {
     const { recordScheduledPublishFailure } = await import("./publish.server");
     seed(armed());

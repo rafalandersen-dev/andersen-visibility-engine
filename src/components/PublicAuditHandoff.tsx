@@ -11,12 +11,14 @@ import {
   browserHandoffStorage,
   discardHandoff,
   isAuditOpportunity,
+  rememberAuditSave,
+  resolveAuditReceipt,
+  isHandoffChange,
   matchingProjects,
   type HandoffRead,
   saveAuditAction,
   siteHost,
   type AuditFirstAction,
-  type SaveResult,
 } from "@/lib/public-audit-handoff";
 import {
   auditSaveDeps,
@@ -52,9 +54,12 @@ export function AuditFirstActionCard({
   return (
     <section
       aria-labelledby={`${id}-eyebrow`}
-      className="rounded-lg border border-gold/40 bg-gold/5 p-5 sm:p-6"
+      className="rounded-lg border border-gold/40 bg-gold/5 p-5 [overflow-wrap:anywhere] sm:p-6"
     >
-      <h2 id={`${id}-eyebrow`} className="font-sans text-xs font-semibold uppercase tracking-[0.12em] text-foreground/75">
+      <h2
+        id={`${id}-eyebrow`}
+        className="font-sans text-xs font-semibold uppercase tracking-[0.12em] text-foreground/75"
+      >
         {t("auditHandoff.eyebrow")}
       </h2>
       <div className={compact ? "mt-4 grid gap-4" : "mt-4 grid gap-4 md:grid-cols-2"}>
@@ -117,22 +122,50 @@ export function AuditHandoffReview({
   const projects = useStore((s) => s.projects);
   const activeProjectId = useStore((s) => s.activeProjectId);
   const navigate = useNavigate();
+  const confirmed = useConfirmedOpportunities();
+  const currentOwner = useStore((s) => s.hydrated && s.userId === ownerId);
   const [read, setRead] = useState<HandoffRead | null>(null);
   useEffect(() => {
-    let current = true;
-    void claimHandoff(browserHandoffStorage(), auditRef, ownerId).then((value) => {
-      if (current) setRead(value);
-    });
+    let generation = 0;
+    async function check() {
+      const turn = ++generation;
+      const value = await claimHandoff(browserHandoffStorage(), auditRef, ownerId);
+      if (turn !== generation) return;
+      if (
+        value.status === "receipt" &&
+        getState().userId === ownerId &&
+        !getState().opportunities.some(
+          (o) => o.id === value.opportunityId && o.projectId === value.projectId,
+        )
+      ) {
+        // Another tab may just have saved it. A dirty local workspace refuses this read.
+        try {
+          await auditSaveDeps.reloadWorkspaceForUser(ownerId);
+        } catch {
+          // A receipt still needs a matching confirmed record below.
+        }
+      }
+      if (turn === generation) setRead(value);
+    }
+    function onStorage(event: StorageEvent) {
+      if (isHandoffChange(event.key, auditRef)) void check();
+    }
+    window.addEventListener("storage", onStorage);
+    void check();
     return () => {
-      current = false;
+      generation++;
+      window.removeEventListener("storage", onStorage);
     };
   }, [auditRef, ownerId]);
   const [chosen, setChosen] = useState("");
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<AuditHandoffKey | null>(null);
-  const [result, setResult] = useState<
-    (SaveResult & { projectName: string; projectId: string }) | null
-  >(null);
+  const [savedHere, setSavedHere] = useState(false);
+  const reopened =
+    currentOwner && read?.status === "receipt"
+      ? resolveAuditReceipt(read, projects, confirmed)
+      : null;
+  const result = reopened?.result;
   const busy = useRef(false);
 
   if (!read)
@@ -141,7 +174,8 @@ export function AuditHandoffReview({
         {t("auditHandoff.loading")}
       </p>
     );
-  if (read.status !== "ok") {
+  const action = read.status === "ok" ? read.action : reopened?.action;
+  if (!currentOwner || !action) {
     return (
       <section role="status" className="rounded-lg border border-border bg-card p-6 space-y-3">
         <h2 className="font-display text-xl">{t("auditHandoff.unavailableTitle")}</h2>
@@ -158,7 +192,6 @@ export function AuditHandoffReview({
     );
   }
 
-  const { action } = read;
   const sameSite = matchingProjects(projects, action.url);
   const matches = sameSite.filter(auditProjectReady);
   const incomplete = sameSite.filter((p) => !auditProjectReady(p));
@@ -179,11 +212,19 @@ export function AuditHandoffReview({
         { storage: browserHandoffStorage(), ref: auditRef, ownerId },
         target.id,
       );
-      discardHandoff(browserHandoffStorage(), auditRef, ownerId);
-      setResult({ ...saved, projectName: target.name, projectId: target.id });
+      const receipt = { projectId: target.id, opportunityId: saved.opportunityId };
+      rememberAuditSave(browserHandoffStorage(), auditRef, ownerId, receipt);
+      setSavedHere(saved.status === "saved");
+      setRead({ status: "receipt", ...receipt });
     } catch (e) {
-      if (e instanceof AuditSaveError && e.reason === "unavailable")
+      if (e instanceof AuditSaveError && e.reason === "unavailable") {
+        const latest = await claimHandoff(browserHandoffStorage(), auditRef, ownerId);
+        if (latest.status === "receipt" && getState().userId === ownerId) {
+          setRead(latest);
+          return;
+        }
         setRead({ status: "unavailable" });
+      }
       setError(
         e instanceof AuditSaveError && e.reason === "not_ready"
           ? "auditHandoff.notReady"
@@ -196,14 +237,14 @@ export function AuditHandoffReview({
   }
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-5 [overflow-wrap:anywhere]">
       <h1 className="font-display text-2xl md:text-3xl">{t("auditHandoff.reviewTitle")}</h1>
       <AuditFirstActionCard action={action} language={language} id="audit-review" />
 
       {result ? (
         <div role="status" className="rounded-lg border border-border bg-card p-5 space-y-3">
           <p className="text-sm">
-            {t(result.status === "saved" ? "auditHandoff.saved" : "auditHandoff.alreadySaved", {
+            {t(savedHere ? "auditHandoff.saved" : "auditHandoff.alreadySaved", {
               project: result.projectName,
             })}
           </p>
@@ -215,14 +256,24 @@ export function AuditHandoffReview({
                 busy.current = true;
                 setSaving(true);
                 try {
+                  const available = () => {
+                    const state = getState();
+                    return (
+                      state.hydrated &&
+                      state.userId === ownerId &&
+                      resolveAuditReceipt(result, state.projects, state.opportunities)
+                    );
+                  };
+                  if (!available()) throw new Error("Action unavailable");
                   if (getState().activeProjectId !== result.projectId)
                     setActiveProject(result.projectId);
                   await saveWorkspaceNow();
-                  if (getState().userId === ownerId)
-                    await navigate({
-                      to: "/app/plan",
-                      search: { view: "list", selected: result.opportunityId },
-                    });
+                  if (!available() || getState().activeProjectId !== result.projectId)
+                    throw new Error("Project changed");
+                  await navigate({
+                    to: "/app/plan",
+                    search: { view: "list", selected: result.opportunityId },
+                  });
                 } catch {
                   setError("auditHandoff.openFailed");
                 } finally {
@@ -262,12 +313,19 @@ export function AuditHandoffReview({
           <div className="flex flex-wrap gap-2">
             {incomplete.length ? (
               incomplete.map((p) => (
-                <Button key={p.id} onClick={() => onSetupProject(action, p.id)}>
+                <Button
+                  className="h-auto min-h-9 max-w-full whitespace-normal"
+                  key={p.id}
+                  onClick={() => onSetupProject(action, p.id)}
+                >
                   {t("auditHandoff.resumeProject", { project: p.name })}
                 </Button>
               ))
             ) : (
-              <Button onClick={() => onSetupProject(action)}>
+              <Button
+                className="h-auto min-h-9 max-w-full whitespace-normal"
+                onClick={() => onSetupProject(action)}
+              >
                 {t("auditHandoff.setupProject")}
               </Button>
             )}
@@ -339,7 +397,10 @@ export function SavedAuditActions({ language }: { language: string }) {
       aria-labelledby="saved-audit-actions"
       className="mb-6 rounded-lg border border-border bg-card p-5"
     >
-      <h2 id="saved-audit-actions" className="font-sans text-xs font-semibold uppercase tracking-[0.12em] text-foreground/75">
+      <h2
+        id="saved-audit-actions"
+        className="font-sans text-xs font-semibold uppercase tracking-[0.12em] text-foreground/75"
+      >
         {auditHandoffText(language, "auditHandoff.savedTitle")}
       </h2>
       <ul className="mt-3 space-y-3">

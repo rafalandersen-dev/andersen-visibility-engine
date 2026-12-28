@@ -16,6 +16,7 @@ vi.mock("./publish.server", () => ({
 }));
 import { PublishPreflightCapacityError } from "./publish-outcome";
 import { runScheduledPublishes } from "./publish-cron.server";
+const bookedAt = "2026-09-10T09:00:00+00:00";
 beforeEach(() => {
   vi.resetAllMocks();
   mocked.update.mockReturnValue({ eq: mocked.eq });
@@ -24,7 +25,16 @@ beforeEach(() => {
   mocked.rpc.mockImplementation(async (name) => ({
     data:
       name === "claim_scheduled_publishes"
-        ? [{ id: "row", user_id: "owner", project_id: "p", asset_id: "a", attempts: 1 }]
+        ? [
+            {
+              id: "row",
+              user_id: "owner",
+              project_id: "p",
+              asset_id: "a",
+              attempts: 1,
+              publish_at: bookedAt,
+            },
+          ]
         : [],
     error: null,
   }));
@@ -116,6 +126,7 @@ describe("scheduled publication refresh budget", () => {
       true,
       true,
       "p",
+      { queueId: "row", publishAt: bookedAt },
     );
     expect(mocked.update).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
     expect(mocked.rpc.mock.calls.at(-1)?.[0]).toBe("record_cron_heartbeat");
@@ -126,7 +137,16 @@ it("defers preflight failures with a separate retry budget and preserves connect
   mocked.rpc.mockImplementation(async (name) => ({
     data:
       name === "claim_scheduled_publishes"
-        ? [{ id: "row", user_id: "owner", project_id: "p", asset_id: "a", attempts: 3 }]
+        ? [
+            {
+              id: "row",
+              user_id: "owner",
+              project_id: "p",
+              asset_id: "a",
+              attempts: 3,
+              publish_at: bookedAt,
+            },
+          ]
         : [],
     error: null,
   }));
@@ -149,6 +169,7 @@ it("defers preflight failures with a separate retry budget and preserves connect
     false,
     false,
     "p",
+    { queueId: "row", publishAt: bookedAt },
   );
 });
 

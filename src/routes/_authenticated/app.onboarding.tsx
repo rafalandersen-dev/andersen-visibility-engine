@@ -20,6 +20,8 @@ import {
   setActiveProject,
   addService,
   saveWorkspaceNow,
+  getConfirmedSetup,
+  getWorkspaceSaveContext,
   getState,
   ProjectLimitError,
 } from "@/lib/store";
@@ -233,6 +235,8 @@ function OwnedOnboardingWizard({
   }, []);
   const pendingProjectId = useRef(audit?.projectId ?? "");
   const [reviewProjectId, setReviewProjectId] = useState("");
+  // Only Continue / Skip may retry this exact in-memory row after a failed save.
+  const pendingCompletion = useRef<{ ownerId: string; epoch: number; row: Project } | null>(null);
   // Setup saved with zero AI calls. AI work is offered afterwards and needs explicit consent.
   const [completedProjectId, setCompletedProjectId] = useState("");
   const [aiConsent, setAiConsent] = useState(false);
@@ -274,12 +278,17 @@ function OwnedOnboardingWizard({
           baseline?: Partial<Project>;
         };
         const ownedProject = getState().projects.find((project) => project.id === saved.projectId);
-        if (ownedProject) {
-          pendingProjectId.current = ownedProject.id;
+        // Keep the identity of a saved review or completion even if its project
+        // disappeared. Never turn it back into an editable draft for another project.
+        const restoredId =
+          ownedProject?.id ??
+          (!audit && (saved.completed || saved.review) ? saved.projectId : undefined);
+        if (restoredId) {
+          pendingProjectId.current = restoredId;
           baseline.current = saved.baseline;
-          setIntakeProjectId(ownedProject.id);
-          if (saved.review) setReviewProjectId(ownedProject.id);
-          if (saved.completed) setCompletedProjectId(ownedProject.id);
+          setIntakeProjectId(restoredId);
+          if (saved.review) setReviewProjectId(restoredId);
+          if (saved.completed) setCompletedProjectId(restoredId);
         }
         if (["website", "document", "skip"].includes(saved.setupPath ?? ""))
           setSetupPath(saved.setupPath!);
@@ -530,29 +539,49 @@ function OwnedOnboardingWizard({
 
   async function handleGenerate(reviewed = false, useAi = false) {
     if (generatingRef.current) return;
+    const savedTarget = useAi ? completedProjectId : reviewed && !audit ? reviewProjectId : "";
+    const retry = !useAi && !audit && reviewed && !!pendingCompletion.current;
+    if ((useAi || savedTarget) && !selectSetupProject(savedTarget, retry)) return;
     generatingRef.current = true;
     setGenerating(true);
+    function finish() {
+      generatingRef.current = false;
+      if (alive.current) setGenerating(false);
+    }
     setGenStatus(t("onboarding.genStatus.saving"));
     let projectId = "";
     try {
-      if (
+      // Consent starts work on the already saved project. A restored form
+      // must never recreate it or replay older fields and services over it.
+      if (useAi) projectId = completedProjectId;
+      else if (
         reviewed &&
         reviewProjectId &&
         getState().projects.some((project) => project.id === reviewProjectId)
       ) {
         projectId = reviewProjectId;
-        updateProject(projectId, {
-          setupComplete: true,
-          onboardingCompletedAt: new Date().toISOString(),
-        });
+        if (!retry) {
+          updateProject(projectId, {
+            setupComplete: true,
+            onboardingCompletedAt: new Date().toISOString(),
+          });
+          if (!audit) {
+            const row = getState().projects.find((project) => project.id === projectId);
+            if (!row) throw new Error("onboarding_project_changed");
+            pendingCompletion.current = { ownerId, epoch: setupEpoch, row };
+          }
+        }
         await saveWorkspaceNow();
+        if (!audit && !canRetryCompletion(projectId)) throw new Error("onboarding_project_changed");
+        pendingCompletion.current = null;
       } else projectId = await persistSetupProject(reviewed || Boolean(audit));
       if (!alive.current) return;
       const existingServices = getState().services.filter((s) => s.projectId === projectId);
       const serviceKeys = new Set(
         existingServices.map((service) => `${service.kind}:${service.name.trim().toLowerCase()}`),
       );
-      for (const sv of w.services.filter((x) => x.name.trim())) {
+      const servicesToSave = useAi ? [] : w.services.filter((x) => x.name.trim());
+      for (const sv of servicesToSave) {
         const key = `${sv.kind}:${sv.name.trim().toLowerCase()}`;
         if (serviceKeys.has(key)) continue;
         serviceKeys.add(key);
@@ -571,9 +600,7 @@ function OwnedOnboardingWizard({
     } catch (e) {
       if (e instanceof ProjectLimitError) {
         toast.error(e.message);
-        generatingRef.current = false;
-        setGenerating(false);
-        return;
+        return finish();
       }
       toast.error(
         t(
@@ -582,9 +609,7 @@ function OwnedOnboardingWizard({
             : "onboarding.toast.saveError",
         ),
       );
-      generatingRef.current = false;
-      setGenerating(false);
-      return;
+      return finish();
     }
 
     if (!alive.current) return;
@@ -599,21 +624,22 @@ function OwnedOnboardingWizard({
     }
     if (!reviewed) {
       setReviewProjectId(projectId);
-      generatingRef.current = false;
-      setGenerating(false);
-      return;
+      return finish();
     }
     // Setup is complete and saved with zero AI calls. Generation below runs only
     // after the customer explicitly asks for it on the completion screen.
     if (!useAi) {
       setCompletedProjectId(projectId);
-      generatingRef.current = false;
-      setGenerating(false);
-      return;
+      return finish();
     }
 
     // Setup remains saved if generation is unavailable. Only fulfilled work may
     // be described as ready, and a failed plan must not start a fallback draft.
+    const target = currentSetupProject(projectId);
+    if (!target) {
+      toast.error(t("knowledge.ui.projectChanged"));
+      return finish();
+    }
     let planReady = false;
     let foundationComplete = false;
     try {
@@ -622,14 +648,15 @@ function OwnedOnboardingWizard({
       tasks.push(
         (async () => {
           await generateSeoOpportunities(projectId);
-          if (alive.current) {
+          if (currentSetupProject(projectId)) {
             await generateContentCalendar(projectId);
             planReady = true;
           }
         })(),
       );
-      if (w.websiteUrl.trim()) {
-        tasks.push(runSiteAudit(projectId, w.websiteUrl.trim()));
+      const website = target.websiteUrl?.trim();
+      if (website) {
+        tasks.push(runSiteAudit(projectId, website));
       }
       const comps = w.competitorUrls.map((c) => c.trim()).filter(Boolean);
       if (comps.length) {
@@ -653,7 +680,7 @@ function OwnedOnboardingWizard({
       const project = s.projects.find((p) => p.id === projectId);
       const opps = s.opportunities.filter((o) => o.projectId === projectId);
       const top = pickSampleOpportunity(opps, project?.primaryLanguage ?? "English");
-      if (planReady && top) {
+      if (planReady && top && currentSetupProject(projectId)) {
         setGenStatus(t("onboarding.genStatus.sample"));
         const asset = await generateContentForOpportunity(
           top.id,
@@ -665,6 +692,7 @@ function OwnedOnboardingWizard({
       /* non-fatal — the plan alone is still a valid first-run */
     }
 
+    if (!alive.current || !selectSetupProject(projectId)) return finish();
     try {
       sessionStorage.removeItem(draftKey);
     } catch {
@@ -682,8 +710,7 @@ function OwnedOnboardingWizard({
     }
     // Only now: the Generate button must stay dead until the route is gone
     // (a re-click would addProject() a duplicate — CreateContentDialog pattern).
-    generatingRef.current = false;
-    setGenerating(false);
+    finish();
   }
 
   const canContinue = step === 3 ? Boolean(w.businessName.trim()) : true; // only business name is required
@@ -695,22 +722,66 @@ function OwnedOnboardingWizard({
       /* The project is saved either way. */
     }
   }
-  function openFirstStep(kind: FirstStep["kind"]) {
+  const setupEpoch = getWorkspaceSaveContext().epoch;
+  function currentSetupProject(projectId: string) {
+    if (!alive.current || user?.id !== ownerId || getWorkspaceSaveContext().epoch !== setupEpoch)
+      return null;
+    const confirmed = getConfirmedSetup(ownerId, projectId);
+    return confirmed?.unchanged ? confirmed.project : null;
+  }
+  function canRetryCompletion(projectId: string) {
+    const pending = pendingCompletion.current;
+    return (
+      !!pending &&
+      alive.current &&
+      user?.id === ownerId &&
+      pending.ownerId === ownerId &&
+      pending.epoch === setupEpoch &&
+      setupEpoch === getWorkspaceSaveContext().epoch &&
+      pending.row.id === projectId &&
+      getState().projects.includes(pending.row) &&
+      !!getConfirmedSetup(ownerId, projectId)
+    );
+  }
+  function selectSetupProject(projectId: string, retry = false) {
+    if (!(retry ? canRetryCompletion(projectId) : currentSetupProject(projectId))) {
+      toast.error(t("knowledge.ui.projectChanged"));
+      return false;
+    }
+    // These destination routes read the active project, not the wizard draft.
+    if (getState().activeProjectId !== projectId) setActiveProject(projectId);
+    return true;
+  }
+  function openFirstStep(kind: FirstStep["kind"] | "today") {
+    if (!selectSetupProject(completedProjectId)) return;
     leave();
+    if (kind === "today") return void navigate({ to: "/app/today" });
     if (kind === "addService") return void navigate({ to: "/app/services" });
     if (kind === "connectSite") return void navigate({ to: "/app/connect" });
     void navigate({ to: "/app/setup", search: { new: undefined } });
   }
 
-  const completedProject = completedProjectId
-    ? getState().projects.find((project) => project.id === completedProjectId)
-    : undefined;
-  if (completedProject && user) {
-    // Built only from what the customer entered: the first gap, never an invented result.
-    const first = firstUsefulStep(
-      completedProject,
-      getState().services.filter((service) => service.projectId === completedProject.id),
+  const savedId = completedProjectId || reviewProjectId;
+  const savedSetup = savedId ? getConfirmedSetup(ownerId, savedId) : null;
+  const reviewPending = !completedProjectId && pendingCompletion.current;
+  if (
+    !audit &&
+    !generating &&
+    savedId &&
+    !(reviewPending ? canRetryCompletion(savedId) : savedSetup?.unchanged)
+  )
+    return (
+      <main lang={w.appLanguage} className="milo-public milo-intake">
+        <p role="alert">{t("knowledge.ui.projectChanged")}</p>
+        <Button onClick={() => void navigate({ to: "/app", search: {} })}>
+          {t("chat.history")}
+        </Button>
+      </main>
     );
+  if (completedProjectId && savedSetup && user) {
+    const completedProject = savedSetup.project;
+    // Built only from what the customer entered: the first gap, never an invented result.
+    const first = firstUsefulStep(completedProject, savedSetup.services);
     const subject = "subject" in first ? { subject: first.subject } : undefined;
     const paidPlan = paidPlanInterest(planInterest);
     const suggestion = copyTask(copyFix, w.appLanguage);
@@ -732,8 +803,7 @@ function OwnedOnboardingWizard({
                 className="h-auto min-h-9 whitespace-normal"
                 disabled={generating}
                 onClick={() => {
-                  if (!getState().projects.some((p) => p.id === completedProject.id)) return;
-                  setActiveProject(completedProject.id);
+                  if (!selectSetupProject(completedProject.id)) return;
                   leave();
                   void navigate({ to: "/app/plan", search: { view: "discover", copyFix } });
                 }}
@@ -798,14 +868,7 @@ function OwnedOnboardingWizard({
               }}
             />
           ) : null}
-          <Button
-            variant="ghost"
-            disabled={generating}
-            onClick={() => {
-              leave();
-              void navigate({ to: "/app/today" });
-            }}
-          >
+          <Button variant="ghost" disabled={generating} onClick={() => openFirstStep("today")}>
             {c("continuity.today.cta")}
           </Button>
         </div>
@@ -845,7 +908,10 @@ function OwnedOnboardingWizard({
             <Button
               variant="ghost"
               disabled={knowledgeBusy}
-              onClick={() => navigate({ to: "/app/setup", search: { new: undefined } })}
+              onClick={() => {
+                if (selectSetupProject(reviewProjectId))
+                  void navigate({ to: "/app/setup", search: { new: undefined } });
+              }}
             >
               {" "}
               {t("knowledge.ui.finishLater")}{" "}
