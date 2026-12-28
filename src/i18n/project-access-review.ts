@@ -1,0 +1,125 @@
+import type { OnboardingLanguage } from "@/lib/types";
+
+const en = {
+  title: "Review project access",
+  limit: "Read-only access to one project",
+  project: "Project",
+  projectId: "Project ID",
+  account: "Signed in as",
+  app: "App name supplied by the requester",
+  clientId: "Client ID",
+  reads: "What the app could read",
+  "milo.projects.read": "Project name and ID",
+  "milo.content.read": "Titles and text of approved content, plus approved opportunity titles",
+  "milo.authority.read": "Titles of approved authority opportunities",
+  records: "You must approve each individual record before the app can read it.",
+  restricted:
+    "This access cannot create, edit, delete or publish anything. Earlier permissions stay unchanged.",
+  offline_access: "The app requests access while you’re away. It still expires at the time shown.",
+  online: "No offline access requested.",
+  expires: "Access ends",
+  deadline: "Decide by",
+  allow: "Allow read access",
+  cancel: "Cancel",
+  busy: "Confirming your choice…",
+  allowed: "You selected read access.",
+  cancelled: "You selected cancel.",
+  invalid: "This request is unavailable. Reopen it from the correct account.",
+  expired: "This request has expired. Start a new request to continue.",
+  error: "Milo couldn’t confirm your choice. Reopen the request to check its status.",
+};
+type Labels = typeof en;
+
+const pl: Labels = {
+  title: "Sprawdź dostęp do projektu",
+  limit: "Tylko odczyt jednego projektu",
+  project: "Projekt",
+  projectId: "Identyfikator projektu",
+  account: "Zalogowano jako",
+  app: "Nazwa aplikacji podana przez wnioskodawcę",
+  clientId: "Identyfikator klienta",
+  reads: "Co aplikacja będzie mogła odczytać",
+  "milo.projects.read": "Nazwę i identyfikator projektu",
+  "milo.content.read": "Tytuły i tekst zatwierdzonych treści oraz tytuły zatwierdzonych propozycji",
+  "milo.authority.read": "Tytuły zatwierdzonych propozycji budowania autorytetu",
+  records: "Każdy wpis wymaga osobnej zgody, zanim aplikacja będzie mogła go odczytać.",
+  restricted:
+    "Ten dostęp nie pozwala niczego tworzyć, edytować, usuwać ani publikować. Wcześniejsze uprawnienia pozostają bez zmian.",
+  offline_access:
+    "Aplikacja prosi o dostęp także pod Twoją nieobecność. Dostęp wygaśnie o podanej godzinie.",
+  online: "Aplikacja nie prosi o dostęp offline.",
+  expires: "Koniec dostępu",
+  deadline: "Termin decyzji",
+  allow: "Zezwól na odczyt",
+  cancel: "Anuluj",
+  busy: "Potwierdzanie decyzji…",
+  allowed: "Wybrano dostęp do odczytu.",
+  cancelled: "Wybrano anulowanie.",
+  invalid: "Ta prośba jest niedostępna. Otwórz ją ponownie na właściwym koncie.",
+  expired: "Ta prośba wygasła. Aby kontynuować, rozpocznij nową.",
+  error: "Milo nie potwierdził decyzji. Otwórz prośbę ponownie, aby sprawdzić jej stan.",
+};
+
+const sv: Labels = {
+  title: "Granska åtkomst till projektet",
+  limit: "Endast läsåtkomst till ett projekt",
+  project: "Projekt",
+  projectId: "Projekt-ID",
+  account: "Inloggad som",
+  app: "Appnamn som angetts av den som begär åtkomst",
+  clientId: "Klient-ID",
+  reads: "Det här kan appen få läsa",
+  "milo.projects.read": "Projektets namn och ID",
+  "milo.content.read": "Rubriker och text i godkänt innehåll samt rubriker på godkända förslag",
+  "milo.authority.read": "Rubriker på godkända förslag för att stärka webbplatsens auktoritet",
+  records: "Du måste godkänna varje post separat innan appen får läsa den.",
+  restricted:
+    "Den här åtkomsten tillåter inte att appen skapar, ändrar, raderar eller publicerar något. Tidigare behörigheter gäller som förut.",
+  offline_access:
+    "Appen begär åtkomst även när du är borta. Åtkomsten upphör vid den angivna tiden.",
+  online: "Appen begär ingen offlineåtkomst.",
+  expires: "Åtkomsten upphör",
+  deadline: "Svara senast",
+  allow: "Tillåt läsåtkomst",
+  cancel: "Avbryt",
+  busy: "Bekräftar ditt val…",
+  allowed: "Du valde läsåtkomst.",
+  cancelled: "Du valde att avbryta.",
+  invalid: "Begäran är inte tillgänglig. Öppna den igen med rätt konto.",
+  expired: "Begäran har löpt ut. Starta en ny begäran för att fortsätta.",
+  error: "Milo kunde inte bekräfta ditt val. Öppna begäran igen för att se aktuell status.",
+};
+
+const da: Labels = {
+  title: "Gennemgå adgangen til projektet",
+  limit: "Kun læseadgang til ét projekt",
+  project: "Projekt",
+  projectId: "Projekt-ID",
+  account: "Logget ind som",
+  app: "Appnavn angivet af den, der anmoder om adgang",
+  clientId: "Klient-ID",
+  reads: "Det kan appen få lov til at læse",
+  "milo.projects.read": "Projektets navn og ID",
+  "milo.content.read": "Titler og tekst i godkendt indhold samt titler på godkendte forslag",
+  "milo.authority.read": "Titler på godkendte forslag til at styrke hjemmesidens autoritet",
+  records: "Du skal godkende hver enkelt post, før appen kan læse den.",
+  restricted:
+    "Denne adgang tillader ikke appen at oprette, redigere, slette eller udgive noget. Tidligere tilladelser gælder stadig.",
+  offline_access:
+    "Appen beder om adgang, mens du er væk. Adgangen udløber på det angivne tidspunkt.",
+  online: "Appen beder ikke om offlineadgang.",
+  expires: "Adgangen udløber",
+  deadline: "Svar senest",
+  allow: "Tillad læseadgang",
+  cancel: "Annuller",
+  busy: "Bekræfter dit valg…",
+  allowed: "Du valgte læseadgang.",
+  cancelled: "Du valgte at annullere.",
+  invalid: "Anmodningen er ikke tilgængelig. Åbn den igen med den rigtige konto.",
+  expired: "Anmodningen er udløbet. Start en ny anmodning for at fortsætte.",
+  error: "Milo kunne ikke bekræfte dit valg. Åbn anmodningen igen for at se status.",
+};
+export const projectAccessReviewCopy = { en, pl, sv, da } satisfies Record<
+  OnboardingLanguage,
+  Labels
+>;

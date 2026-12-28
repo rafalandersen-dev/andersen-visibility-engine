@@ -1,3 +1,4 @@
+import { reviewedDispatch, type ProjectReader } from "./mcp-reviewed.server";
 import { gscImportSummary, gscSummaryBasis, gscWithheldPageRows, safeGscRow, sortGscRows } from "./gsc";
 import type { McpImageWorkTracker } from "./mcp-transport.server";
 import { MCP_IMAGE_TOOL, mcpImageSchema, McpImageError } from "./mcp-image";
@@ -450,6 +451,9 @@ function isPendingTool(name: string): name is PendingToolName {
  * `writeEnabled` mirrors MCP_WRITE_TOOLS_ENABLED (supplied by the route).
  */
 export interface McpGrant {
+  /** These values come from the trusted token resolver, never from tool arguments. */
+  projectId?: string | null;
+  projectGrantId?: string | null;
   userId: string;
   scopes: string[] | null;
   writeEnabled?: boolean;
@@ -825,6 +829,8 @@ function validateWriteArgs(name: WriteToolName, args: Record<string, unknown>): 
 
 /** Hooks the route supplies so this module stays DB/audit-agnostic for writes. */
 export interface McpHooks {
+  /** A bound reader is ineligible for every unrestricted workspace or write path. */
+  readProjectGrant?: ProjectReader;
   /** Retain request admission through physical I/O settlement after timeouts. */
   trackImageWork?: McpImageWorkTracker;
   /** Rate-limit verdict for a write call (fail-open handled by the limiter). */
@@ -1678,6 +1684,23 @@ async function dispatchPendingTool(
  */
 export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hooks?: McpHooks): Promise<object | null> {
   const { method, id } = msg;
+  if (
+    (grant.projectId != null || grant.projectGrantId != null || hooks?.readProjectGrant) &&
+    (method === "tools/list" || method === "tools/call")
+  ) {
+    return reviewedDispatch(
+      {
+        userId: grant.userId,
+        clientId: grant.clientId,
+        projectId: grant.projectId,
+        projectGrantId: grant.projectGrantId,
+        scopes: grant.scopes,
+      },
+      msg,
+      hooks?.readProjectGrant,
+      TOOL_SCOPES,
+    );
+  }
   const isNotification = id === undefined || id === null;
   const writeEnabled = grant.writeEnabled === true;
 
