@@ -654,6 +654,87 @@ it.skipIf(!bin)(
         SELECT count(*), count(revoked_at), count(rotated_at) FROM public.oauth_tokens;
         SELECT count(*), count(DISTINCT grant_id) FROM pilot_bound.issued;`),
       ).toBe("2|2\n2|2\n2|2\n4|4|2\n4|2");
+      // Owner controls retire the raw helpers. Use a fresh database so no
+      // earlier ticket can be carried over by accident.
+      sql("CREATE DATABASE owner_fixture TEMPLATE template0;");
+      database = "owner_fixture";
+      expect(
+        sql("SELECT current_database(), inet_server_addr() IS NULL; SHOW data_directory;"),
+      ).toBe("owner_fixture|t\n" + data);
+      sql(
+        [
+          fixture(owner, false),
+          "SET pilot_disconnect.fixture = 'hosted-disposable-pg';",
+          ...["disconnect", "binding", "projection", "owner"].map((name) =>
+            readFileSync(`scripts/mcp-project-lifecycle/${name}-design.sql`, "utf8"),
+          ),
+        ].join("\n"),
+      );
+      insertProject("records");
+      expect(sql(childInsert("one"))).toBe("one");
+      expect(sql(childInsert("two"))).toBe("two");
+      for (const readerFirst of [true, false]) {
+        const id = readerFirst ? "owner_reader" : "owner_writer";
+        const request = randomUUID();
+        sql(`INSERT INTO public.oauth_clients(client_id,client_name,redirect_uris)
+            VALUES ('${id}','Synthetic',ARRAY['${redirect}']);
+          INSERT INTO public.oauth_authorization_requests
+            (id,client_id,redirect_uri,scope,code_challenge,resource,expires_at)
+            VALUES ('${request}','${id}','${redirect}','milo.projects.read milo.content.read offline_access',
+            'sample-challenge','https://milogrowth.com/api/mcp',clock_timestamp()+interval '10 minutes');`);
+        const pair = `'${owner}','${id}'`;
+        const args = `'${owner}','records','${id}'`;
+        const handle = call(
+          `pilot_bound.prepare(${args},'${request}',clock_timestamp()+interval '1 hour')->>'handle'`,
+        );
+        expect(handle).toMatch(uuid);
+        const code = tag();
+        const grant = call(`pilot_bound.approve(${args},'${request}','${handle}','${code}')`);
+        expect(grant).toMatch(uuid);
+        const access = tag();
+        expect(
+          call(
+            `pilot_bound.mint(${pair},'authorization_code','${code}','${access}','${tag()}','${redirect}','sample-challenge')`,
+          ),
+        ).toBe("t");
+        const ownerGrant = `'${owner}','${grant}'`;
+        for (const key of ["one", "two"]) {
+          const ticket = call(`pilot_bound.preview(${ownerGrant},'content','${key}')->>'ticket'`);
+          expect(ticket).toMatch(uuid);
+          const share = `pilot_bound.decide(${ownerGrant},'${ticket}',true)`;
+          const read = none(
+            `pilot_bound.project_read(${args},'${grant}','${access}','get_content','${key}') #>> '{content,0,id}'`,
+          );
+          expect(call(read)).toBe("none");
+          if (key === "one") {
+            for (const end of ["ROLLBACK", "COMMIT"] as const)
+              expect(await race(op(share), op(read), read, end)).toEqual({
+                first: "t",
+                second: end === "COMMIT" ? key : "none",
+              });
+          } else expect(call(share)).toBe("t");
+          expect(call(read)).toBe(key);
+          const stop =
+            key === "one"
+              ? `pilot_bound.withdraw(${ownerGrant},'${ticket}')`
+              : `pilot_bound.revoke(${ownerGrant})`;
+          if (readerFirst)
+            expect(await race(op(read), op(stop))).toEqual({ first: key, second: "t" });
+          else
+            for (const end of ["ROLLBACK", "COMMIT"] as const)
+              expect(await race(op(stop), op(read), read, end)).toEqual({
+                first: "t",
+                second: end === "COMMIT" ? "none" : key,
+              });
+          expect(call(read)).toBe("none");
+        }
+      }
+      expect(
+        sql(`
+        SELECT count(*), count(approved_at), count(closed_at) FROM pilot_life.record_choice;
+        SELECT count(*), count(revoked_at) FROM public.oauth_consents;
+        SELECT count(*), count(revoked_at) FROM public.oauth_tokens;`),
+      ).toBe("4|4|4\n2|2\n2|2");
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {

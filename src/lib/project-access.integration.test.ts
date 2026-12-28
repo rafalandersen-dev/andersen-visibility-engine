@@ -1,3 +1,11 @@
+import {
+  PROJECT_ACCESS_PREFIX,
+  projectAccessHash,
+  handleProjectRequest,
+} from "./project-request.server";
+import { ProjectAccessChooser } from "@/components/ProjectAccessChooser";
+import { ProjectRecordReview } from "@/components/ProjectRecordReview";
+import { projectRecordService } from "./project-record.server";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { ProjectAccessReview } from "@/components/ProjectAccessReview";
@@ -95,7 +103,7 @@ async function setup() {
     await db.exec(readFileSync("supabase/migrations/" + files[0], "utf8"));
   }
   await db.exec("SET pilot_disconnect.fixture='local-pglite'");
-  for (const name of ["lifecycle", "record", "disconnect", "binding", "projection"])
+  for (const name of ["lifecycle", "record", "disconnect", "binding", "projection", "owner"])
     await db.exec(script(name));
   await db.exec(`INSERT INTO public.workspace_meta(user_id) VALUES('${owner}'),('${other}');
     INSERT INTO public.oauth_clients(client_id,client_name,redirect_uris)
@@ -164,11 +172,11 @@ const approveData = (view: NonNullable<Awaited<ReturnType<typeof consent.prepare
   reviewVersion: view.reviewVersion,
   decision: "allow",
 });
-async function issue(scope = full, who = owner, projectId = "chosen") {
+async function issue(scope = full, who = owner, projectId = "chosen", accessHash?: string) {
   const { view } = await prepare(scope, projectId, who);
   expect(view).toBeTruthy();
   const code = tag(),
-    access = tag(),
+    access = accessHash ?? tag(),
     refresh = scope.includes("offline_access") ? tag() : null;
   const approved = await consent.decide(who, approveData(view!), async () => code);
   if (approved?.decision !== "allow") throw Error("missing approval");
@@ -187,16 +195,17 @@ async function issue(scope = full, who = owner, projectId = "chosen") {
   expect(await mint(tag())).toBe(false);
   return { access, refresh, grant: approved.grantId, view: view! };
 }
+const records = projectRecordService(one);
 async function preview(grant: string, collection = "content", id = "show") {
-  const ids = [owner, "chosen", client, grant, collection, id];
-  const info = (await one("SELECT pilot_life.preview_record($1,$2,$3,$4,$5,$6)", ids)) as {
-    ticket: string;
-    record: unknown;
-  };
+  const target = { expectedOwnerId: owner, grantId: grant, collection, key: id };
+  const info = await records.preview(owner, target);
+  if (!info) throw Error("missing record preview");
+  const base = { expectedOwnerId: owner, grantId: grant, ticket: info.ticket };
   return {
     info,
-    decide: (allow: boolean) =>
-      one("SELECT pilot_life.decide_record($1,$2,$3,$4,$5,$6,$7,$8)", [...ids, info.ticket, allow]),
+    base,
+    decide: async (allow: boolean) =>
+      !!(await records.decide(owner, { ...base, action: allow ? "share" : "decline" })),
   };
 }
 describe("project review through database, service and MCP", () => {
@@ -304,13 +313,150 @@ describe("project review through database, service and MCP", () => {
     ).toEqual([{ id: "chosen", name: "foreign" }]);
     expect(JSON.stringify(log)).not.toMatch(/PRIVATE|Reviewed body|show|chosen|[0-9a-f]{64}/);
   });
+  it("binds the project chooser, preview and record receipt to one authenticated owner", async () => {
+    const { view, req } = await prepare();
+    expect(view).toBeTruthy();
+    const context = {
+      currentUserId: owner,
+      expectedOwnerId: owner,
+      email: "owner@example.test",
+      locale: "en" as const,
+    };
+    const chooser = renderToStaticMarkup(
+      createElement(ProjectAccessChooser, {
+        ...context,
+        req,
+        clientId: client,
+        projects: [{ id: "chosen", name: "chosen" }],
+        onPrepare: (cmd, signal) => consent.prepare(owner, cmd, nowPlus(3600), signal),
+        onDecision: (cmd, signal) =>
+          confirmProjectDecision(one, owner, cmd, async () => tag(), signal),
+      }),
+    );
+    expect(chooser).toContain("Choose a project");
+    expect(chooser).toContain("chosen");
+    expect(chooser).not.toContain("Allow read access");
+    expect(chooser).not.toContain(req);
+    const signal = AbortSignal.abort();
+    const never = vi.fn(async () => null);
+    expect(
+      await projectConsentService(never).prepare(
+        owner,
+        { req, clientId: client, expectedOwnerId: owner, projectId: "chosen" },
+        nowPlus(3600),
+        signal,
+      ),
+    ).toBeNull();
+    expect(never).not.toHaveBeenCalled();
+    const { grant, access } = await issue();
+    const { info, base } = await preview(grant);
+    const html = renderToStaticMarkup(
+      createElement(ProjectRecordReview, {
+        ...context,
+        candidate: info,
+        onDecision: (cmd, signal) => records.decide(owner, cmd, signal),
+      }),
+    );
+    for (const shown of [
+      "Review one record",
+      "Example title",
+      "Reviewed body",
+      "Share this record",
+      "Example App",
+    ])
+      expect(html).toContain(shown);
+    for (const hidden of [owner, req, info.ticket, grant, access, "PRIVATE", redirect])
+      expect(html).not.toContain(hidden);
+    expect(await records.decide(owner, { ...base, action: "share" }, signal)).toBeNull();
+    expect(data(await call(access, "list_content"))).toEqual([]);
+    const command = { ...base, action: "share" };
+    expect(await records.decide(owner, command)).toEqual(command);
+    expect(data(await call(access, "get_content", { contentId: "show" }))).toEqual(info.record);
+    expect(await records.decide(owner, command)).toBeNull();
+    const withdrawal = { ...base, action: "withdraw" };
+    expect(await records.decide(owner, withdrawal)).toEqual(withdrawal);
+    expect(await call(access, "get_content", { contentId: "show" })).toMatchObject(denied);
+  });
+  it("rolls back a 51st inclusion and keeps every prior inclusion readable", async () => {
+    const { access, grant } = await issue();
+    await root();
+    await db.query(
+      `INSERT INTO public.workspace_entities (user_id,collection,entity_id,data)
+       SELECT $1,'content','cap_'||i,jsonb_build_object('id','cap_'||i,'projectId','chosen','title','Title '||i)
+       FROM generate_series(1,51) i`,
+      [owner],
+    );
+    await serve();
+    for (let i = 1; i <= 50; i++)
+      expect(await (await preview(grant, "content", "cap_" + i)).decide(true)).toBe(true);
+    const initial = data(await call(access, "list_content"));
+    expect(initial).toHaveLength(50);
+    const over = await preview(grant, "content", "cap_51");
+    expect(await over.decide(true)).toBe(false);
+    expect(data(await call(access, "list_content"))).toEqual(initial);
+    expect(await call(access, "get_content", { contentId: "cap_51" })).toMatchObject(denied);
+    expect(await over.decide(false)).toBe(true);
+  }, 30000);
+  it("admits a project HTTP request and rechecks the grant after a mid-batch revocation", async () => {
+    const token = PROJECT_ACCESS_PREFIX + "s".repeat(43);
+    const digest = await projectAccessHash(token);
+    expect(digest).toMatch(/^[a-f0-9]{64}$/);
+    const { grant, access } = await issue(full, owner, "chosen", digest!);
+    const p = await preview(grant);
+    expect(await p.decide(true)).toBe(true);
+    const get = { jsonrpc: "2.0", ...msg("get_content", { contentId: "show" }) };
+    const post = (auth: string, body: unknown) =>
+      new Request(MCP_RESOURCE_URL, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: "Bearer " + auth },
+        body: JSON.stringify(body),
+      });
+    const fake = await handleProjectRequest(post(access, get), deps);
+    expect(fake.status).toBe(401);
+    const issued = await handleProjectRequest(
+      post(token, [
+        get,
+        { ...get, id: 10, params: { name: "publish_content", arguments: { contentId: "show" } } },
+      ]),
+      deps,
+    );
+    expect(issued.status).toBe(200);
+    const pair = await issued.json();
+    expect(data(pair[0])).toEqual(p.info.record);
+    expect(pair[1]).toMatchObject(denied);
+    let count = 0;
+    const events: ProjectAudit[] = [];
+    const res = await handleProjectRequest(post(token, [get, { ...get, id: 10 }]), {
+      ...deps,
+      audit: async (event) => {
+        events.push(event);
+        if (++count === 1) {
+          const target = { expectedOwnerId: owner, grantId: grant };
+          expect(await records.revoke(owner, target)).toEqual(target);
+        }
+      },
+    });
+    expect(res.status).toBe(200);
+    const body = await res.json();
+    expect(data(body[0])).toEqual(p.info.record);
+    expect(body[1]).toMatchObject({ ...denied, id: 10 });
+    expect(events.map((e) => e.outcome)).toEqual(["success", "denied"]);
+    expect(JSON.stringify(events)).not.toMatch(
+      /PRIVATE|Reviewed body|show|chosen|milo_project_at_|[0-9a-f]{64}/,
+    );
+    expect((await handleProjectRequest(post(token, get), deps)).status).toBe(401);
+  });
   it("applies withdrawal and owner disconnect to active credentials and rejects stale refresh", async () => {
     const { access, grant, refresh } = await issue();
     const { info, decide } = await preview(grant);
     expect(await decide(true)).toBe(true);
     expect(data(await call(access, "list_content"))).toHaveLength(1);
-    expect(await one("SELECT pilot_life.revoke_record($1,$2)", [other, info.ticket])).toBe(false);
-    expect(await one("SELECT pilot_life.revoke_record($1,$2)", [owner, info.ticket])).toBe(true);
+    expect(await one("SELECT pilot_bound.withdraw($1,$2,$3)", [other, grant, info.ticket])).toBe(
+      false,
+    );
+    expect(await one("SELECT pilot_bound.withdraw($1,$2,$3)", [owner, grant, info.ticket])).toBe(
+      true,
+    );
     expect(await call(access, "get_content", { contentId: "show" })).toMatchObject(denied);
     const rotated = tag(),
       next = tag();
@@ -531,6 +677,9 @@ describe("refusing partial, ambiguous and withdrawn access", () => {
       "SELECT pilot_life.read_record(NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
       "SELECT pilot_disconnect.prepare(NULL,NULL,NULL)",
       "SELECT * FROM public.oauth_tokens",
+      "SELECT pilot_life.preview_record(NULL,NULL,NULL,NULL,NULL,NULL)",
+      "SELECT pilot_life.decide_record(NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL)",
+      "SELECT pilot_life.revoke_record(NULL,NULL)",
     ]) {
       await expect(db.query(sql)).rejects.toThrow(/permission denied/);
     }
@@ -585,4 +734,113 @@ it("renders an actual review and returns only a confirmed receipt to the owner",
   );
   expect(await confirmProjectDecision(one, owner, choice, issueHash, second.signal)).toBeNull();
   expect(issueHash).toHaveBeenCalledTimes(1);
+});
+
+describe("owner-only record and grant controls", () => {
+  it("can close one grant without affecting another grant for the same app", async () => {
+    const a = await issue();
+    const b = await issue();
+    const ar = await preview(a.grant);
+    const br = await preview(b.grant);
+    expect(await ar.decide(true)).toBe(true);
+    expect(await br.decide(true)).toBe(true);
+    const target = { expectedOwnerId: owner, grantId: a.grant };
+    expect(await records.revoke(other, target)).toBeNull();
+    expect(await records.revoke(other, { ...target, expectedOwnerId: other })).toBeNull();
+    expect(data(await call(a.access, "list_content"))).toHaveLength(1);
+    expect(await records.revoke(owner, target)).toEqual(target);
+    expect(await call(a.access, "list_projects")).toMatchObject(denied);
+    expect(
+      await one("SELECT pilot_bound.mint($1,$2,'refresh_token',$3,$4,$5,NULL,NULL)", [
+        owner,
+        client,
+        a.refresh,
+        tag(),
+        tag(),
+      ]),
+    ).toBe(false);
+    expect(data(await call(b.access, "list_content"))).toHaveLength(1);
+    expect(
+      await records.decide(owner, { ...br.base, grantId: a.grant, action: "withdraw" }),
+    ).toBeNull();
+    expect(data(await call(b.access, "list_content"))).toHaveLength(1);
+    expect(await records.decide(owner, { ...br.base, action: "withdraw" })).toEqual({
+      ...br.base,
+      action: "withdraw",
+    });
+    expect(data(await call(b.access, "list_content"))).toHaveLength(0);
+  });
+  it("rejects foreign, fabricated and out-of-scope previews, and a denied record cannot be reopened with its ticket", async () => {
+    const a = await issue("milo.projects.read");
+    const b = await issue();
+    const target = { expectedOwnerId: owner, grantId: b.grant, key: "show", collection: "content" };
+    expect(await records.preview(owner, { ...target, grantId: a.grant })).toBeNull();
+    expect(await records.preview(other, target)).toBeNull();
+    expect(await records.preview(other, { ...target, expectedOwnerId: other })).toBeNull();
+    for (const patch of [
+      { collection: "audits" },
+      { collection: "services" },
+      { key: "" },
+      { key: "x".repeat(65) },
+      { projectId: "unrelated" },
+      { grantId: randomUUID() },
+    ])
+      expect(await records.preview(owner, { ...target, ...patch })).toBeNull();
+    const p = await preview(b.grant);
+    const action = { ...p.base, action: "share" };
+    const stop = new AbortController();
+    stop.abort();
+    expect(await records.decide(owner, action, stop.signal)).toBeNull();
+    expect(await records.decide(owner, { ...action, grantId: a.grant })).toBeNull();
+    expect(await records.decide(owner, { ...action, record: { id: "extra" } })).toBeNull();
+    expect(await p.decide(false)).toBe(true);
+    expect(await p.decide(true)).toBe(false);
+    expect(data(await call(b.access, "list_content"))).toEqual([]);
+  });
+  it("keeps owner withdrawal and revocation available while a client is disabled", async () => {
+    const a = await issue();
+    const p = await preview(a.grant);
+    expect(await p.decide(true)).toBe(true);
+    const pending = await preview(a.grant, "opportunities");
+    await root();
+    await db.query(
+      "UPDATE public.oauth_clients SET disabled_at=clock_timestamp() WHERE client_id=$1",
+      [client],
+    );
+    await serve();
+    try {
+      expect(await pending.decide(true)).toBe(false);
+      expect(
+        await records.preview(owner, {
+          expectedOwnerId: owner,
+          grantId: a.grant,
+          collection: "content",
+          key: "hidden",
+        }),
+      ).toBeNull();
+      const cmd = { ...p.base, action: "withdraw" };
+      expect(await records.decide(owner, cmd)).toEqual(cmd);
+      const target = { expectedOwnerId: owner, grantId: a.grant };
+      expect(await records.revoke(owner, target)).toEqual(target);
+    } finally {
+      await root();
+      await db.query("UPDATE public.oauth_clients SET disabled_at=NULL WHERE client_id=$1", [
+        client,
+      ]);
+      await serve();
+    }
+    expect(await call(a.access, "list_projects")).toMatchObject(denied);
+  });
+  it("does not grant access when the displayed projection is replaced before the owner confirms", async () => {
+    const a = await issue();
+    const p = await preview(a.grant, "opportunities");
+    await root();
+    await db.query(
+      "UPDATE public.workspace_entities SET data=data||'{\"title\":\"Replacement\"}'::jsonb WHERE user_id=$1 AND collection='opportunities' AND entity_id='show'",
+      [owner],
+    );
+    await serve();
+    expect(await p.decide(true)).toBe(false);
+    expect(data(await call(a.access, "list_opportunities"))).toEqual([]);
+  });
 });

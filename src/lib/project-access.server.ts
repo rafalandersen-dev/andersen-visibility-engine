@@ -74,9 +74,10 @@ async function displayReview(raw: unknown, ownerId: string, req: string, now: nu
 // accepted from the connector, tool arguments, or the owner form.
 export function projectConsentService(one: Scalar, now: () => number = Date.now) {
   return {
-    async prepare(owner: string, input: unknown, deadline: string) {
+    async prepare(owner: string, input: unknown, deadline: string, signal?: AbortSignal) {
       const sel = selection.safeParse(input);
       if (
+        signal?.aborted ||
         !sel.success ||
         sel.data.expectedOwnerId !== owner ||
         !instant.safeParse(deadline).success
@@ -91,7 +92,8 @@ export function projectConsentService(one: Scalar, now: () => number = Date.now)
         deadline,
       ]);
       const view = await displayReview(raw, owner, req, now());
-      return view?.candidate.projectId === projectId &&
+      return !signal?.aborted &&
+        view?.candidate.projectId === projectId &&
         view.candidate.clientId === clientId &&
         Date.parse(view.candidate.expiresAt) === Date.parse(deadline)
         ? view
