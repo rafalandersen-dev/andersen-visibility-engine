@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { PG_UUID_RE, canonicalUuid, canonicalRun } from "./pg-uuid";
-import { answerEvidenceSchema, evidenceRowSchema, type AnswerEvidence } from "./answer-evidence";
+import {
+  analyzeAnswer,
+  answerEvidenceSchema,
+  evidenceRowSchema,
+  type AnswerEvidence,
+  type EvidencePrompt,
+} from "./answer-evidence";
 import {
   brandRunSchema,
   captureContextSchema,
@@ -325,6 +331,19 @@ export function parseManualCaptureInput(value: unknown): {
   // accepts API answers as ordinary non-panel evidence.)
   if (captureContext.surface.mode === "api") throw new Error("citation_non_consumer_surface");
   return { input, captureContext };
+}
+
+/** A manual capture is bounded by the serialized stored document, including the saved
+ * prompt snapshot and derived citation analysis. Both review and server admission use
+ * the same UTF-8 count. The server always rebuilds it with the authoritative prompt. */
+export const MAX_CAPTURE_DOCUMENT_BYTES = 90_000;
+export function manualCaptureDocument(input: AnswerEvidence, prompt: EvidencePrompt) {
+  const document = evidenceRowSchema
+    .omit({ id: true, createdAt: true, hash: true })
+    .parse({ input, prompt, analysis: analyzeAnswer(input, prompt) });
+  return new TextEncoder().encode(JSON.stringify(document)).length > MAX_CAPTURE_DOCUMENT_BYTES
+    ? null
+    : document;
 }
 
 /** The subset of a stored answer record the resolver reads. `captureContext` is opaque as stored

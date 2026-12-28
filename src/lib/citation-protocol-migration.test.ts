@@ -268,12 +268,20 @@ async function backdatePanelApproval(panelId: string, version = 2, approvedAt = 
 }
 /** Fixture: fill a project with `count` distinct single-version panels at the given head status via a
  * direct write, to reach a near-capacity state cheaply. A locked head reserves no lock slot; a draft
- * head reserves one. These rows are never read back through the schema here — only their count and head
- * status feed the capacity reservation. `count` is an in-test literal, never external input. */
+ * head reserves one. Lock preflight reads the actual protocol, so fill each unrelated
+ * row with a valid brand document and its own panel id. No discovery baseline is reserved.
+ * `count` is an in-test literal, never external input. */
 async function seedPanelHeads(count: number, status: "locked" | "draft", ownerId = user) {
+  const template = draftBrand({
+    status,
+    approval:
+      status === "locked" ? { approvedBy: ownerId, approvedAt: "2026-09-01T00:00:00Z" } : null,
+  });
   await db.query(
-    `INSERT INTO citation_panels(user_id,project_id,panel_id,version,document) SELECT $1,'p',gen_random_uuid(),1,$2 FROM generate_series(1,${count}) g`,
-    [ownerId, { status }],
+    `WITH ids AS MATERIALIZED (SELECT gen_random_uuid() AS id FROM generate_series(1,${count}))
+    INSERT INTO citation_panels(user_id,project_id,panel_id,version,document)
+      SELECT $1,'p',id,1,jsonb_set($2::jsonb,'{panelId}',to_jsonb(id)) FROM ids`,
+    [ownerId, template],
   );
 }
 const panelRowCount = async (ownerId = user) =>

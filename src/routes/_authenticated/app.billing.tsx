@@ -52,7 +52,7 @@ import {
   reverseStripeCancellationFn,
 } from "@/lib/stripe-commercial.functions";
 import {
-  canPrepareQuote,
+  createQuoteClickGuard,
   canResumeIntent,
   canStartCancellation,
   canOpenPaddlePortal,
@@ -176,6 +176,7 @@ function BillingPage() {
   // rather than allowed to overwrite current data.
   const summaryToken = useRef(0);
   const quoteToken = useRef(0);
+  const startQuote = useRef(createQuoteClickGuard()).current;
   // Guards the FIRST awaited response: two clicks before it arrives send one
   // request, not two.
   const singleFlight = useRef(createSingleFlight()).current;
@@ -522,7 +523,7 @@ function BillingPage() {
 
   async function prepareQuote(opener?: HTMLElement | null) {
     const selection = commercial.selection;
-    if (!selection || !canPrepareQuote(commercial)) return;
+    if (!selection || !startQuote(commercial, session)) return;
     const epoch = session.epoch();
     const token = ++quoteToken.current;
     const request = {

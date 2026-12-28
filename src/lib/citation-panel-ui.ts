@@ -1,7 +1,9 @@
+import { sameQuestionLanguage } from "./panel-language";
 import { z } from "zod";
 import {
   DISCOVERY_ROUNDS,
   MAX_PANEL_QUESTIONS,
+  discoveryFinalBoundaryIssue,
   discoveryScheduleValid,
   panelQuestionSchema,
   panelProtocolSchema,
@@ -53,7 +55,7 @@ function promptRevisionKey(id: string, revision: number) {
  * empty placeholder is optional. A missing or ambiguous revision is never replaced
  * with the latest revision, or with the browser's first available option. */
 export function resolvePanelQuestions(
-  form: Pick<PanelDraftForm, "kind" | "questionKeys">,
+  form: Pick<PanelDraftForm, "kind" | "questionKeys" | "questionLanguage">,
   prompts: readonly PromptChoice[],
 ) {
   const available = new Map<string, PromptChoice | null>();
@@ -83,7 +85,9 @@ export function resolvePanelQuestions(
         ? ("unavailable" as const)
         : duplicate
           ? ("duplicate" as const)
-          : null;
+          : !sameQuestionLanguage(prompt.language, form.questionLanguage)
+            ? ("language" as const)
+            : null;
     return { key, prompt, issue };
   });
   return { options, rows, valid: rows.some((row) => row.prompt) && !rows.some((row) => row.issue) };
@@ -243,7 +247,7 @@ export function weeklyStockholmSlotsResult(
   rounds: number,
 ):
   | { ok: true; slots: Array<{ round: number; intendedAt: string }> }
-  | { ok: false; round: number; reason: SlotIssue } {
+  | { ok: false; round: number; reason: SlotIssue | "finalBoundary" } {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(first.date);
   if (!m || rounds < 1) return { ok: false, round: 1, reason: "invalidDate" };
   const firstCheck = stockholmLocalInstant(first.date, first.time);
@@ -256,6 +260,15 @@ export function weeklyStockholmSlotsResult(
     if (!r.ok) return { ok: false, round: i + 1, reason: r.reason };
     slots.push({ round: i + 1, intendedAt: r.iso });
   }
+  // The implicit end of round four is a boundary, never a fifth observation.
+  if (
+    discoveryFinalBoundaryIssue({
+      kind: "discovery",
+      rounds,
+      schedule: { timezone: STOCKHOLM, slots },
+    })
+  )
+    return { ok: false, round: rounds, reason: "finalBoundary" };
   return { ok: true, slots };
 }
 export function weeklyStockholmSlots(
@@ -298,7 +311,13 @@ export function buildPanelDraft(
   // here with the round and reason (the owner must choose another hour); nothing is shifted to make it fit.
   if (form.kind === "discovery" && form.firstSlot.date) {
     const r = weeklyStockholmSlotsResult(form.firstSlot, rounds);
-    if (!r.ok) return { ok: false, issues: [`schedule: round ${r.round} ${r.reason}`] };
+    if (!r.ok)
+      return {
+        ok: false,
+        issues: [
+          r.reason === "finalBoundary" ? r.reason : `schedule: round ${r.round} ${r.reason}`,
+        ],
+      };
   }
   const schedule =
     form.kind === "discovery" && form.firstSlot.date
@@ -369,6 +388,7 @@ export function lockIssues(panel: PanelProtocol, nowMs: number): string[] {
     if (panel.rounds !== V1_DISCOVERY_ROUNDS) issues.push("fourRounds");
     if (!v1DiscoveryQuestionsDistinct(panel)) issues.push("distinctQuestions");
     if (!discoveryScheduleValid(panel)) issues.push("schedule");
+    else if (discoveryFinalBoundaryIssue(panel)) issues.push("finalBoundary");
     else if (panel.schedule && panel.schedule.slots.some((s) => Date.parse(s.intendedAt) < nowMs))
       issues.push("scheduleProspective");
   } else if (panel.schedule != null) issues.push("brandUnscheduled");
@@ -483,6 +503,11 @@ export function stockholmLocalLabel(iso: string): string {
   }).formatToParts(new Date(ms));
   const get = (type: string) => parts.find((p) => p.type === type)?.value ?? "";
   return `${get("year")}-${get("month")}-${get("day")} ${get("hour")}:${get("minute")}`;
+}
+
+/** The same labelled wall clock in the plan, collection picker and review, independent of device time. */
+export function stockholmSlotLabel(iso: string): string {
+  return stockholmLocalLabel(iso) + " (" + STOCKHOLM + ")";
 }
 
 /** One approved, locked panel version as the coverage view shows it (CG-03B). `report` is the server's canonical

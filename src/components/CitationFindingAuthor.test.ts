@@ -359,8 +359,30 @@ describe("panel draft/lock surface", () => {
       /<button(?![^>]* disabled="")[^>]*>citationAuthoring\.panels\.lock<\/button>/,
     );
   });
+  it("disables both approval buttons when a saved language or bound text disagrees", () => {
+    for (const bad of [
+      draftPanel,
+      {
+        ...discoveryDraft,
+        questionLanguage: "en",
+        questions: tenQuestions.map((q) => ({ ...q, language: "en" })),
+      },
+    ]) {
+      const html = renderReview([bad], bad);
+      expect(html).toMatch(
+        /<button[^>]*disabled=""[^>]*>citationAuthoring\.panels\.lock<\/button>/,
+      );
+      expect(html).toMatch(
+        /<button[^>]*disabled=""[^>]*>citationAuthoring\.panels\.reviewLock<\/button>/,
+      );
+    }
+  });
   it("a discovery lock leaves brand approvals independent", () => {
-    const html = renderReview([lockedDiscovery, draftPanel], draftPanel);
+    const brandDraft = {
+      ...draftPanel,
+      questions: [{ ...draftPanel.questions[0], text: tenQuestions[0].text }],
+    };
+    const html = renderReview([lockedDiscovery, brandDraft], brandDraft);
     expect(html).toContain(discoveryLockCopy.en.notice);
     expect(html).toMatch(
       /<button(?![^>]* disabled="")[^>]*>citationAuthoring\.panels\.lock<\/button>/,

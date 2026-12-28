@@ -408,6 +408,15 @@ async function runCheck() {
           verifyRows(expected, "missing revision");
           fixture.datasets.p = {
             ...original,
+            prompts: prompts.map((p, i) =>
+              i === 4 ? { ...p, data: { ...p.data, language: "sv-SE" } } : p,
+            ),
+          };
+          await refresh();
+          await blocked("language");
+          verifyRows(expected, "language mismatch");
+          fixture.datasets.p = {
+            ...original,
             prompts: prompts.map((p, i) => (i === 4 ? { ...p, id: p.id.toUpperCase() } : p)),
           };
           await refresh();

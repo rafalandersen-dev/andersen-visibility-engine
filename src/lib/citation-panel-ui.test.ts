@@ -18,7 +18,12 @@ import {
   tzOffsetMinutes,
   weeklyStockholmSlots,
 } from "./citation-panel-ui";
-import { discoveryScheduleValid, type BrandRun, type PanelProtocol } from "./citation-panel";
+import {
+  discoveryFinalBoundaryIssue,
+  discoveryScheduleValid,
+  type BrandRun,
+  type PanelProtocol,
+} from "./citation-panel";
 import type { CitationReport } from "./citation-protocol";
 
 const PANEL = "40000000-0000-4000-8000-000000000001";
@@ -75,6 +80,48 @@ describe("question ids and Stockholm schedule", () => {
 });
 
 describe("buildPanelDraft — exact P2 draft document", () => {
+  it.each([
+    ["2026-03-01", "+01:00", "nonexistent"],
+    ["2026-09-27", "+02:00", "ambiguous"],
+  ] as const)(
+    "refuses a %s start whose final week ends in a skipped or repeated Stockholm hour",
+    (date, offset, issue) => {
+      const firstSlot = { date, time: "02:30" };
+      expect(weeklyStockholmSlotsResult(firstSlot, 4)).toEqual({
+        ok: false,
+        round: 4,
+        reason: "finalBoundary",
+      });
+      expect(buildPanelDraft(form({ firstSlot }), PANEL, 0, prompts)).toEqual({
+        ok: false,
+        issues: ["finalBoundary"],
+      });
+      for (const time of ["01:59", "03:00"]) {
+        expect(weeklyStockholmSlots({ date, time }, 4)).toHaveLength(4);
+      }
+
+      // Historical drafts may carry seconds, offsets and slots in arbitrary order.
+      const draft = buildPanelDraft(form(), PANEL, 0, prompts);
+      if (!draft.ok) throw Error("fixture");
+      const slots = [4, 1, 2, 3].map((round) => ({
+        round,
+        intendedAt: new Date(
+          Date.parse(date + "T02:30:23.456" + offset) + (round - 1) * 7 * 86400000,
+        ).toISOString(),
+      }));
+      const candidate: PanelProtocol = {
+        ...draft.draft,
+        schedule: { timezone: "Europe/Stockholm", slots },
+      };
+      const stored = JSON.stringify(candidate);
+      expect(discoveryScheduleValid(candidate)).toBe(true);
+      expect(discoveryFinalBoundaryIssue(candidate)).toBe(issue);
+      expect(lockIssues(candidate, Date.parse("2026-01-01T00:00:00Z"))).toEqual(["finalBoundary"]);
+      expect(JSON.stringify(candidate)).toBe(stored);
+      expect(discoveryFinalBoundaryIssue({ ...candidate, kind: "brand" })).toBeNull();
+    },
+  );
+
   it("refuses nonexistent (spring gap), ambiguous (autumn fold) and impossible Stockholm times instead of shifting them (Codex C4)", () => {
     // 2027-03-28: Stockholm clocks jump 02:00 → 03:00; 02:30 never happens that day.
     expect(stockholmLocalInstant("2027-03-28", "02:30")).toEqual({
@@ -478,4 +525,42 @@ describe("panel coverage entries (CG-03B)", () => {
       "brand:1",
     ]);
   });
+});
+
+describe("saved question language binding", () => {
+  it.each(["en", "en-US", "sv-FI", "sv", "", "sv-SE-extra"])(
+    "does not relabel a %s prompt as sv-SE",
+    (language) => {
+      const library = prompts.map((p, i) => (i === 8 ? { ...p, language } : p));
+      const selection = resolvePanelQuestions(form(), library);
+      expect(selection.valid).toBe(false);
+      expect(selection.rows[8].issue).toBe("language");
+      expect(buildPanelDraft(form(), PANEL, 0, library)).toEqual({
+        ok: false,
+        issues: ["questions.8: language"],
+      });
+    },
+  );
+  it.each([
+    ["SV-se", "sv-SE"],
+    ["Swedish", "sv"],
+    ["engLish", "en"],
+    ["Dansk", "da"],
+    ["Polski", "pl"],
+  ])(
+    "allows spelling %s for %s without changing the saved prompt",
+    (language, questionLanguage) => {
+      const library = prompts.map((p) => ({ ...p, language }));
+      const build = buildPanelDraft(
+        form({ questionLanguage, interfaceLanguage: "de" }),
+        PANEL,
+        0,
+        library,
+      );
+      if (!build.ok) throw Error(build.issues.join(", "));
+      expect(build.draft.questions.every((q) => q.language === questionLanguage)).toBe(true);
+      expect(library[0].language).toBe(language);
+      expect(build.draft.interfaceLanguage).toBe("de");
+    },
+  );
 });

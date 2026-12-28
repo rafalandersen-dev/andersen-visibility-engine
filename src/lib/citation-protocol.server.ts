@@ -1,5 +1,6 @@
+import { panelBindingIssue } from "./panel-language";
 import { z } from "zod";
-import { analyzeAnswer, evidenceProjectId, evidenceRowSchema } from "./answer-evidence";
+import { evidenceProjectId } from "./answer-evidence";
 import { readAnswerEvidence } from "./answer-evidence.server";
 import {
   brandRunApprovalSchema,
@@ -8,13 +9,18 @@ import {
   citationProtocolStateSchema,
   citationReports,
   lockedPanelSchema,
+  manualCaptureDocument,
   panelDraftSchema,
   panelVersionKey,
   parseManualCaptureInput,
   resolveErasedSlots,
   resolveStoredCaptures,
 } from "./citation-protocol";
-import { brandRunSchema } from "./citation-panel";
+import {
+  brandRunSchema,
+  discoveryFinalBoundaryIssue,
+  discoveryScheduleValid,
+} from "./citation-panel";
 import type { KnowledgeRpc } from "./project-knowledge.server";
 
 /**
@@ -55,6 +61,26 @@ export async function readCitationProtocol(raw: z.infer<typeof scope>, rpc?: Kno
   );
 }
 
+// Only re-read immutable, owner-scoped bindings for an explicit edit or
+// approval. The existing write RPC still checks the head version atomically.
+async function assertQuestionBindings(
+  s: z.infer<typeof scope>,
+  panel: z.infer<typeof panelDraftSchema>,
+  rpc?: KnowledgeRpc,
+) {
+  const { prompts } = await readAnswerEvidence(s, rpc);
+  const issue = panelBindingIssue(
+    panel,
+    prompts.map(({ id, revision, data }) => ({
+      id,
+      revision,
+      text: data.prompt,
+      language: data.language,
+    })),
+  );
+  if (issue) throw Error("citation_panel_prompt_" + issue);
+}
+
 /** Append an immutable draft panel version. The panel id and next version are checked against the
  * expected current version so a stale or racing draft cannot silently overwrite another. */
 export async function saveCitationPanelDraft(
@@ -73,6 +99,7 @@ export async function saveCitationPanelDraft(
   // document is stored verbatim; only the comparison is normalized. Version is an integer compare.
   if (canonicalUuid(draft.panelId) !== canonicalUuid(id) || draft.version !== expectedVersion + 1)
     throw Error("citation_panel_draft_mismatch");
+  await assertQuestionBindings(s, draft, rpc);
   return panelDraftSchema.parse(
     await call(
       "save_citation_panel_draft",
@@ -98,14 +125,30 @@ export async function lockCitationPanel(
   rpc?: KnowledgeRpc,
 ) {
   const s = scope.parse(raw);
+  const id = z.string().uuid().parse(panelId);
+  const version = z.number().int().min(1).max(999).parse(expectedVersion);
+  // A stored draft may predate the language check. Check the exact approved
+  // revision before the irreversible lock. Never switch to a different head.
+  const stored = await readCitationProtocol(s, rpc);
+  const matches = stored.panels.filter(
+    (p) => panelVersionKey(p.panelId, p.version) === panelVersionKey(id, version),
+  );
+  if (matches.length !== 1) throw Error("citation_panel_draft_mismatch");
+  const draft = panelDraftSchema.parse(matches[0]);
+  if (
+    draft.kind === "discovery" &&
+    (!discoveryScheduleValid(draft) || discoveryFinalBoundaryIssue(draft))
+  )
+    throw Error("citation_panel_schedule_invalid");
+  await assertQuestionBindings(s, draft, rpc);
   const locked = lockedPanelSchema.parse(
     await call(
       "lock_citation_panel",
       {
         p_user: s.ownerId,
         p_project: s.projectId,
-        p_panel: z.string().uuid().parse(panelId),
-        p_expected: z.number().int().min(1).max(999).parse(expectedVersion),
+        p_panel: id,
+        p_expected: version,
       },
       rpc,
     ),
@@ -172,11 +215,8 @@ export async function importManualCapture(
       canonicalUuid(p.id) === canonicalUuid(input.promptId) && p.revision === input.promptRevision,
   );
   if (!prompt) throw Error("evidence_prompt_missing");
-  const document = evidenceRowSchema
-    .omit({ id: true, createdAt: true, hash: true })
-    .parse({ input, prompt, analysis: analyzeAnswer(input, prompt) });
-  if (new TextEncoder().encode(JSON.stringify(document)).length > 90000)
-    throw Error("answer_evidence_too_large");
+  const document = manualCaptureDocument(input, prompt);
+  if (!document) throw Error("answer_evidence_too_large");
   return z
     .string()
     .uuid()

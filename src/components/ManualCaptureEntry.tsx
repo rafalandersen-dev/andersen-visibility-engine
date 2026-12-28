@@ -2,6 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "rea
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { useAppLanguage, useT } from "@/i18n";
+import { studyGuardCopy } from "@/i18n/study-guards";
+import type { EvidencePrompt } from "@/lib/answer-evidence";
 import { useAuth } from "@/lib/auth";
 import { getWorkspaceSaveContext, useStore } from "@/lib/store";
 import { Button } from "./ui/button";
@@ -17,6 +19,7 @@ import {
 } from "./ui/alert-dialog";
 import { importManualCaptureFn, readCitationProtocolFn } from "@/lib/citation-protocol.functions";
 import type { PanelProtocol } from "@/lib/citation-panel";
+import { stockholmSlotLabel } from "@/lib/citation-panel-ui";
 import {
   canonicalUuid,
   type CitationReport,
@@ -62,7 +65,7 @@ type Props = {
   erasedSlots: readonly ErasedSlot[];
   reports: readonly CitationReport[];
   /** Current scoped prompts (answer-evidence read): an approved question needs its exact prompt revision. */
-  prompts: readonly { id: string; revision: number }[];
+  prompts: readonly EvidencePrompt[];
   /** Stored answer records of the scoped protocol read (capacity, and the saved record after a save). */
   answers: readonly { id: string; input: unknown }[] | null;
   /** All three scoped reads (protocol, coverage, prompts) currently succeeded: required for a NEW original. */
@@ -455,6 +458,8 @@ function ManualCaptureDialog({
   };
   /** Field-specific messages name the field, where it is, the accepted limit and the current length. */
   const issueText = (i: ManualCaptureIssue) => {
+    if (i === "answerTooLarge" || i === "documentTooLarge")
+      return studyGuardCopy[locale].documentTooLarge;
     const f = issueField(i);
     if (f && i.startsWith("tooLong:")) {
       const b = f as BoundedField;
@@ -745,7 +750,7 @@ function ManualCaptureDialog({
                             >
                               {t("manualCapture.roundOption", {
                                 round: s.round,
-                                date: when(s.intendedSlotAt),
+                                date: stockholmSlotLabel(s.intendedSlotAt),
                                 state: t(`manualCapture.slot.${s.state}`),
                               })}
                             </option>
@@ -763,7 +768,9 @@ function ManualCaptureDialog({
                       </p>
                       <p className={`font-medium ${wrap}`}>{slot.questionText}</p>
                       <p className="text-xs text-muted-foreground">
-                        {t("manualCapture.intendedSlot", { date: when(slot.intendedSlotAt) })}
+                        {t("manualCapture.intendedSlot", {
+                          date: stockholmSlotLabel(slot.intendedSlotAt),
+                        })}
                       </p>
                       <label className="flex min-h-11 items-start gap-2">
                         <input
@@ -1053,7 +1060,9 @@ function ManualCaptureDialog({
                   <ul className="grid gap-1">
                     {slot ? (
                       <li className={wrap}>
-                        {t("manualCapture.reviewPlanned", { date: when(slot.intendedSlotAt) })}
+                        {t("manualCapture.reviewPlanned", {
+                          date: stockholmSlotLabel(slot.intendedSlotAt),
+                        })}
                       </li>
                     ) : null}
                     <li className={wrap}>{t("manualCapture.reviewWhen", { at: entered() })}</li>

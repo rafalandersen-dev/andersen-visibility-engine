@@ -1714,6 +1714,21 @@ export function canPrepareQuote(state: CommercialUiState): boolean {
   return state.selection !== null;
 }
 
+/** Guard the interval between a preview click and React committing quote/request.
+ * Two activations of the same rendered state may otherwise create two quote IDs.
+ * New selections, retries after a response and fresh sessions have new reducer
+ * states. Do not retain retired account data or serialize cancellation behind a
+ * slow preview. The reducer still checks the response token and session epoch. */
+export function createQuoteClickGuard() {
+  const started = new WeakSet<CommercialUiState>();
+  return (state: CommercialUiState, session: SessionGuard): boolean => {
+    if (!session.current(state.epoch) || !canPrepareQuote(state) || started.has(state))
+      return false;
+    started.add(state);
+    return true;
+  };
+}
+
 /**
  * The FIRST confirmation of a change. Requires an unexpired quote that still
  * matches the selection, an available action and no existing operation.
