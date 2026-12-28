@@ -93,7 +93,7 @@ $$;
 -- selection, absolute expiry set BEFORE consent and bounded to 24 h. No refresh extension.
 CREATE FUNCTION pilot_life.prepare(p_owner uuid,p_project text,p_client text,p_request uuid,p_until timestamptz)
 RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
-DECLARE v_handle uuid; v_now timestamptz;
+DECLARE v_handle uuid; v_now timestamptz; v_new_generation uuid;
 BEGIN
   IF NOT pilot_life.pin(p_owner,p_project) OR p_client IS NULL OR p_request IS NULL
     OR p_client !~ '^[a-zA-Z0-9_-]{1,128}$' OR p_until IS NULL THEN RETURN NULL; END IF;
@@ -101,11 +101,17 @@ BEGIN
   IF p_until<=v_now OR p_until>v_now+interval '24 hours' THEN RETURN NULL; END IF;
   INSERT INTO pilot_life.project(owner_id,project_id,live_owner,live_kind,live_key)
     VALUES(p_owner,p_project,p_owner,'projects',p_project)
-    ON CONFLICT(owner_id,project_id) DO NOTHING;
+    ON CONFLICT(owner_id,project_id) DO NOTHING RETURNING generation INTO v_new_generation;
   INSERT INTO pilot_life.choice(request_id,client_id,owner_id,project_id,generation,handle_until,grant_until)
     SELECT p_request,p_client,p_owner,p_project,generation,least(v_now+interval '10 minutes',p_until),p_until
     FROM pilot_life.project WHERE owner_id=p_owner AND project_id=p_project AND live_owner=p_owner
     ON CONFLICT(request_id) DO NOTHING RETURNING handle INTO v_handle;
+  -- A competing request can win after we pin a different project. Remove only
+  -- a watch created in THIS call, still invisible to other transactions.
+  IF v_handle IS NULL AND v_new_generation IS NOT NULL THEN
+    DELETE FROM pilot_life.project WHERE owner_id=p_owner AND project_id=p_project
+      AND generation=v_new_generation;
+  END IF;
   RETURN v_handle;
 END;
 $$;

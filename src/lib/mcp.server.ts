@@ -846,6 +846,7 @@ export interface McpHooks {
     clientId: string;
     grantId: string;
     projectId: string;
+    contentId?: string;
     tool: string;
     scope: string;
   }) => Promise<Workspace | null>;
@@ -1785,7 +1786,7 @@ export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hoo
         typeof args !== "object" ||
         Array.isArray(args) ||
         ("projectId" in args && args.projectId !== bound) ||
-        (name === "get_content" && (typeof args.contentId !== "string" || !args.contentId.trim())))
+        (name === "get_content" && (typeof args.contentId !== "string" || !args.contentId.trim() || args.contentId.trim() !== args.contentId)))
     ) {
       return rpcError(id, -32002, "Insufficient scope for this tool.");
     }
@@ -1800,6 +1801,7 @@ export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hoo
           clientId: grant.clientId,
           grantId: grant.projectGrantId,
           projectId: bound,
+          ...(name === "get_content" ? { contentId: args.contentId as string } : {}),
           tool: name,
           scope: TOOL_SCOPES[name],
         });

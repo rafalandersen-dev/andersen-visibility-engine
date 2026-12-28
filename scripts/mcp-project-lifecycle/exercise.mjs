@@ -219,6 +219,13 @@ try {
     ])
       assert.equal(await approve({ ...a, ...mismatch }), null);
     assert.equal((await prepare("batch", { req: a.req })).handle, null);
+    await root();
+    // A rejected attempt must neither watch another project nor remove a prior watch.
+    assert.deepEqual(
+      await sql("SELECT project_id FROM pilot_life.project WHERE owner_id=$1", [owner]),
+      [{ project_id: "one" }],
+    );
+    await service();
     a.grant = await approve(a);
     assert.ok(a.grant);
     assert.equal(await approve(a), null);
@@ -425,6 +432,30 @@ try {
       1,
     );
   });
+  if (process.argv.includes("--records")) {
+    stage = "exact record tests";
+    const { exerciseRecords } = await import("./exercise-records.mjs");
+    await exerciseRecords({
+      owner,
+      other,
+      client,
+      sql,
+      scalar,
+      exec,
+      service,
+      asOwner,
+      root,
+      insert,
+      erase,
+      update,
+      profile,
+      grant,
+      close,
+      test,
+      oauth,
+      legacy,
+    });
+  }
   await test("account hard deletion clears only that owner's watches and choices", async () => {
     await service();
     const same = await grant("one", { account: other });

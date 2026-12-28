@@ -333,11 +333,12 @@ describe("project-bound MCP grants", () => {
         projectId: "P_1",
         grantId: grant.projectGrantId,
         scope: TOOL_SCOPES[tool],
+        ...(tool === "get_content" ? { contentId: "P_1-item" } : {}),
         tool,
       });
     }
     expect(h.rpc).not.toHaveBeenCalled();
-    for (const contentId of ["other-item", "missing", "", null]) {
+    for (const contentId of ["other-item", "missing", "", null, " P_1-item", "P_1-item "]) {
       expect(await call("get_content", { contentId })).toMatchObject(denied);
     }
     expect(JSON.stringify(await call("list_projects", { projectId: "P_1" }))).toContain("P_1");
