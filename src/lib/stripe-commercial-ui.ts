@@ -739,6 +739,13 @@ const EXACT_REASONS: ReadonlyMap<string, ReasonRule> = new Map<string, ReasonRul
     { key: "billingScreen.reason.subscriptionNotCurrent", disposition: "held" },
   ],
   ["schedule_conflict", { key: "billingScreen.reason.scheduleConflict", disposition: "held" }],
+  // The panel gives these precise, localized support instructions. Both exact
+  // codes must win over the post-dispatch reduction_* uncertainty fallback.
+  ["reduction_tax_review", { key: "billingScreen.reason.bindingHeld", disposition: "held" }],
+  [
+    "reduction_tax_refused",
+    { key: "billingScreen.reason.operationRefused", disposition: "negative" },
+  ],
   [
     "cancellation_pending",
     { key: "billingScreen.reason.cancellationPending", disposition: "held" },

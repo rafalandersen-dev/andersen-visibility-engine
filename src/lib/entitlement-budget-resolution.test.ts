@@ -30,6 +30,15 @@ describe("budget entitlement confidence", () => {
     expect(await resolveEntitledPlanResult("account-a")).toEqual({ ok: false });
     expect(await readEntitlement("account-a")).toMatchObject({ planId: "freePreview" });
   });
+  it.each([123, "", "bad-date", "2031-02-29T12:00:00Z"])(
+    "preserves uncertainty if the paid period is unreadable (%j)",
+    async (current_period_end) => {
+      const data = { plan_id: "agency", status: "active", current_period_end };
+      query.read.mockResolvedValue({ data, error: null });
+      expect(await resolveEntitledPlanResult("account-a")).toEqual({ ok: false });
+      expect(await readEntitlement("account-a")).toMatchObject({ planId: "freePreview" });
+    },
+  );
   it("recovers the paid plan after a transient failure instead of persisting Free", async () => {
     query.read.mockRejectedValueOnce(new Error("synthetic timeout"));
     query.read.mockResolvedValueOnce({

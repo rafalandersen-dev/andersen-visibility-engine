@@ -10,7 +10,7 @@
  * entitlement data resolves to `freePreview`, never to a paid tier.
  */
 import type { PlanId, SubscriptionStatus } from "./billing";
-import { PLAN_IDS } from "./billing";
+import { PLAN_IDS, periodEndMillis } from "./billing";
 
 export interface Entitlement {
   planId: PlanId;
@@ -44,10 +44,8 @@ export function isPlanId(value: unknown): value is PlanId {
 export function effectivePlanId(e: Entitlement | null | undefined, now = new Date()): PlanId {
   if (!e || !isPlanId(e.planId) || e.planId === "freePreview") return "freePreview";
   if (!PAID_STATUSES.includes(e.status)) return "freePreview";
-  if (e.currentPeriodEnd) {
-    const end = Date.parse(e.currentPeriodEnd);
-    if (Number.isFinite(end) && end <= now.getTime()) return "freePreview";
-  }
+  if (e.currentPeriodEnd !== undefined && !(periodEndMillis(e.currentPeriodEnd) > now.getTime()))
+    return "freePreview";
   return e.planId;
 }
 
@@ -58,8 +56,13 @@ export function isEntitlementPaid(e: Entitlement | null | undefined, now = new D
 /** Map a raw DB row (snake_case) to the app shape, defensively. */
 export function entitlementFromRow(row: Record<string, unknown> | null | undefined): Entitlement {
   if (!row || typeof row !== "object") return FREE_ENTITLEMENT;
+  // An absent end still allows open-ended grants. A malformed response must
+  // reach readEntitlementResult's unavailable path so budget provisioning stops.
+  if (row.current_period_end != null && !Number.isFinite(periodEndMillis(row.current_period_end)))
+    throw new Error("invalid_entitlement_period");
   const planId = isPlanId(row.plan_id) ? row.plan_id : "freePreview";
-  const status = typeof row.status === "string" ? (row.status as SubscriptionStatus) : "freePreview";
+  const status =
+    typeof row.status === "string" ? (row.status as SubscriptionStatus) : "freePreview";
   return {
     planId,
     status,

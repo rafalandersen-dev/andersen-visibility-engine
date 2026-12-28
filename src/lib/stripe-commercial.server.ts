@@ -2,10 +2,9 @@
  * Stripe COMMERCIAL operations — SERVER ONLY.
  *
  * Plan and seat changes with provider-calculated proration, cancellation and
- * its reversal, and operator-approved support refunds. Every one of them is
- * DORMANT: live mode is refused by a code constant before any provider or
- * database access, and test mode is reachable only for an explicitly
- * allowlisted sandbox owner (the allowlist is empty by default).
+ * its reversal, and operator-approved support refunds. Plan, seat and
+ * cancellation requests use the account and mode resolved by the authenticated
+ * server functions. Live refunds remain held.
  *
  * The trust boundary is the foundation's, unchanged and extended:
  *
@@ -58,6 +57,7 @@ import {
   readSubscriptionSchedule,
   readUpdateInvoiceIdentity,
   reductionPayloadEqual,
+  reductionTaxSupported,
   refundReleasesReservation,
   resolveRefundableAllocation,
   scheduleMatchesReduction,
@@ -505,6 +505,7 @@ async function resolveChangeTarget(
   quoteId: string,
   targetPlanId: PlanId,
   targetSeatQuantity: number,
+  quotedDirection?: ChangeTarget["direction"],
 ): Promise<{ ok: true; target: ChangeTarget; usage: MembershipUsage } | Held> {
   if (!SELLABLE.includes(targetPlanId)) return { ok: false, reason: "plan_not_sellable" };
   if (!Number.isInteger(targetSeatQuantity) || targetSeatQuantity < 0 || targetSeatQuantity > 1000)
@@ -522,6 +523,20 @@ async function resolveChangeTarget(
     targetPlanId,
     targetSeatQuantity,
   });
+  // The quote binds items, not tax settings. Check the authoritative read at
+  // preview and again for every as-yet-undispatched confirmation, including a
+  // resumed prepared operation. Already dispatched operations use recovery.
+  if (
+    (direction === "decrease" || quotedDirection === "decrease") &&
+    !reductionTaxSupported(ctx.raw)
+  ) {
+    // A confirmation can return this refusal only before begin or after the
+    // prepared-state compare-and-set. A competing dispatch keeps its own outcome.
+    return {
+      ok: false,
+      reason: quotedDirection ? "reduction_tax_refused" : "reduction_tax_review",
+    };
+  }
   if (direction === "unchanged") return { ok: false, reason: "change_unchanged" };
   // A plan increase combined with a seat decrease would need two effective
   // dates in one confirmation; held for review rather than guessed.
@@ -739,6 +754,17 @@ export async function prepareSubscriptionChange(
   if (!resolved.ok) return resolved;
   const { scheduleId, planId, seatQuantity } = resolved.ctx.state;
   if (scheduleId) {
+    // Even detaching a spent schedule is a provider write. Refuse an unsupported
+    // reduction before release, then check the post-release read below as usual.
+    const direction = classifyChange({
+      currentPlanId: planId,
+      currentSeatQuantity: seatQuantity,
+      targetPlanId: input.targetPlanId,
+      targetSeatQuantity: input.targetSeatQuantity,
+    });
+    if (direction === "mixed") return { ok: false, reason: "mixed_change_held" };
+    if (direction === "decrease" && !reductionTaxSupported(resolved.ctx.raw))
+      return { ok: false, reason: "reduction_tax_review" };
     const creator = await scheduleOperation(input.userId, resolved.ctx, scheduleId);
     if (creator === "uncertain") return { ok: false, reason: "operation_unavailable" };
     // In force means the subscription ALREADY carries the reduced plan and seats.
@@ -1680,6 +1706,7 @@ export async function confirmSubscriptionChange(
       input.quoteId,
       terms.planId,
       terms.seats,
+      terms.direction,
     );
     if (!fresh.ok) return fresh;
     if (fresh.target.selectionFingerprint !== terms.selectionFingerprint)
@@ -1752,6 +1779,7 @@ export async function confirmSubscriptionChange(
         input.quoteId,
         terms.planId,
         terms.seats,
+        terms.direction,
       ));
     if (!revalidated.ok) return close("refused", revalidated.reason);
     if (revalidated.target.selectionDetail !== target.selectionDetail)

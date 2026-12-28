@@ -19,6 +19,7 @@ import { createElement, Fragment } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UI_LANGUAGE_CODES } from "@/i18n/catalogs";
+import { reductionTaxReviewCopy } from "@/i18n/stripe-commercial";
 import { translate } from "@/i18n/translate";
 import {
   commercialUiReducer,
@@ -538,8 +539,7 @@ describe("cancellation and reversal confirmations", () => {
 });
 
 describe("a durable operation is reported honestly and never grants access", () => {
-  const dispatched = (response: unknown) => {
-    const base = prepared();
+  const dispatched = (response: unknown, base = prepared()) => {
     return run(
       [
         {
@@ -556,6 +556,51 @@ describe("a durable operation is reported honestly and never grants access", () 
       base,
     );
   };
+
+  it.each(UI_LANGUAGE_CODES)(
+    "explains a tax review in %s without claiming a scheduled change",
+    (locale) => {
+      const preview = run(
+        [
+          { type: "selection/changed", planId: "pro", seatQuantity: 2 },
+          { type: "quote/request", epoch: 1, token: 1, request: PREPARE_REQUEST },
+          {
+            type: "quote/resolved",
+            epoch: 1,
+            token: 1,
+            response: { ok: false, reason: "reduction_tax_review" },
+          },
+          { type: "dialog/open", kind: "change" },
+        ],
+        verified({ planId: "agency" }),
+      );
+      const html = renderConfirmation("change", preview, locale);
+      expect(shows(html, reductionTaxReviewCopy[locale])).toBe(true);
+      expect(html).toContain("billing@milogrowth.com");
+      expect(button(text("billingScreen.commercial.confirm", locale))?.disabled).toBe(true);
+
+      const refusal = dispatched(
+        { ok: false, reason: "reduction_tax_refused" },
+        prepared(
+          {
+            direction: "decrease",
+            immediate: false,
+            effectiveAt: "2026-11-27T00:00:00.000Z",
+            amountMinor: 0,
+          },
+          { planId: "agency" },
+        ),
+      );
+      expect(refusal.intent?.status).toBe("refused");
+      const result = renderPanel(refusal, locale);
+      expect(shows(result, reductionTaxReviewCopy[locale])).toBe(true);
+      expect(result).not.toContain("reduction_tax");
+      expect(result).not.toContain(text("billingScreen.commercial.pendingProjection", locale));
+      expect(button(text("billingScreen.commercial.operation.dismiss", locale))?.disabled).toBe(
+        false,
+      );
+    },
+  );
 
   it("reports a provider-applied change as awaiting verification", () => {
     const html = renderPanel(

@@ -53,6 +53,19 @@ describe("addProject uses the plan's project cap", () => {
     expect(getState().projects).toHaveLength(cap);
   });
 
+  it("refuses a stale Agency addition without removing existing work or affecting owners", () => {
+    withPlan("agency", 2);
+    setState((s) => ({
+      ...s,
+      subscription: { ...s.subscription!, currentPeriodEnd: "2000-01-01T00:00:00Z" },
+    }));
+    const saved = getState().projects;
+    expect(() => addProject(project, { isOwner: false })).toThrow("Project limit reached (1)");
+    expect(getState().projects).toEqual(saved);
+    addProject(project, { isOwner: true });
+    expect(getState().projects).toHaveLength(3);
+  });
+
   it("keeps existing over-cap projects, treats an unpaid mirror as Free, and lets owners add", () => {
     withPlan("growth", 5);
     expect(() => addProject(project, { isOwner: false })).toThrow("Project limit reached (3)");

@@ -1381,6 +1381,22 @@ function automaticTaxIsOff(value: unknown): boolean {
   );
 }
 
+/** A new reduction can adopt only an explicitly untaxed subscription. Require
+ * the provider object here, never the canonical false stored on an existing
+ * schedule. Each item can override the default rates independently. */
+export function reductionTaxSupported(raw: unknown): boolean {
+  const sub = objectOf(raw);
+  if (!sub || !isTaxObjectOff(sub.automatic_tax) || !isEmptyArray(sub.default_tax_rates))
+    return false;
+  const items = objectOf(sub.items);
+  return (
+    items?.has_more === false &&
+    Array.isArray(items.data) &&
+    items.data.length > 0 &&
+    items.data.every((item) => isEmptyArray(objectOf(item)?.tax_rates))
+  );
+}
+
 export function normalizeScheduleDefaultSettings(
   raw: unknown,
 ): Normalized<ReductionDefaultSettings> {

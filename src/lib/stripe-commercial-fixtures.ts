@@ -71,6 +71,7 @@ export const subscriptionItem = (spec: ItemSpec, nowSeconds: number, over: Over 
   id: spec.id,
   object: "subscription_item",
   quantity: spec.quantity,
+  tax_rates: [],
   price: {
     id: spec.priceId,
     object: "price",
@@ -134,6 +135,8 @@ export const growthSubscription = (nowSeconds: number, over: Over = {}) => ({
   livemode: false,
   currency: "eur",
   collection_method: "charge_automatically",
+  automatic_tax: { enabled: false, disabled_reason: null, liability: null },
+  default_tax_rates: [],
   customer: COMMERCIAL_CUSTOMER,
   cancel_at_period_end: false,
   cancel_at: null,

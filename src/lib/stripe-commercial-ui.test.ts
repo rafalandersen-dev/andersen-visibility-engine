@@ -252,6 +252,15 @@ describe("reason codes resolve to finite localized keys", () => {
     );
   });
 
+  it("distinguishes a tax preflight refusal from an unsupported adoption response", () => {
+    expect(commercialReasonDisposition("reduction_tax_review")).toBe("held");
+    expect(commercialReasonDisposition("reduction_tax_refused")).toBe("negative");
+    expect(commercialReasonDisposition("reduction_tax_refused_extra")).toBe("uncertain");
+    expect(commercialReasonDisposition("reduction_adoption_phase_unsupported_automatic_tax")).toBe(
+      "uncertain",
+    );
+  });
+
   it("holds a schedule failure without treating the suffix as permission", () => {
     for (const code of [
       "schedule_phase_default_tax_rates",
@@ -321,6 +330,8 @@ describe("reason codes resolve to finite localized keys", () => {
       "preview_preview_line_proration_unknown",
       "update_ack_unrecoverable",
       "reduction_boundary_elapsed",
+      "reduction_tax_review",
+      "reduction_tax_refused",
       "response_unreadable",
       "billing_read_unreadable",
       "an_unknown_future_code_with_a_field_name",
