@@ -8,7 +8,6 @@ import {
 import { projectManagementService } from "./project-management.server";
 import { PGlite } from "@electric-sql/pglite";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { beforeAll, afterAll, it, expect, vi } from "vitest";
 import {
   isolatedInputs,
@@ -194,8 +193,6 @@ beforeAll(async () => {
   await root();
   await db.exec("SET pilot_disconnect.fixture='local-pglite'");
   await db.exec(isolatedDesign());
-  await db.exec(readFileSync("scripts/mcp-project-lifecycle/return-design.sql", "utf8"));
-  await db.exec(readFileSync("scripts/mcp-project-lifecycle/manage-design.sql", "utf8"));
   await service();
 }, 60000);
 afterAll(async () => {
@@ -579,12 +576,43 @@ it("guards owner decisions separately from connector requests and keeps withdraw
   await unchanged();
 });
 
+it("retains the owner controls and current read when a dependency blocks teardown", async () => {
+  const choice = await allow();
+  const minted = await exchangeProjectToken(choice.exchange, one);
+  if (minted.status !== 200) throw Error("No credential");
+  const reviews = projectManagementService(one);
+  const page = { expectedOwnerId: owner, limit: 50, after: null };
+  const known = await reviews.connections(owner, page);
+  expect(known?.connections.some((c) => c.grantId === choice.target.grantId)).toBe(true);
+  const before = await review();
+  await root();
+  await db.exec("CREATE VIEW public.fixture_dependency AS SELECT id FROM pilot_oauth.oauth_tokens");
+  await expect(db.exec(isolatedRollback())).rejects.toThrow(/other objects depend/);
+  await db.exec("ROLLBACK");
+  await service();
+  expect(await reviews.connections(owner, page)).toEqual(known);
+  expect((await reviews.tickets(owner, { ...choice.target, ...page }))?.tickets).toEqual([]);
+  const cancellation = await finishProjectRequest(
+    owner,
+    { ...before, decision: "cancel" },
+    one,
+    fresh(),
+  );
+  expect(cancellation?.receipt.decision).toBe("cancel");
+  expect(await extract(await post(minted.body.access_token))).toEqual([
+    { id: "garden", name: "Garden" },
+  ]);
+  const remove = { ...choice.target, action: "revoke" };
+  expect(await reviews.decide(owner, remove)).toEqual(remove);
+  expect((await post(minted.body.access_token)).status).toBe(401);
+  await unchanged();
+  await root();
+  await db.exec("DROP VIEW public.fixture_dependency RESTRICT");
+  await service();
+});
+
 it("removes the isolated fixture without touching the old token or the project records", async () => {
   await root();
-  await db.exec(
-    "DROP FUNCTION pilot_bound.connections(uuid,uuid,int),pilot_bound.tickets(uuid,uuid,uuid,int) RESTRICT",
-  );
-  await db.exec("DROP FUNCTION pilot_bound.return_context(uuid,uuid,uuid) RESTRICT");
   await db.exec(isolatedRollback());
   expect(await one("SELECT to_regnamespace('pilot_oauth') IS NULL", [])).toBe(true);
   expect(

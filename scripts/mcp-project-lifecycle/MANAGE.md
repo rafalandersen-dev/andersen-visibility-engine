@@ -1,11 +1,6 @@
 # Recovering owner controls after navigation
 
-Load `manage-design.sql` as the fixture owner after `isolatedDesign()`. This optional overlay is for disposable databases only. Keep the existing fixture marker. Remove both functions as the fixture owner before `isolatedRollback()`.
-
-```sql
-DROP FUNCTION pilot_bound.connections(uuid,uuid,int) RESTRICT;
-DROP FUNCTION pilot_bound.tickets(uuid,uuid,uuid,int) RESTRICT;
-```
+The fixture builder includes `manage-design.sql` in the same disposable installation as the credential store. The owner listing functions and callback helper are removed in the same transaction as the rest of the fixture. Never deploy this file as a migration.
 
 ## Owner service
 

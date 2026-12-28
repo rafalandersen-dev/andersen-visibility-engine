@@ -1,5 +1,6 @@
 import {
   isolatedDesign,
+  isolatedRollback,
   PROJECT_RESOURCE,
 } from "../../scripts/mcp-project-lifecycle/isolated-design.mjs";
 import { execFile, execFileSync } from "node:child_process";
@@ -865,6 +866,37 @@ it.skipIf(!bin)(
           ).toBe("0");
         }
       }
+      // Same psql session is required for the install receipt. Exercise a
+      // complete teardown with the owner helpers while retaining legacy data.
+      sql("CREATE DATABASE teardown_fixture TEMPLATE template0;");
+      database = "teardown_fixture";
+      expect(
+        sql("SELECT current_database(), inet_server_addr() IS NULL; SHOW data_directory;"),
+      ).toBe("teardown_fixture|t\n" + data);
+      sql(fixture(owner, false, false));
+      insertProject("records");
+      expect(
+        sql(`
+        INSERT INTO public.oauth_clients(client_id,client_name,redirect_uris)
+            VALUES ('${source}','Synthetic',ARRAY['${redirect}']);
+        INSERT INTO public.oauth_tokens(user_id,client_id,scope,resource,access_token_hash,access_expires_at)
+            VALUES ('${owner}','${source}','milo.projects.read','https://milogrowth.com/api/mcp','${old}',clock_timestamp()+interval '1 hour');
+        SET pilot_disconnect.fixture='hosted-disposable-pg';
+        ${isolatedDesign()}
+        BEGIN;
+        ${service}
+        SELECT pilot_bound.connections('${owner}',NULL,5)->'connections'='[]'::jsonb;
+        COMMIT;
+        ${isolatedRollback()}
+        SELECT count(*) FROM pg_namespace WHERE nspname IN ('pilot_oauth','pilot_disconnect','pilot_life','pilot_bound');
+        SELECT count(*) FROM public.workspace_entities WHERE user_id='${owner}' AND entity_id='records';
+        SELECT count(*) FROM pg_trigger WHERE tgrelid='public.workspace_entities'::regclass AND tgname LIKE 'pilot_%';
+        BEGIN;
+        ${service}
+        SELECT count(*) FROM public.oauth_tokens WHERE access_token_hash='${old}' AND revoked_at IS NULL;
+        SELECT has_function_privilege('service_role','public.consume_refresh_token(text,timestamptz)','EXECUTE');
+        COMMIT;`),
+      ).toBe("t\n0\n1\n0\n1\nt");
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {

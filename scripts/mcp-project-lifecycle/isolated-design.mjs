@@ -106,6 +106,16 @@ const sources = [
     "359c4df691799d1985d3509b621e057f97bbd6ec8e44e2e3a9569b6fe43711f1",
     [0, 2, 0, 3, 1, 1],
   ],
+  [
+    "return",
+    "a610a73958562f4ddd7d6cde1d9954629257f34a0970d842ee95b9342f6a19ce",
+    [0, 0, 0, 0, 0, 0],
+  ],
+  [
+    "manage",
+    "33dc87ececf4b182155493ca554a78edfc6f274058ca00102757e5ac774e2df2",
+    [0, 0, 0, 0, 0, 0],
+  ],
 ];
 
 function verified(url, digest) {
@@ -235,7 +245,7 @@ $$;
 REVOKE ALL ON FUNCTION pilot_bound.request(text,text,text,text,text)
   FROM PUBLIC,anon,authenticated,service_role;
 GRANT EXECUTE ON FUNCTION pilot_bound.request(text,text,text,text,text) TO service_role;
-REVOKE ALL ON ALL TABLES IN SCHEMA pilot_oauth FROM PUBLIC,anon,authenticated,service_role;
+
 `;
 
 const guard = `BEGIN;
@@ -254,8 +264,12 @@ export function isolatedDesign() {
   const sql = [
     guard,
     storage(),
-    ...sources.map(overlay),
+    ...sources.filter(([name]) => name !== "return" && name !== "manage").map(overlay),
+    // The historical disconnect experiment grants its service SELECT.
+    // Close that path before installing any owner-only listing helpers.
+    "REVOKE ALL ON ALL TABLES IN SCHEMA pilot_oauth FROM PUBLIC,anon,authenticated,service_role;",
     request,
+    ...sources.filter(([name]) => name === "return" || name === "manage").map(overlay),
     `CREATE TEMP TABLE pilot_isolated_install AS SELECT ${capture} AS namespaces;`,
     "COMMIT;",
   ].join("\n");
@@ -272,7 +286,7 @@ export function isolatedRollback() {
   // No CASCADE. Unrecognized dependants block the entire operation.
   for (const [kind, count] of [
     ["TRIGGER", 3],
-    ["FUNCTION", 38],
+    ["FUNCTION", 41],
     ["TABLE", 10],
     ["SCHEMA", 4],
   ]) {
