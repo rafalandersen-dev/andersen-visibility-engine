@@ -100,9 +100,16 @@ describe("rendered article and actual connector payload fidelity", () => {
       expect(output.html).toContain("<figcaption>Visible caption</figcaption>");
       const fetch = vi.fn(async (_url: unknown, _init: RequestInit) => {
         // Capture only: transport error handling must never swallow a test assertion.
-        return new Response(JSON.stringify({ id: 1, link: "https://site.com/title" }), {
-          status: 200,
-        });
+        return new Response(
+          JSON.stringify({
+            id: 1,
+            status: live ? "publish" : "draft",
+            link: "https://site.com/title",
+          }),
+          {
+            status: 200,
+          },
+        );
       });
       vi.stubGlobal("fetch", fetch);
       const args = wpPublishArgs(asset, project);
@@ -130,6 +137,7 @@ describe("rendered article and actual connector payload fidelity", () => {
               articleCreate: {
                 article: {
                   id: "gid://shopify/Article/1",
+                  isPublished: live,
                   handle: "title",
                   blog: { id: "gid://shopify/Blog/1", handle: "news" },
                 },
@@ -158,5 +166,54 @@ describe("rendered article and actual connector payload fidelity", () => {
     expect(payload.markdown).toBe(assembleContentAsset(asset, project).markdown);
     expect(payload).not.toHaveProperty("assembledHtml");
     expect(payload).not.toHaveProperty("jsonLd");
+  });
+});
+
+describe("final live connector receipts", () => {
+  const uncertain = {
+    success: false,
+    retryable: false,
+    error: expect.stringMatching(/inspect the destination/i),
+  };
+  it.each([
+    "<html>sign in</html>",
+    JSON.stringify({ status: "publish" }),
+    JSON.stringify({ id: 1, status: "draft" }),
+    JSON.stringify({ id: 2, status: "publish" }),
+  ])("holds an ambiguous WordPress update (%s)", async (body) => {
+    const send = vi.fn(async () => new Response(body));
+    vi.stubGlobal("fetch", send);
+    const result = await publishWordPressLiveDirect({
+      ...wpPublishArgs(asset, project),
+      postId: 1,
+    });
+    expect(result).toMatchObject(uncertain);
+    expect(send).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    { isPublished: false },
+    { isPublished: undefined },
+    { id: "" },
+    { id: "gid://shopify/Article/2" },
+    { blog: { id: "gid://shopify/Blog/2" } },
+  ])("holds an ambiguous Shopify update (%j)", async (overrides) => {
+    const gid = "gid://shopify/Article/1";
+    const article = {
+      id: gid,
+      isPublished: true,
+      blog: { id: "gid://shopify/Blog/1" },
+      ...overrides,
+    };
+    const send = vi.fn(async () =>
+      Response.json({ data: { articleUpdate: { article, userErrors: [] } } }),
+    );
+    vi.stubGlobal("fetch", send);
+    const result = await upsertArticle(
+      { ...shopifyArticleArgs(asset, project), articleGid: gid },
+      true,
+    );
+    expect(result).toMatchObject(uncertain);
+    expect(send).toHaveBeenCalledOnce();
   });
 });

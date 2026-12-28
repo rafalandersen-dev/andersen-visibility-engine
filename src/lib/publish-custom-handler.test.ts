@@ -47,6 +47,7 @@ beforeEach(() => {
       projects: [
         {
           id: "p",
+          publishMode: "manualLive",
           publishEndpoint: "https://example.com/draft",
           livePublishEndpoint: "https://example.com/live",
           defaultDestinationType: "blogPost",
@@ -57,6 +58,7 @@ beforeEach(() => {
           id: "a",
           projectId: "p",
           title: "Approved title",
+          status: "Approved",
           markdown: "Approved body",
           publishSlug: "approved-slug",
           publishDestinationType: "faq",
@@ -83,7 +85,7 @@ describe("manual custom live publishing derives every target from approved serve
           new Response(JSON.stringify({ ok: true, liveUrl: "https://example.com/approved-slug" })),
         );
       await run(input);
-      expect(h.approval).toHaveBeenCalledTimes(1);
+      expect(h.approval).toHaveBeenCalledTimes(2);
       expect(h.fetch).toHaveBeenCalledTimes(2);
       const draft = JSON.parse(h.fetch.mock.calls[0][1].body);
       const live = JSON.parse(h.fetch.mock.calls[1][1].body);
@@ -106,6 +108,29 @@ describe("manual custom live publishing derives every target from approved serve
       );
     },
   );
+  it.each(["body", "endpoint", "move", "withdraw", "draftOnly", "grant", "read"])(
+    "holds the live step after a draft acknowledgement when %s changes or is unavailable",
+    async (change) => {
+      const row = structuredClone(await h.read());
+      h.fetch.mockImplementationOnce(async () => {
+        if (change === "body") row.data.content[0].markdown = "Updated after review";
+        if (change === "endpoint")
+          row.data.projects[0].livePublishEndpoint = "https://example.com/other";
+        if (change === "move") row.data.content[0].projectId = "other";
+        if (change === "withdraw") row.data.content[0].status = "Rejected";
+        if (change === "draftOnly") row.data.projects[0].publishMode = "draftOnly";
+        if (change === "grant") h.approval.mockRejectedValueOnce(new Error("revoked"));
+        if (change === "read") h.read.mockRejectedValueOnce(new Error("workspace unavailable"));
+        else h.read.mockResolvedValue(row);
+        return Response.json({ ok: true });
+      });
+      await expect(run(input)).rejects.toMatchObject({
+        permanent: true,
+        message: expect.stringMatching(/inspect the destination.*before resending/i),
+      });
+      expect(h.fetch).toHaveBeenCalledOnce();
+    },
+  );
   it("does not send a draft or live request after approval refusal", async () => {
     h.approval.mockRejectedValueOnce(new Error("publication_approval_required"));
     await expect(run(input)).rejects.toThrow("publication_approval_required");
@@ -118,5 +143,129 @@ describe("manual custom live publishing derives every target from approved serve
     await expect(run(input)).rejects.toThrow("Content not found");
     expect(h.approval).not.toHaveBeenCalled();
     expect(h.fetch).not.toHaveBeenCalled();
+  });
+});
+
+describe("custom publication receipts", () => {
+  const accepted = () => Response.json({ ok: true });
+  const uncertain = {
+    permanent: true,
+    retryable: false,
+    message: expect.stringMatching(/inspect the destination/i),
+  };
+
+  it.each(["draft", "live"])("holds a %s response lost in transit", async (step) => {
+    if (step === "live") h.fetch.mockResolvedValueOnce(accepted());
+    h.fetch.mockRejectedValueOnce(new Error("private provider details"));
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledTimes(step === "draft" ? 1 : 2);
+  });
+
+  it.each([
+    ["login page", () => new Response("<html>sign in</html>")],
+    ["unreadable JSON", () => new Response('{"ok":')],
+    ["empty response", () => new Response(null, { status: 204 })],
+    ["pending job", () => Response.json({ ok: true }, { status: 202 })],
+    ["missing confirmation", () => Response.json({ externalId: "unconfirmed" })],
+    ["non-boolean confirmation", () => Response.json({ ok: "true" })],
+  ] as const)("requires a confirmed draft and live result for %s", async (_label, response) => {
+    h.fetch.mockResolvedValueOnce(response()).mockResolvedValueOnce(accepted());
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledTimes(1);
+    h.fetch.mockReset().mockResolvedValueOnce(accepted()).mockResolvedValueOnce(response());
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the timeout active until the response body arrives", async () => {
+    vi.useFakeTimers();
+    try {
+      h.fetch.mockImplementationOnce(async (_url, init: RequestInit) => ({
+        status: 200,
+        json: () =>
+          new Promise((_resolve, reject) => {
+            init.signal?.addEventListener("abort", () => reject(new Error("response interrupted")));
+          }),
+      }));
+      const pending = expect(run(input)).rejects.toMatchObject(uncertain);
+      await vi.advanceTimersByTimeAsync(10_000);
+      await pending;
+      expect(h.fetch).toHaveBeenCalledOnce();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each([408, 499, 503])("holds HTTP %s even with a negative response", async (status) => {
+    h.fetch.mockResolvedValueOnce(
+      Response.json({ ok: false, error: "private details" }, { status }),
+    );
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    undefined,
+    "",
+    "/relative",
+    "javascript:void(0)",
+    "https://user:pass@example.com/",
+    "https://example.com/?token=private",
+  ])("holds an unverified live permalink (%s) without repeating the request", async (liveUrl) => {
+    h.fetch
+      .mockResolvedValueOnce(accepted())
+      .mockResolvedValueOnce(Response.json({ ok: true, liveUrl }));
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("accepts optional draft fields and a final live receipt without following redirects", async () => {
+    const liveUrl = "https://example.com/approved-slug";
+    h.fetch
+      .mockResolvedValueOnce(accepted())
+      .mockResolvedValueOnce(Response.json({ ok: true, liveUrl }, { status: 201 }));
+    await expect(run(input)).resolves.toMatchObject({ ok: true, liveUrl });
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+    for (const [, init] of h.fetch.mock.calls) expect(init.redirect).toBe("error");
+  });
+
+  it("holds a live acknowledgement for a different object", async () => {
+    h.fetch
+      .mockResolvedValueOnce(Response.json({ ok: true, externalId: "draft-4" }))
+      .mockResolvedValueOnce(
+        Response.json({
+          ok: true,
+          externalId: "different-object",
+          liveUrl: "https://example.com/approved-slug",
+        }),
+      );
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([409, 429])(
+    "never replays an accepted draft on HTTP %s from the live step",
+    async (status) => {
+      h.fetch
+        .mockResolvedValueOnce(accepted())
+        .mockResolvedValueOnce(Response.json({ ok: false, error: "receipt_unknown" }, { status }));
+      await expect(run(input)).rejects.toMatchObject(uncertain);
+      expect(h.fetch).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("does not treat a conflicting receipt as a safe rejection", async () => {
+    h.fetch.mockResolvedValueOnce(
+      Response.json({ ok: false, externalId: "maybe-created" }, { status: 429 }),
+    );
+    await expect(run(input)).rejects.toMatchObject(uncertain);
+    expect(h.fetch).toHaveBeenCalledOnce();
+  });
+
+  it("distinguishes explicit rejection from an unverified outcome", async () => {
+    h.fetch.mockResolvedValueOnce(Response.json({ ok: false }, { status: 429 }));
+    await expect(run(input)).rejects.toMatchObject({ retryable: true, status: 429 });
+    expect(h.fetch).toHaveBeenCalledTimes(1);
   });
 });

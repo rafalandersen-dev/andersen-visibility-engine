@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import { publishDraftDirect, publishLiveDirect, PublishInputSchema } from "../publish.functions";
 import { MILO_PROJECT_ID, handleMiloRequest, type DraftRow, type MiloStore } from "./receiver";
 
 const SECRET = "test-only-secret-not-a-real-credential-0123456789";
@@ -236,3 +237,53 @@ describe("live", () => {
     expect(await res.json()).toEqual({ ok: false, error: "internal_error" });
   });
 });
+
+it.each([false, true])(
+  "sends one approved version through both Milo handlers (lost live receipt=%s)",
+  async (lost) => {
+    const { store, published } = memoryStore();
+    const publish = vi.spyOn(store, "publish");
+    const send = vi.fn(async (url: string, init: RequestInit) => {
+      const kind = url.endsWith("/draft") ? "draft" : "live";
+      const response = await handleMiloRequest(kind, new Request(url, init), {
+        secret: SECRET,
+        store: () => store,
+      });
+      if (kind === "live" && lost) throw new Error("Response lost after delivery");
+      return response;
+    });
+    vi.stubGlobal("fetch", send);
+    try {
+      const data = PublishInputSchema.parse(draftBody());
+      const draft = await publishDraftDirect({
+        ...data,
+        endpoint: "https://example.invalid/draft",
+        secret: SECRET,
+      });
+      expect(draft).toMatchObject({ ok: true, externalId: "id-1" });
+      const result = publishLiveDirect({
+        ...data,
+        externalId: draft.externalId,
+        endpoint: "https://example.invalid/live",
+        secret: SECRET,
+      });
+      if (lost) await expect(result).rejects.toMatchObject({ permanent: true, retryable: false });
+      else
+        await expect(result).resolves.toMatchObject({
+          ok: true,
+          liveUrl: "https://milogrowth.com/blog/how-milo-works",
+          externalId: "id-1",
+        });
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(publish).toHaveBeenCalledOnce();
+      expect(published.get("id-1")).toMatchObject({
+        title: data.title,
+        markdown: data.markdown,
+        slug: data.slug,
+      });
+    } finally {
+      vi.unstubAllGlobals();
+      publish.mockRestore();
+    }
+  },
+);

@@ -39,10 +39,19 @@ Content-Type: application/json
 x-milo-publish-secret: <the shared secret>
 ```
 
-The secret is **only** in the header, never in the body. Milo uses a **10 s
-timeout** and treats any non-2xx response, malformed JSON, `{ "ok": false }`, or
-(for live) a missing `liveUrl` as a failure — surfaced to the user and stored on
-the asset, with content preserved for retry.
+The secret is **only** in the header, never in the body. Milo allows **10 seconds**
+for each request and its response body. Configure the final endpoint directly.
+Milo does not follow redirects. Both endpoints must return HTTP 200 or 201
+with a JSON object containing `"ok": true`. For a live receipt, include a complete
+HTTP or HTTPS `liveUrl` without credentials or a query string. Milo drops fragments.
+
+When a timeout, redirect, missing receipt or invalid response leaves delivery
+uncertain, check the website and the saved version before another attempt.
+An accepted request (HTTP 202) and an empty response (HTTP 204) do not establish
+delivery. When returning an `externalId` for a live request, use the same string
+as the request. Milo only retries the draft automatically on an explicit HTTP 429
+rejection with `ok: false` and no receipt. Keep writes idempotent even when
+returning an error.
 
 ### 2a. Draft endpoint — `POST .../milo-publish`
 
@@ -72,7 +81,7 @@ the asset, with content preserved for retry.
 - `sourceType` ∈ `opportunity | audit | competitor | authority | aiVisibility | manual | unknown`
 - `status` is always `"draft"` from this endpoint. Milo v1.x never asks this endpoint to publish live.
 
-**Expected success response (2xx):**
+**Expected success response (200 or 201)**
 
 ```json
 { "ok": true, "draftUrl": "https://yoursite.com/drafts/<slug>", "externalId": "row-id-123" }
@@ -82,7 +91,7 @@ the asset, with content preserved for retry.
 - `externalId` — your row's id. **Strongly recommended**: Milo stores it and sends
   it back on live-publish so you can locate the exact row.
 
-**Failure response** (use a non-2xx status, or 200 with `ok:false`):
+**Failure response** (return a suitable error status with `ok:false`)
 
 ```json
 { "ok": false, "error": "Helpful message shown to the Milo user" }

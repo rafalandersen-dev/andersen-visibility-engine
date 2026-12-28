@@ -22,6 +22,7 @@ const ownerId = "00000000-0000-4000-8000-000000000001";
 const project = {
   id: "p",
   name: "Project",
+  publishMode: "manualLive",
   websiteUrl: "https://example.com",
   wordpress: {
     siteUrl: "https://example.com",
@@ -78,6 +79,50 @@ describe("immutable publication snapshot", () => {
     expect(saved.title).toBe("Saved title");
     asset.title = "Saved title";
   });
+  it.each([
+    ["wordpress", { wordpressPostId: 31 }, { wordpressPostType: "page" }],
+    [
+      "shopify",
+      { shopifyArticleGid: "gid://shopify/Article/31" },
+      { shopifyBlogGid: "gid://shopify/Blog/9" },
+    ],
+    ["custom", { publishExternalId: "private-page-identity" }, {}],
+  ] as const)(
+    "binds the %s destination and saved object without exposing credentials",
+    async (connectorType, object, destination) => {
+      const target = {
+        ...project,
+        connectorType,
+        publishEndpoint: "https://example.org/private-hook",
+        livePublishEndpoint: "https://example.org/private-live",
+      };
+      const before = (await capturePublicationSnapshot(asset, target, [])).destination.binding;
+      const saved = await capturePublicationSnapshot({ ...asset, ...object }, target, []);
+      const attached = saved.destination.binding;
+      expect(attached.stateHash).not.toBe(before.stateHash);
+      expect(attached.targetHash).toBe(before.targetHash);
+      const changed = await capturePublicationSnapshot(
+        { ...asset, ...destination },
+        { ...target, livePublishEndpoint: "https://example.org/new-hook" },
+        [],
+      );
+      expect(changed.destination.binding.targetHash).not.toBe(before.targetHash);
+      expect(JSON.stringify(saved)).not.toContain("private-");
+    },
+  );
+  it("rejects ambiguous target separators and binds the prior live status", async () => {
+    const next = await capturePublicationSnapshot(
+      { ...asset, livePublishStatus: "published" },
+      project,
+      [],
+    );
+    expect(next.destination.binding.stateHash).not.toBe(
+      (await capturePublicationSnapshot(asset, project, [])).destination.binding.stateHash,
+    );
+    await expect(
+      capturePublicationSnapshot(asset, { ...project, publishEndpoint: "site\u001ffake" }, []),
+    ).rejects.toThrow("invalid_publication_target");
+  });
   it("refuses mismatched project scope", async () => {
     await expect(
       capturePublicationSnapshot(asset, { ...project, id: "other" }, []),
@@ -94,6 +139,23 @@ describe("immutable publication snapshot", () => {
   });
 });
 describe("publication evidence transport boundary", () => {
+  it.each([
+    ["draft only", { ...project, publishMode: "draftOnly" }, asset],
+    ["missing mode", { ...project, publishMode: undefined }, asset],
+    ["withdrawn approval", project, { ...asset, status: "In Review" }],
+    ["rejected draft", project, { ...asset, status: "Rejected" }],
+  ] as const)(
+    "blocks %s before recording evidence or calling a live connector",
+    async (_, saved, article) => {
+      const publish = vi.fn(async () => ({ success: true }));
+      const rpc = vi.fn(async () => ({ data: true, error: null }));
+      const args = { ownerId, project: saved, asset: article, paths: [], publish, outcome, rpc };
+      await expect(withPublicationEvidence(args)).rejects.toMatchObject({ permanent: true });
+      await expect(withManualPublicationEvidence(args)).rejects.toMatchObject({ permanent: true });
+      expect(rpc).not.toHaveBeenCalled();
+      expect(publish).not.toHaveBeenCalled();
+    },
+  );
   it("never calls the connector when evidence admission fails", async () => {
     const publish = vi.fn();
     const rpc = vi.fn(async () => ({ data: false, error: null }));
@@ -223,6 +285,30 @@ describe("publication evidence transport boundary", () => {
       }),
     ).rejects.toBeInstanceOf(PublishRecordingFailedError);
   });
+  it.each([true, false])(
+    "holds unclassified connector failures even when evidence save succeeds=%s",
+    async (saved) => {
+      const rpc = vi.fn(async (name: string) => ({
+        data: name === "begin_publication_evidence" || saved,
+        error: null,
+      }));
+      const publish = vi.fn(async () => {
+        throw new Error("private transport details");
+      });
+      await expect(
+        withPublicationEvidence({ ownerId, asset, project, paths: [], publish, outcome, rpc }),
+      ).rejects.toMatchObject({
+        permanent: true,
+        retryable: false,
+        message: expect.stringMatching(/inspect the destination/i),
+      });
+      expect(publish).toHaveBeenCalledOnce();
+      expect(rpc).toHaveBeenCalledWith(
+        "finish_publication_evidence",
+        expect.objectContaining({ p_outcome: "unknown" }),
+      );
+    },
+  );
   it("retains retry classification only for proven rejection", async () => {
     const rpc = vi.fn(async (_name: string) => ({ data: true, error: null }));
     const error = new PublishTransportError("rejected", true, 429);

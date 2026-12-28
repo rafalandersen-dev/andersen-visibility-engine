@@ -13,7 +13,7 @@ beforeEach(() => {
   h.read.mockResolvedValue({
     rev: 7,
     data: {
-      projects: [{ id: "p", websiteUrl: "https://example.com" }],
+      projects: [{ id: "p", websiteUrl: "https://example.com", publishMode: "manualLive" }],
       content: [
         {
           id: "a",
@@ -41,6 +41,13 @@ beforeEach(() => {
   });
 });
 describe("manual schedule exact-version admission", () => {
+  it.each(["draftOnly", undefined])("does not arm a schedule with mode %s", async (publishMode) => {
+    const row = await h.read();
+    row.data.projects[0].publishMode = publishMode;
+    h.read.mockResolvedValue(row);
+    await expect(schedule()).rejects.toThrow("live publishing");
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
   it("refuses status-only approval before any queue mutation", async () => {
     h.approved.mockRejectedValue(new Error("publication_approval_required"));
     await expect(schedule()).rejects.toThrow("publication_approval_required");

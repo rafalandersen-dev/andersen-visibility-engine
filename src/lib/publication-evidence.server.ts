@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ContentAsset, Project } from "./types";
+import { assertLivePublicationAllowed } from "./publication-authority";
 import type { KnowledgeRpc } from "./project-knowledge.server";
 import {
   capturePublicationSnapshot,
@@ -10,6 +11,9 @@ import {
   type OutcomeData,
 } from "./publication-evidence";
 import {
+  ambiguousTransportFailure,
+  isPermanentPublishError,
+  PUBLICATION_UNCONFIRMED,
   PublishNotPossibleError,
   PublishRecordingFailedError,
   PublishTransportError,
@@ -59,29 +63,32 @@ export async function withPublicationEvidence<T>(args: {
   rpc?: KnowledgeRpc;
 }) {
   const scope = scopeSchema.parse({ ownerId: args.ownerId, projectId: args.project.id });
+  assertLivePublicationAllowed(args.asset, args.project);
   const snapshot = await capturePublicationSnapshot(args.asset, args.project, args.paths),
     id = crypto.randomUUID();
+  let admitted: unknown;
   try {
-    if (
-      (await call(
-        "begin_publication_evidence",
-        {
-          p_user: scope.ownerId,
-          p_project: scope.projectId,
-          p_asset: args.asset.id,
-          p_id: id,
-          p_hash: snapshot.version.hash,
-          p_snapshot: snapshot,
-        },
-        args.rpc,
-      )) !== true
-    )
-      throw Error();
+    admitted = await call(
+      "begin_publication_evidence",
+      {
+        p_user: scope.ownerId,
+        p_project: scope.projectId,
+        p_asset: args.asset.id,
+        p_id: id,
+        p_hash: snapshot.version.hash,
+        p_snapshot: snapshot,
+      },
+      args.rpc,
+    );
   } catch {
     throw new PublishNotPossibleError(
       "Publication evidence could not be saved. No publication was started.",
     );
   }
+  if (admitted !== true)
+    throw new PublishNotPossibleError(
+      "No publication was started for this request. Check the destination and publication history for an earlier attempt before sending again.",
+    );
   if (args.actor) {
     try {
       await call(
@@ -124,10 +131,12 @@ export async function withPublicationEvidence<T>(args: {
   try {
     result = await args.publish();
   } catch (error) {
-    await finish(
-      error instanceof PublishTransportError && error.retryable ? "rejected" : "unknown",
-      empty,
-    ).catch(() => {});
+    const rejected = error instanceof PublishTransportError && error.retryable;
+    await finish(rejected ? "rejected" : "unknown", empty).catch(() => {});
+    // A connector can throw after dispatch, even if the outcome write also failed.
+    // The scheduler treats a plain exception as retryable. Never replay an unknown send.
+    if (!rejected && !isPermanentPublishError(error))
+      throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
     throw error;
   }
   let returned: ReturnType<typeof args.outcome>, data: OutcomeData;

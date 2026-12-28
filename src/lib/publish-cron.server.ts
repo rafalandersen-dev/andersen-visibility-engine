@@ -152,6 +152,7 @@ export async function runScheduledPublishes(
       try {
         const result = await publishAssetServerSide(row.user_id, row.asset_id, {
           actor: { actorId: row.user_id, initiator: "scheduler" },
+          projectId: row.project_id,
           queueId: row.id,
         });
         const recorded = await setRow(admin, row.id, {
@@ -201,10 +202,13 @@ export async function runScheduledPublishes(
         const sourceHold = Boolean(
           e && typeof e === "object" && (e as { sourceHold?: unknown }).sourceHold === true,
         );
-        await (
-          sourceHold
-            ? recordScheduledPublishFailure(row.user_id, row.asset_id, message, terminal, true)
-            : recordScheduledPublishFailure(row.user_id, row.asset_id, message, terminal)
+        await recordScheduledPublishFailure(
+          row.user_id,
+          row.asset_id,
+          message,
+          terminal,
+          sourceHold,
+          row.project_id,
         ).catch((err) =>
           console.error("[publish-cron] could not record failure on asset", {
             rowId: row.id,

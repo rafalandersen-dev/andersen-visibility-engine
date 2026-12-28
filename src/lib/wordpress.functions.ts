@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   ambiguousTransportFailure,
   classifyHttpFailure,
+  PUBLICATION_UNCONFIRMED,
   PublishTransportError,
 } from "./publish-outcome";
 import { markdownToHtml, slugifyForPublish, unresolvedInternalLinks } from "./markdown";
@@ -39,7 +40,6 @@ function b64(s: string): string {
   const bytes = new TextEncoder().encode(s);
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
-  // eslint-disable-next-line no-undef
   return btoa(bin);
 }
 
@@ -398,6 +398,15 @@ export async function publishWordPressLiveDirect(
       }
       const r = isRecord(result) ? result : {};
       const postId = asNumber(r.id);
+      // A login page or a draft response cannot confirm the requested live post.
+      if (
+        !postId ||
+        !Number.isSafeInteger(postId) ||
+        postId < 1 ||
+        (data.postId !== undefined && postId !== data.postId) ||
+        r.status !== "publish"
+      )
+        throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
       const liveUrl = asString(r.link);
       return {
         success: true,

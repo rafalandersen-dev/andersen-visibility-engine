@@ -32,7 +32,8 @@ vi.mock("./publish.functions", async (importOriginal) => ({
 }));
 vi.mock("./wordpress.functions", () => ({ publishWordPressLiveDirect: h.wp }));
 vi.mock("./shopify.functions", () => ({ upsertArticle: h.shopify }));
-vi.mock("./publish-targets", () => ({
+vi.mock("./publish-targets", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./publish-targets")>()),
   buildActiveInternalPaths: () => [],
   isShopify: (p: { connectorType?: string }) => p.connectorType === "shopify",
   isWordPress: (p: { connectorType?: string }) => p.connectorType === "wordpress",
@@ -42,7 +43,10 @@ vi.mock("./publish-targets", () => ({
 vi.mock("./checklist", () => ({ publishBlockers: h.blockers }));
 vi.mock("./publication-approval.server", () => ({ assertPublicationApproved: h.approved }));
 vi.mock("./source-publication.server", () => ({ assertAssetSourcesCurrent: h.sources }));
-vi.mock("./publication-version", () => ({ publicationVersion: h.version }));
+vi.mock("./publication-version", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./publication-version")>()),
+  publicationVersion: h.version,
+}));
 vi.mock("./publication-evidence.server", () => ({
   withPublicationEvidence: ({ publish }: { publish: () => unknown }) => publish(),
 }));
@@ -52,7 +56,7 @@ vi.mock("./publish-secret.server", () => ({
   resolvePublishSecret: async () => "secret",
 }));
 
-import { publishAssetServerSide } from "./publish.server";
+import { publishAssetServerSide, recordScheduledPublishFailure } from "./publish.server";
 import {
   firingUpdateIntent,
   isLivePublished,
@@ -88,7 +92,13 @@ const seed = (asset: ContentAsset, project: Record<string, unknown> = {}) => {
     rev: 1,
     data: {
       projects: [
-        { id: "p", connectorType: "wordpress", websiteUrl: "https://example.se", ...project },
+        {
+          id: "p",
+          connectorType: "wordpress",
+          publishMode: "manualLive",
+          websiteUrl: "https://example.se",
+          ...project,
+        },
       ],
       content: [asset],
       opportunities: [{ id: "o", status: "published", publishedAt: "2026-10-01T08:00:00.000Z" }],
@@ -97,7 +107,7 @@ const seed = (asset: ContentAsset, project: Record<string, unknown> = {}) => {
 };
 const stored = () => (h.store.data.content as ContentAsset[])[0];
 const fire = (queueId: string | undefined = QUEUE) =>
-  publishAssetServerSide(owner, "a", { queueId });
+  publishAssetServerSide(owner, "a", { queueId, projectId: "p" });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -130,6 +140,19 @@ describe("scheduled update intent", () => {
 });
 
 describe("scheduled published update at fire time", () => {
+  it("refuses an old queue entry when the approved article now belongs to another project", async () => {
+    seed(armed());
+    (h.store.data.projects as { id: string }[]).push({ id: "other" });
+    await expect(
+      publishAssetServerSide(owner, "a", { queueId: QUEUE, projectId: "other" }),
+    ).rejects.toMatchObject({ permanent: true, message: expect.stringContaining("project") });
+    await expect(
+      recordScheduledPublishFailure(owner, "a", "Wrong project", true, false, "other"),
+    ).rejects.toMatchObject({ permanent: true });
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.approved).not.toHaveBeenCalled();
+    expect(stored()).toEqual(armed());
+  });
   it("sends nothing while armed and updates the same existing article only when it fires", async () => {
     seed(armed());
     expect(h.wp).not.toHaveBeenCalled();
@@ -244,6 +267,48 @@ describe("scheduled published update at fire time", () => {
     await expect(fire()).rejects.toMatchObject({ permanent: true });
     expect(h.wp).not.toHaveBeenCalled();
   });
+
+  it.each(["move", "withdraw", "draftOnly", "body", "endpoint", "grant"])(
+    "stops before the live step after a project or consent change during draft delivery (%s)",
+    async (change) => {
+      const custom = armed({
+        ...live,
+        publishPlatform: "custom",
+        wordpressPostId: undefined,
+        publishExternalId: "ext-1",
+      } as ContentAsset);
+      seed(custom, {
+        connectorType: "custom",
+        livePublishEndpoint: "https://hook.example/live",
+        publishEndpoint: "https://hook.example/draft",
+      });
+      // Keep the fire-time fixture hash for the update intent. The two
+      // snapshots at the draft-to-live boundary use real version derivation.
+      const real =
+        await vi.importActual<typeof import("./publication-version")>("./publication-version");
+      h.draft.mockImplementation(async () => {
+        h.version.mockImplementation(real.publicationVersion);
+        if (change === "move") {
+          (h.store.data.projects as { id: string }[]).push({ id: "other" });
+          stored().projectId = "other";
+        } else if (change === "withdraw") stored().status = "Rejected";
+        else if (change === "draftOnly")
+          (h.store.data.projects as { publishMode: string }[])[0].publishMode = "draftOnly";
+        else if (change === "body") stored().markdown = "Edited while sending";
+        else if (change === "endpoint")
+          (h.store.data.projects as { livePublishEndpoint: string }[])[0].livePublishEndpoint =
+            "https://hook.example/other";
+        else h.approved.mockRejectedValueOnce(new Error("revoked"));
+        return { externalId: "ext-1", sentAt: "2026-11-17T08:00:00.000Z" };
+      });
+      await expect(fire()).rejects.toMatchObject({
+        permanent: true,
+        message: expect.stringMatching(/inspect the destination.*before resending/i),
+      });
+      expect(h.draft).toHaveBeenCalledOnce();
+      expect(h.liveSend).not.toHaveBeenCalled();
+    },
+  );
 
   it("custom endpoint: sends the draft then goes live for the same asset, slug and external id", async () => {
     const custom = armed({

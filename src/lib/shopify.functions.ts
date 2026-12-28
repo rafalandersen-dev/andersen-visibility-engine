@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   ambiguousTransportFailure,
   classifyHttpFailure,
+  PUBLICATION_UNCONFIRMED,
   PublishTransportError,
 } from "./publish-outcome";
 import { markdownToHtml, slugifyForPublish, unresolvedInternalLinks } from "./markdown";
@@ -349,6 +350,16 @@ export async function upsertArticle(
   const blogGid = asString(blog.id) || data.blogGid;
   const blogHandle = asString(blog.handle) || data.blogHandle;
   const published = a.isPublished === true;
+  // Both callers use success to mark an article live. A draft or a different
+  // article cannot establish that the intended live update happened.
+  if (
+    isPublished &&
+    (!published ||
+      !/^gid:\/\/shopify\/Article\/[1-9]\d*$/.test(gid) ||
+      (data.articleGid && gid !== data.articleGid) ||
+      (data.blogGid && blog.id !== data.blogGid))
+  )
+    return { success: false, error: PUBLICATION_UNCONFIRMED, retryable: false };
   return {
     success: true,
     articleGid: gid,

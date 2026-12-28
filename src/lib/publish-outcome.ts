@@ -110,16 +110,21 @@ export class PublishTransportError extends Error {
  *   more cannot fix it and only delays telling the user, so it fails on the
  *   first attempt instead of burning the whole budget.
  * 404 — wrong URL / REST API disabled. Permanent, same reasoning.
+ * 408/499 — the request timed out or the connection closed. Hold for review.
  * other 4xx — the far end rejected the request before acting on it, so nothing
  *   was created. Safe to retry.
  * 5xx — the request may have been applied before the error. Ambiguous, park.
  */
 export function classifyHttpFailure(status: number, message: string): PublishTransportError {
   if (status === 401 || status === 403) return new PublishTransportError(message, false, status);
-  if (status === 404) return new PublishTransportError(message, false, status);
+  if (status === 404 || status === 408 || status === 499)
+    return new PublishTransportError(message, false, status);
   if (status >= 400 && status < 500) return new PublishTransportError(message, true, status);
   return new PublishTransportError(message, false, status);
 }
+
+export const PUBLICATION_UNCONFIRMED =
+  "Milo could not confirm the website response. Inspect the destination and publication history before sending again.";
 
 /** A network error, abort or unparseable body — outcome unknown, never retried. */
 export function ambiguousTransportFailure(message: string): PublishTransportError {
