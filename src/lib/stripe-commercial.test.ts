@@ -3423,6 +3423,18 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
     expect(rpcArgs("stripe_commercial_finish_operation")).toEqual([]);
   });
 
+  const useZeroPreview = () => {
+    routes["POST /v1/invoices/create_preview"] = () =>
+      json(
+        prorationPreview({
+          prorationDate: NOW_S,
+          amountDue: 0,
+          creditMinor: -5000,
+          chargeMinor: 5000,
+        }),
+      );
+  };
+
   it("requires exact paid-invoice evidence even for a ZERO-DUE quote", async () => {
     // A zero-due change is still proved by a paid invoice for exactly zero, not
     // by the absence of a charge. An old, open or unreadable invoice is refused.
@@ -3431,6 +3443,7 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
       stripe_commercial_consume_quote: [increaseQuoteRow({ amount_due: 0 })],
     };
     rpcTable(zeroQuote);
+    useZeroPreview();
     const stale = paidInvoice(NOW_S, {
       id: "in_base",
       status: "open",
@@ -3450,6 +3463,7 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
 
     // The positive control: a real zero-due update invoice.
     resetServerMocks(zeroQuote);
+    useZeroPreview();
     routes[`POST /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`] = () =>
       json(proAfterUpdate({ latest_invoice: updateInvoice(NOW_S, 0) }));
     routes[`GET /v1/invoices/${UPDATED_INVOICE}`] = () => json(updateInvoice(NOW_S, 0));
@@ -3470,6 +3484,7 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
       stripe_commercial_consume_quote: [increaseQuoteRow({ amount_due: 0 })],
     };
     rpcTable(zeroQuote);
+    useZeroPreview();
     const openZero = updateInvoice(NOW_S, 0, {
       status: "open",
       amount_remaining: 0,
@@ -3491,6 +3506,7 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
       stripe_commercial_consume_quote: [increaseQuoteRow({ amount_due: 0 })],
     };
     rpcTable(zeroQuote);
+    useZeroPreview();
     const zero = updateInvoice(NOW_S, 0);
     routes[`POST /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`] = () =>
       json(proAfterUpdate({ latest_invoice: zero }));
@@ -3504,6 +3520,7 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
 
     // The same holds when the read fails outright.
     resetServerMocks(zeroQuote);
+    useZeroPreview();
     routes[`POST /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`] = () =>
       json(proAfterUpdate({ latest_invoice: zero }));
     routes[`GET /v1/invoices/${UPDATED_INVOICE}`] = () => {
@@ -3744,7 +3761,8 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
       latest_invoice: updateInvoice(NOW_S, QUOTED_INCREASE),
     });
     routes[`POST /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`] = () => json(onNewPrice);
-    subscriptionQueue = [growthSubscription(NOW_S), onNewPrice];
+    rpcTable({ stripe_commercial_read_quote: [increaseQuoteRow({ consumed_by: OPERATION })] });
+    subscriptionQueue = [proAfterUpdate(), onNewPrice];
     const result = await confirmSubscriptionChange(
       {
         userId: COMMERCIAL_OWNER,
@@ -3849,6 +3867,7 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
 
   it("recovers a lost POST acknowledgment by an IDENTICAL retained replay", async () => {
     seedOperation({ state: "dispatching", invoiceId: null, attempts: 2 });
+    rpcTable({ stripe_commercial_read_quote: [increaseQuoteRow({ consumed_by: OPERATION })] });
     subscriptionQueue = [growthSubscription(NOW_S), proAfterUpdate()];
     expect(await confirm()).toMatchObject({ ok: true, state: "applied" });
     const replays = postsTo(`/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`);
@@ -3926,19 +3945,30 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
       p_expected_state: "prepared",
     });
     // One millisecond inside the window is the positive control.
-    resetServerMocks();
+    // Keep the quote in date to check the separate idempotency boundary.
+    const dated = increaseQuoteRow({
+      expires_at: new Date(NOW_MS + 25 * 3600 * 1000).toISOString(),
+    });
+    resetServerMocks({
+      stripe_commercial_read_quote: [dated],
+      stripe_commercial_consume_quote: [dated],
+    });
     subscriptionQueue = [growthSubscription(NOW_S), proAfterUpdate()];
     expect(await confirm({ now: NOW_MS + 24 * 3600 * 1000 - 1 })).toMatchObject({ ok: true });
   });
 
   it("FENCES when the boundary is crossed during the awaited reads, before the POST", async () => {
-    // The clock stays inside the window for the context read and the
-    // pre-consumption check, then crosses it before the dispatch guard — which
-    // is exactly the window the awaited price read and quote consumption open.
-    const clock = (() => {
-      let call = 0;
-      return () => (call++ < 2 ? NOW_MS : NOW_MS + 24 * 3600 * 1000 + 5);
-    })();
+    // The exact transition, not the ordinal clock read, crosses the cutoff.
+    let now = NOW_MS;
+    const clock = () => now;
+    rpcTable({
+      stripe_commercial_advance_operation: (args: unknown) => {
+        const call = args as Record<string, unknown>;
+        const moved = operationRpc("stripe_commercial_advance_operation", call);
+        if (call.p_state === "dispatching") now = NOW_MS + 24 * 3600 * 1000 + 5;
+        return moved;
+      },
+    });
     expect(await confirm({ now: clock })).toEqual({ ok: false, reason: "operation_fenced" });
     expect(postsTo(`/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`)).toHaveLength(0);
     expect(rpcArgs("stripe_commercial_advance_operation")).toEqual(
@@ -4271,6 +4301,7 @@ describe("confirming a reduction: durable two-step dispatch and read-only recove
       seatPriceId: null,
     });
     const seatOnlyQuote = decreaseQuoteRow({
+      kind: "seat_change",
       target_plan_id: "pro",
       selection_fingerprint: digest(seatOnlySelection),
     });
@@ -4392,7 +4423,9 @@ describe("confirming a reduction: durable two-step dispatch and read-only recove
     // happened, and a latest-schedule GET is NOT original-phase evidence.
     seedOperation({ state: "dispatching", attempts: 2, selectionDetail: DECREASE_SELECTION });
     decreaseState();
-    rpcTable(decreaseRpc());
+    rpcTable(
+      decreaseRpc({ stripe_commercial_read_quote: [decreaseQuoteRow({ consumed_by: OPERATION })] }),
+    );
     expect(await confirmDecrease()).toMatchObject({ ok: true, state: "scheduled" });
     const adopt = postsTo("/v1/subscription_schedules");
     expect(adopt).toHaveLength(1);
@@ -4502,9 +4535,13 @@ describe("confirming a reduction: durable two-step dispatch and read-only recove
     expect(operations.get(OPERATION)?.state).toBe("applied");
   });
 
-  it("serialises the IDENTICAL phase parameters across a registry and period change", async () => {
+  it("only replays unchanged phase parameters when the registry and period still match", async () => {
     const serialise = async (env: Record<string, string>, subscription: unknown) => {
-      resetServerMocks(decreaseRpc());
+      resetServerMocks(
+        decreaseRpc({
+          stripe_commercial_read_quote: [decreaseQuoteRow({ consumed_by: OPERATION })],
+        }),
+      );
       seedCaptured();
       subscriptionQueue = [subscription];
       // Force a dispatch by making the first read-back not match.
@@ -4523,7 +4560,8 @@ describe("confirming a reduction: durable two-step dispatch and read-only recove
       proWithSeatsSubscription(NOW_S + 5 * 86_400, 3),
     );
     expect(first).not.toBeNull();
-    expect(retry).toEqual(first);
+    expect(retry).toBeNull();
+    expect(await serialise(COMMERCIAL_ENV, proWithSeatsSubscription(NOW_S, 3))).toEqual(first);
     // And the body still names the ORIGINAL target price.
     expect(JSON.stringify(first)).toContain(PRICE_IDS.growthBase);
   });
@@ -4562,14 +4600,12 @@ describe("confirming a reduction: durable two-step dispatch and read-only recove
     seedCaptured();
     decreaseState();
     rpcTable(decreaseRpc());
-    // Both the pre-dispatch and the post-dispatch read show a shape that is not
-    // what was confirmed.
+    // A released schedule cannot be overwritten by a retry.
     routes["GET /v1/subscription_schedules/sub_sched_1"] = () =>
       json(reducedScheduleFixture({ status: "released" }));
     expect(await confirmDecrease()).toEqual({ ok: false, reason: "schedule_status_unexpected" });
     expect(rpcArgs("stripe_commercial_finish_operation")).toEqual([]);
-    // One attempt is one dispatch: no inner retry loop.
-    expect(postsTo("/v1/subscription_schedules/sub_sched_1")).toHaveLength(1);
+    expect(providerPosts()).toHaveLength(0);
     expect(isOpenOperationState(operations.get(OPERATION)?.state)).toBe(true);
   });
 

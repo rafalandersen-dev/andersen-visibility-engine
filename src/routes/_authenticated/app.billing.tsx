@@ -84,6 +84,7 @@ import {
   billingHandoffPlan,
   billingHandoffReview,
   checkoutCountryStatus,
+  checkoutGrantProtected,
   checkoutMode,
   type PaidPlanId,
 } from "@/lib/onboarding-continuity";
@@ -422,7 +423,26 @@ function BillingPage() {
         });
         if (!sessionCurrent(epoch)) return;
         if (answer.ok) window.location.assign(answer.checkoutUrl);
-        else if (answer.reason === "checkout_context_changed") {
+        else if (
+          answer.reason === "checkout_access_conflict" ||
+          answer.reason === "checkout_access_unknown"
+        ) {
+          toast.error(
+            c(
+              answer.reason === "checkout_access_conflict"
+                ? "continuity.review.accessConflict"
+                : "continuity.status.unavailable",
+            ),
+          );
+          await loadSummary(epoch);
+        } else if (
+          answer.reason === "request_unresolved" ||
+          answer.reason === "session_ambiguous" ||
+          answer.reason === "request_fenced" ||
+          answer.reason === "request_unavailable"
+        ) {
+          toast.error(c("continuity.review.checkoutUnresolved"));
+        } else if (answer.reason === "checkout_context_changed") {
           setLifecycle(null);
           toast.error(c("continuity.status.unavailable"));
         }
@@ -720,13 +740,15 @@ function BillingPage() {
     ? billingCountryLabel(savedCountryOption, locale, t)
     : (savedCountry ?? "");
   const checkoutNotice =
-    checkoutAvailable && checkoutSummary?.access !== "free"
-      ? checkoutSummary?.access === "paid"
-        ? c("continuity.review.paidAlready")
-        : c(summaryLoading ? "continuity.status.loading" : "continuity.status.unavailable")
-      : countryStatus !== "ready" && countryStatus !== "loading"
-        ? c(`continuity.review.${countryStatus}`, { country: savedCountryName })
-        : null;
+    mode === "live" && checkoutSummary?.access === "free" && checkoutGrantProtected(checkoutSummary)
+      ? c("continuity.review.accessConflict")
+      : checkoutAvailable && checkoutSummary?.access !== "free"
+        ? checkoutSummary?.access === "paid"
+          ? c("continuity.review.paidAlready")
+          : c(summaryLoading ? "continuity.status.loading" : "continuity.status.unavailable")
+        : countryStatus !== "ready" && countryStatus !== "loading"
+          ? c(`continuity.review.${countryStatus}`, { country: savedCountryName })
+          : null;
   const paidDescription =
     [paidPlanNotice ? "paid-plan-hold" : "", checkoutNotice ? "paid-checkout-hold" : ""]
       .filter(Boolean)

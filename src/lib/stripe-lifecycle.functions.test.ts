@@ -301,6 +301,19 @@ describe("caller scoping", () => {
     ["a free plan", { requestId: REQUEST, planId: "freePreview", currency: "sek" }],
     ["an unknown plan", { requestId: REQUEST, planId: "enterprise", currency: "sek" }],
     ["a missing plan", { requestId: REQUEST, currency: "sek" }],
+    [
+      "a noncanonical checkout",
+      { requestId: REQUEST.toUpperCase(), planId: "pro", currency: "sek" },
+    ],
+    [
+      "a noncanonical replacement",
+      {
+        requestId: REQUEST,
+        replacesRequestId: REQUEST.toUpperCase(),
+        planId: "pro",
+        currency: "sek",
+      },
+    ],
     ["a non-uuid request", { requestId: "1", planId: "pro", currency: "sek" }],
     [
       "a negative seat count",

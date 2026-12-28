@@ -59,6 +59,10 @@ const en = {
   "continuity.review.current": "{plan} is already your current plan. There is nothing to confirm.",
   "continuity.review.paidAlready":
     "You already have a paid plan. You can change it in the subscription section.",
+  "continuity.review.checkoutUnresolved":
+    "We couldn’t verify your earlier checkout. Contact support before trying another payment.",
+  "continuity.review.accessConflict":
+    "Contact support to review your existing plan before starting a new subscription.",
   "continuity.review.unlistedCountry":
     "Checkout requires a listed billing country. If yours is missing, contact support before choosing a paid plan.",
   "continuity.review.marketReview":
@@ -136,6 +140,10 @@ const pl: Copy = {
     "Cena katalogowa dla zapisanego kraju rozliczeniowego ({country}): {price} miesięcznie.",
   "continuity.review.current": "{plan} to już Twój obecny plan. Nie ma czego potwierdzać.",
   "continuity.review.paidAlready": "Masz już płatny plan. Zmienisz go w sekcji subskrypcji.",
+  "continuity.review.checkoutUnresolved":
+    "Nie udało się potwierdzić statusu poprzedniej płatności. Przed kolejną próbą skontaktuj się z pomocą.",
+  "continuity.review.accessConflict":
+    "Przed rozpoczęciem nowej subskrypcji skontaktuj się z pomocą, aby sprawdzić dotychczasowy plan.",
   "continuity.review.unlistedCountry":
     "Aby zapłacić, wybierz swój kraj rozliczeniowy z listy. Jeśli go brakuje, skontaktuj się z pomocą przed wyborem płatnego planu.",
   "continuity.review.marketReview":
@@ -211,6 +219,10 @@ const sv: Copy = {
   "continuity.review.current": "{plan} är redan din nuvarande plan. Det finns inget att bekräfta.",
   "continuity.review.paidAlready":
     "Du har redan en betald plan. Du kan ändra det under Abonnemang.",
+  "continuity.review.checkoutUnresolved":
+    "Vi kunde inte bekräfta statusen för ditt tidigare köp. Kontakta supporten innan du försöker betala igen.",
+  "continuity.review.accessConflict":
+    "Kontakta supporten för att gå igenom din befintliga plan innan du tecknar ett nytt abonnemang.",
   "continuity.review.unlistedCountry":
     "Välj ditt faktureringsland i listan för att betala. Om landet saknas, kontakta supporten innan du väljer ett betalabonnemang.",
   "continuity.review.marketReview":
@@ -288,6 +300,10 @@ const da: Copy = {
   "continuity.review.current": "{plan} er allerede din nuværende plan. Der er intet at bekræfte.",
   "continuity.review.paidAlready":
     "Du har allerede en betalt plan. Du kan ændre det under Abonnement.",
+  "continuity.review.checkoutUnresolved":
+    "Vi kunne ikke bekræfte status på dit tidligere køb. Kontakt support, før du prøver at betale igen.",
+  "continuity.review.accessConflict":
+    "Kontakt support for at gennemgå din nuværende plan, før du tegner et nyt abonnement.",
   "continuity.review.unlistedCountry":
     "Vælg dit faktureringsland på listen for at betale. Hvis landet mangler, skal du kontakte support, før du vælger et betalt abonnement.",
   "continuity.review.marketReview":

@@ -960,9 +960,13 @@ describe("A1/A3 — an increase through real SQL: capture, then both proofs", ()
         ...over,
       });
     subscriptionQueue = [moved(), moved({ latest_invoice: updateInvoice(NOW_S, QUOTED_INCREASE) })];
-    // The replay is still sent, and the outcome is HELD because the
-    // subscription does not carry the confirmed selection.
-    expect(await confirm()).toEqual({ ok: false, reason: "change_not_applied_base_item" });
+    // Drift can hide a first dispatch. Hold without any new provider write.
+    expect(await confirm()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts()).toEqual([]);
+    // A visible paid update with the exact selected items may recover the
+    // original reply. The original-key replay still has to name the invoice.
+    subscriptionQueue = [proAfterUpdate(), proAfterUpdate()];
+    expect(await confirm()).toMatchObject({ ok: true, state: "applied" });
     const retry = postsTo(`/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`);
     expect(retry).toHaveLength(1);
 
@@ -1276,6 +1280,139 @@ describe("A1/A3 — an increase through real SQL: capture, then both proofs", ()
       expect(providerPosts()).toHaveLength(0);
     },
   );
+});
+
+describe("Prepared changes after an interruption following quote consumption", () => {
+  // Commit consumption in the real database, then lose the next write before
+  // it reaches SQL. No subscription or schedule request has left the worker.
+  const interrupt = async (input: Parameters<typeof confirm>[0] = {}) => {
+    rpcHooks.set("stripe_commercial_advance_operation", async (args, invoke) => {
+      if (args.p_state === "dispatching") throw new Error("interrupted before dispatch");
+      return invoke();
+    });
+    calls = [];
+    expect(await confirm(input)).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect((await operationRow()).state).toBe("prepared");
+    expect(
+      await one("SELECT consumed_by FROM public.stripe_commercial_quotes WHERE quote_id=$1", [
+        QUOTE,
+      ]),
+    ).toEqual({ consumed_by: OPERATION });
+    expect(providerPosts().map((c) => c.path)).toEqual(
+      input.amount === 0 ? [] : ["/v1/invoices/create_preview"],
+    );
+    rpcHooks.clear();
+    rpcTrace = [];
+    calls = [];
+  };
+
+  it("does not dispatch a consumed quote after its expiry", async () => {
+    const prepared = await prepareIncrease();
+    await interrupt();
+    expect(await confirm({ now: Date.parse(prepared.expiresAt) })).toEqual({
+      ok: false,
+      reason: "quote_refused",
+    });
+    expect((await operationRow()).state).toBe("refused");
+    expect(providerPosts()).toEqual([]);
+  });
+
+  it.each(["more", "less", "unavailable"] as const)(
+    "requires a new quote when immediate payment changes (%s)",
+    async (change) => {
+      await prepareIncrease();
+      calls = [];
+      routes["POST /v1/invoices/create_preview"] = () =>
+        change === "unavailable"
+          ? json({}, 503)
+          : json(
+              prorationPreview({
+                prorationDate: NOW_S,
+                amountDue: QUOTED_INCREASE + (change === "more" ? 1 : -1),
+                creditMinor: -5000,
+                chargeMinor: 18000,
+              }),
+            );
+      expect(await confirm()).toEqual({ ok: false, reason: "quote_refused" });
+      expect((await operationRow()).state).toBe("refused");
+      expect(providerPosts().map((c) => c.path)).toEqual(["/v1/invoices/create_preview"]);
+      expect(
+        new URLSearchParams(providerPosts()[0].body).get("subscription_details[proration_date]"),
+      ).toEqual(String(NOW_S));
+      expect(rpcNames()).not.toContain("stripe_commercial_advance_operation");
+    },
+  );
+
+  const seatChange = { planId: "pro", seats: 2, amount: 0 } as const;
+  const interruptSeatReduction = async () => {
+    await seedOwner({ planId: "pro", seats: 3 });
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3), proWithSeatsSubscription(NOW_S, 3)];
+    expect(await prepare({ planId: "pro", seats: 2 })).toMatchObject({
+      ok: true,
+      direction: "decrease",
+    });
+    await interrupt(seatChange);
+  };
+
+  it.each([
+    [1, "an increase"],
+    [4, "a different reduction"],
+  ] as const)(
+    "refuses a replay from %i current seats that would now be %s",
+    async (seats, _description) => {
+      await interruptSeatReduction();
+      // The target price, item ids and requested quantity are identical in both cases.
+      subscriptionQueue = [proWithSeatsSubscription(NOW_S, seats)];
+      expect(await confirm(seatChange)).toEqual({ ok: false, reason: "quote_refused" });
+      expect(rpcArgs("stripe_commercial_finish_operation")).toMatchObject([
+        { p_expected_state: "prepared", p_state: "refused" },
+      ]);
+      expect(await operationRow()).toMatchObject({
+        state: "refused",
+        refusal_code: "quote_refused",
+        schedule_id: null,
+        invoice_id: null,
+      });
+      expect(rpcNames()).not.toContain("stripe_commercial_consume_quote");
+      expect(rpcNames()).not.toContain("stripe_commercial_advance_operation");
+      expect(providerPosts()).toEqual([]);
+    },
+  );
+
+  it.each([
+    ["invoice", growthSubscription(NOW_S, { latest_invoice: "in_intervening" })],
+    ["billing period", growthSubscription(NOW_S + 86_400)],
+  ] as const)("refuses a prepared increase after the %s changes", async (_label, subscription) => {
+    await prepareIncrease();
+    await interrupt();
+    subscriptionQueue = [subscription];
+    expect(await confirm()).toEqual({ ok: false, reason: "quote_refused" });
+    expect((await operationRow()).state).toBe("refused");
+    expect(providerPosts()).toEqual([]);
+  });
+
+  it("resumes the unchanged seat reduction once without consuming the quote again", async () => {
+    await interruptSeatReduction();
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3), proWithSeatsSubscription(NOW_S, 3)];
+    scheduleQueue = [
+      reductionSchedule({
+        nowSeconds: NOW_S,
+        currentItems: PAID_ITEMS,
+        nextItems: [PAID_ITEMS[0], { priceId: PRICE_IDS.proSeat, quantity: 2 }],
+        periodEnd: PERIOD_END,
+        periodStart: PERIOD_START,
+      }),
+    ];
+    const expected = { ok: true, state: "scheduled", direction: "decrease" };
+    expect(await confirm(seatChange)).toMatchObject(expected);
+    expect((await operationRow()).state).toBe("applied");
+    expect(await confirm(seatChange)).toMatchObject(expected);
+    expect(rpcNames()).not.toContain("stripe_commercial_consume_quote");
+    expect(providerPosts().map((call) => call.path)).toEqual([
+      "/v1/subscription_schedules",
+      "/v1/subscription_schedules/sub_sched_1",
+    ]);
+  });
 });
 
 describe("A-F2 — a committed quote consumption with a lost ACK is not a refusal", () => {
@@ -1899,6 +2036,200 @@ describe("Reduction tax preflight against the subscription read", () => {
   });
 });
 
+describe("recovery after the dispatching write commits without an acknowledgement", () => {
+  async function interrupt(kind: "increase" | "decrease") {
+    if (kind === "increase") await prepareIncrease();
+    else await prepareReduction();
+    const before = () =>
+      kind === "increase" ? growthSubscription(NOW_S) : proWithSeatsSubscription(NOW_S, 3);
+    const retry = kind === "increase" ? confirm : confirmReduction;
+    rpcHooks.set("stripe_commercial_advance_operation", async (args, invoke) => {
+      const result = await invoke();
+      if (args.p_state === "dispatching") throw Error("database response lost");
+      return result;
+    });
+    calls = [];
+    subscriptionQueue = [before()];
+    expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts().map((c) => c.path)).toEqual(
+      kind === "increase" ? ["/v1/invoices/create_preview"] : [],
+    );
+    expect(await operationRow()).toMatchObject({
+      state: "dispatching",
+      invoice_id: null,
+      schedule_id: null,
+    });
+    expect(
+      await one("SELECT consumed_by FROM stripe_commercial_quotes WHERE quote_id=$1", [QUOTE]),
+    ).toEqual({ consumed_by: OPERATION });
+    rpcHooks.clear();
+    rpcTrace = [];
+    calls = [];
+    return { before, retry };
+  }
+  it.each(["increase", "decrease"] as const)(
+    "holds a changed invoice before the first %s POST and resumes only the original terms",
+    async (kind) => {
+      const { before, retry } = await interrupt(kind);
+      subscriptionQueue = [{ ...before(), latest_invoice: "in_other" }];
+      expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+      expect(providerPosts()).toEqual([]);
+      expect(await operationRow()).toMatchObject({ state: "dispatching", refusal_code: null });
+      expect(rpcNames()).not.toContain("stripe_commercial_finish_operation");
+      subscriptionQueue = [before(), proAfterUpdate()];
+      if (kind === "decrease") scheduleQueue = [adoptedScheduleFixture()];
+      expect(await retry()).toMatchObject({ ok: true });
+      expect(providerPosts().map((c) => c.path)).toEqual(
+        kind === "increase"
+          ? ["/v1/invoices/create_preview", `/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`]
+          : ["/v1/subscription_schedules", "/v1/subscription_schedules/sub_sched_1"],
+      );
+    },
+  );
+  it.each(["increase", "decrease"] as const)(
+    "holds a market change on an unresolved %s",
+    async (kind) => {
+      const { before, retry } = await interrupt(kind);
+      await exec(
+        `UPDATE public.workspace_meta SET billing_profile='{"billingCountry":"SE"}' WHERE user_id=$1`,
+        [COMMERCIAL_OWNER],
+      );
+      subscriptionQueue = [before()];
+      expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+      expect(providerPosts()).toEqual([]);
+      expect(await operationRow()).toMatchObject({ state: "dispatching", refusal_code: null });
+    },
+  );
+  it.each(["increase", "decrease"] as const)(
+    "holds an overdue possible first %s POST even within provider retention",
+    async (kind) => {
+      const { before, retry } = await interrupt(kind);
+      subscriptionQueue = [before()];
+      expect(await retry({ now: NOW_MS + 3600000 })).toEqual({
+        ok: false,
+        reason: "operation_uncertain",
+      });
+      expect(providerPosts()).toEqual([]);
+      expect(await operationRow()).toMatchObject({ state: "dispatching", refusal_code: null });
+    },
+  );
+  it("checks project capacity again before an ambiguous reduction", async () => {
+    const { before, retry } = await interrupt("decrease");
+    await seedProjects(["p1", "p2", "p3", "p4"]);
+    subscriptionQueue = [before()];
+    expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(rpcNames()).toContain("stripe_commercial_membership_usage");
+    expect(providerPosts()).toEqual([]);
+    expect(await operationRow()).toMatchObject({ state: "dispatching", refusal_code: null });
+  });
+  it("will not create a second seat item based on a matching update from another source", async () => {
+    await seedOwner();
+    subscriptionQueue = [growthSubscription(NOW_S)];
+    expect(await prepare({ planId: "pro", seats: 3 })).toMatchObject({ ok: true });
+    rpcHooks.set("stripe_commercial_advance_operation", async (args, invoke) => {
+      const result = await invoke();
+      if (args.p_state === "dispatching") throw Error("database response lost");
+      return result;
+    });
+    calls = [];
+    subscriptionQueue = [growthSubscription(NOW_S)];
+    expect(await confirm({ seats: 3 })).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts().map((c) => c.path)).toEqual(["/v1/invoices/create_preview"]);
+    calls = [];
+    rpcHooks.clear();
+    subscriptionQueue = [
+      proWithSeatsSubscription(NOW_S, 3, { latest_invoice: updateInvoice(NOW_S, QUOTED_INCREASE) }),
+    ];
+    expect(await confirm({ seats: 3 })).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts()).toEqual([]);
+    expect(await operationRow()).toMatchObject({ state: "dispatching", invoice_id: null });
+  });
+  it("holds an edited single phase after an update timeout and settles a matching read without writing", async () => {
+    await prepareReduction();
+    routes["POST /v1/subscription_schedules/sub_sched_1"] = () => {
+      throw new Error("reply lost");
+    };
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3)];
+    expect(await confirmReduction()).toEqual({ ok: false, reason: "schedule_update_uncertain" });
+    expect(await operationRow()).toMatchObject({ state: "awaiting_apply" });
+    calls = [];
+    const attached = () => proWithSeatsSubscription(NOW_S, 3, { schedule: "sub_sched_1" });
+    subscriptionQueue = [attached()];
+    scheduleQueue = [
+      adoptedSchedule({
+        periodStart: PERIOD_START,
+        periodEnd: PERIOD_END,
+        items: [
+          { priceId: PRICE_IDS.proBase, quantity: 1 },
+          { priceId: PRICE_IDS.proSeat, quantity: 4 },
+        ],
+      }),
+    ];
+    expect(await confirmReduction()).toEqual({ ok: false, reason: "schedule_phase_count" });
+    expect(providerPosts()).toEqual([]);
+    expect(await operationRow()).toMatchObject({ state: "awaiting_apply", refusal_code: null });
+    subscriptionQueue = [attached()];
+    scheduleQueue = [reducedScheduleFixture()];
+    expect(await confirmReduction({ now: NOW_MS + 3600000 })).toMatchObject({
+      ok: true,
+      state: "scheduled",
+    });
+    expect(providerPosts()).toEqual([]);
+    expect(await operationRow()).toMatchObject({ state: "applied" });
+  });
+  it("holds the original operation when the immediate payment drifts during interrupted dispatch", async () => {
+    const { retry, before } = await interrupt("increase");
+    subscriptionQueue = [before()];
+    routes["POST /v1/invoices/create_preview"] = () =>
+      json(
+        prorationPreview({
+          prorationDate: NOW_S,
+          amountDue: QUOTED_INCREASE + 1,
+          creditMinor: -5000,
+          chargeMinor: 18000,
+        }),
+      );
+    expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts().map((c) => c.path)).toEqual(["/v1/invoices/create_preview"]);
+    expect(await operationRow()).toMatchObject({
+      state: "dispatching",
+      invoice_id: null,
+      refusal_code: null,
+    });
+  });
+  it("does not adopt after tax changes in the lost database response window", async () => {
+    const { before, retry } = await interrupt("decrease");
+    subscriptionQueue = [{ ...before(), automatic_tax: { enabled: true } }];
+    expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts()).toEqual([]);
+    expect(await operationRow()).toMatchObject({ state: "dispatching", refusal_code: null });
+  });
+  it("does not take a matching plan with an unrelated invoice as an update receipt", async () => {
+    const { retry } = await interrupt("increase");
+    subscriptionQueue = [
+      proAfterUpdate({
+        latest_invoice: updateInvoice(NOW_S, QUOTED_INCREASE, {
+          billing_reason: "subscription_cycle",
+        }),
+      }),
+    ];
+    expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts()).toEqual([]);
+    expect(await operationRow()).toMatchObject({ state: "dispatching", invoice_id: null });
+  });
+  it("refuses conflicting schedule identity before storing or posting phases", async () => {
+    const { retry } = await interrupt("decrease");
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3, { schedule: "sub_sched_foreign" })];
+    expect(await retry()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(postsTo("/v1/subscription_schedules/sub_sched_1")).toHaveLength(0);
+    expect(await operationRow()).toMatchObject({
+      state: "dispatching",
+      schedule_id: null,
+      reduction_dispatch_payload: null,
+    });
+  });
+});
+
 describe("A2 — a stale prepared worker cannot close a dispatched operation", () => {
   it("rejects A's refusal after B dispatched, and leaves B's operation open", async () => {
     await prepareReduction();
@@ -2195,6 +2526,11 @@ describe("A5 — the strict deadline is re-taken after every awaited step", () =
       selection: DECREASE_SELECTION,
     });
     const inside = (await createdAtMs()) + RETENTION_MS - 1;
+    // Keep the synthetic quote valid to isolate the independent key cutoff.
+    await exec("UPDATE public.stripe_commercial_quotes SET expires_at=$2 WHERE quote_id=$1", [
+      QUOTE,
+      new Date(inside + 60000).toISOString(),
+    ]);
     subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3)];
     expect(await confirmReduction({ now: inside })).toMatchObject({
       ok: true,
@@ -2373,7 +2709,41 @@ describe("A5 — the strict deadline is re-taken after every awaited step", () =
     ).toMatchObject({ blocked: true, reason: "operation_unresolved" });
   });
 
-  it("A5 — crossing EXACTLY 24h during the final dispatch CAS sends no POST", async () => {
+  it.each(["increase", "decrease", "phases"] as const)(
+    "holds when the quote expires during the final %s write",
+    async (kind) => {
+      const increasing = kind === "increase";
+      const quote = increasing ? await prepareIncrease() : await prepareReduction();
+      const move = kind === "phases" ? "awaiting_apply" : "dispatching";
+      let now = NOW_MS;
+      rpcHooks.set("stripe_commercial_advance_operation", async (args, invoke) => {
+        const result = await invoke();
+        if (args.p_state === move) now = Date.parse(quote.expiresAt);
+        return result;
+      });
+      subscriptionQueue = [
+        increasing ? growthSubscription(NOW_S) : proWithSeatsSubscription(NOW_S, 3),
+      ];
+      calls = [];
+      const submit = increasing ? confirm : confirmReduction;
+      expect(await submit({ now: () => now })).toEqual({
+        ok: false,
+        reason: "operation_uncertain",
+      });
+      expect(now).toBe(Date.parse(quote.expiresAt));
+      expect(providerPosts().map((c) => c.path)).toEqual(
+        increasing
+          ? ["/v1/invoices/create_preview"]
+          : kind === "phases"
+            ? ["/v1/subscription_schedules"]
+            : [],
+      );
+      expect(["fenced", "dispatching"]).toContain((await operationRow()).state);
+      expect(rpcNames()).not.toContain("stripe_commercial_finish_operation");
+    },
+  );
+
+  it("A5 — crossing EXACTLY 24h during the final dispatch CAS sends no update", async () => {
     await prepareIncrease();
     await beginDirect({
       kind: "plan_change",
@@ -2404,7 +2774,7 @@ describe("A5 — the strict deadline is re-taken after every awaited step", () =
     expect(await confirm({ now: clock })).toEqual({ ok: false, reason: "operation_fenced" });
     expect(crossedDuring).toBe(true);
     // No new financial intent was created under a key whose retention lapsed.
-    expect(providerPosts()).toHaveLength(0);
+    expect(providerPosts().map((c) => c.path)).toEqual(["/v1/invoices/create_preview"]);
     const row = await operationRow();
     expect(row.state).toBe("fenced");
     expect(row.invoice_id).toBeNull();
@@ -3256,7 +3626,9 @@ describe("B5 — the durable payload is captured atomically BEFORE any phases PO
     routes["POST /v1/subscription_schedules/sub_sched_1"] = () => json(winnerSchedule);
     routes["GET /v1/subscription_schedules/sub_sched_1"] = () =>
       json(scheduleQueue.length > 0 ? scheduleQueue.shift() : winnerSchedule);
-    scheduleQueue = [adoptedScheduleFixture()];
+    scheduleQueue = [
+      adoptedSchedule({ periodStart: winnerStart, periodEnd: PERIOD_END, items: PAID_ITEMS }),
+    ];
     const result = await confirmReduction();
     expect(result).toMatchObject({ ok: true, state: "scheduled" });
 
@@ -3574,8 +3946,9 @@ describe("B5/B6 — the ADOPTION request pair, against independent literals", ()
     expect(effects).toHaveLength(1);
 
     // The retained adoption replay then captures the payload and sends the
-    // FIRST phase update.
+    // FIRST phase update, after checking the adopted schedule is intact.
     calls = [];
+    scheduleQueue = [explicit];
     const resumed = await confirmReduction();
     expect(resumed, JSON.stringify({ resumed, sqlErrors })).toMatchObject({
       ok: true,
@@ -3611,6 +3984,10 @@ describe("B5/B6 — the ADOPTION request pair, against independent literals", ()
     subscriptionQueue = [
       proWithSeatsSubscription(NOW_S + 5 * 86_400, 3, { schedule: "sub_sched_1" }),
     ];
+    scheduleQueue = [explicit];
+    expect(await confirmReduction()).toEqual({ ok: false, reason: "operation_uncertain" });
+    expect(providerPosts()).toEqual([]);
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3, { schedule: "sub_sched_1" })];
     scheduleQueue = [explicit];
     expect(await confirmReduction()).toMatchObject({ ok: true });
     const retryPhases = postsTo("/v1/subscription_schedules/sub_sched_1");
@@ -3687,7 +4064,15 @@ describe("B6/B7 — the stored payload is the only body, and recovery is read-on
       });
     subscriptionQueue = [proWithSeatsSubscription(NOW_S + 5 * 86_400, 3)];
     scheduleQueue = [adoptedScheduleFixture()];
-    expect(await confirmReduction({ env: movedEnv })).toMatchObject({ ok: true });
+    expect(await confirmReduction({ env: movedEnv })).toEqual({
+      ok: false,
+      reason: "operation_uncertain",
+    });
+    expect(providerPosts()).toEqual([]);
+    // The original terms still produce the exact original request.
+    subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3, { schedule: "sub_sched_1" })];
+    scheduleQueue = [adoptedScheduleFixture()];
+    expect(await confirmReduction()).toMatchObject({ ok: true });
     const retry = postsTo("/v1/subscription_schedules/sub_sched_1");
     expect(retry).toHaveLength(1);
 
@@ -3829,7 +4214,7 @@ describe("B6/B7 — the stored payload is the only body, and recovery is read-on
     expect((await operationRow()).invoice_id).toBeNull();
 
     // ROTATE the price the subscription ACTUALLY carries. The authoritative
-    // subscription still reports `price_tgrowth`; today's catalogue no longer
+    // subscription still reports `price_tpro`; today's catalogue no longer
     // has it. Before the correction this returned `state_item_unknown_price`
     // with ZERO reads of the durable operation.
     rpcHooks.clear();
@@ -3837,14 +4222,17 @@ describe("B6/B7 — the stored payload is the only body, and recovery is read-on
     calls = [];
     const rotatedEnv = {
       ...COMMERCIAL_ENV,
-      STRIPE_PRICE_GROWTH_BASE_TEST: `price_tgrowth_rotated:${PRODUCT_IDS.growth}:eur:month`,
+      STRIPE_PRICE_PRO_BASE_TEST: `price_tpro_rotated:${PRODUCT_IDS.pro}:eur:month`,
     };
     const rotated = buildPriceRegistry("test", rotatedEnv);
     expect(rotated.ok).toBe(true);
-    if (rotated.ok) expect(rotated.registry.has(PRICE_IDS.growthBase)).toBe(false);
+    if (rotated.ok) expect(rotated.registry.has(PRICE_IDS.proBase)).toBe(false);
 
-    subscriptionQueue = [growthSubscription(NOW_S), proAfterUpdate()];
-    expect(await confirm({ env: rotatedEnv })).toMatchObject({ ok: true, state: "applied" });
+    subscriptionQueue = [proAfterUpdate(), proAfterUpdate()];
+    expect(await confirm({ env: rotatedEnv, now: NOW_MS + 3600000 })).toMatchObject({
+      ok: true,
+      state: "applied",
+    });
     // The replay used the ORIGINAL body — including the original base price,
     // which is no longer in the catalogue at all.
     const replays = postsTo(`/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`);
@@ -5287,6 +5675,115 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
       routes["POST /v1/checkout/sessions"] = () => json(session);
       routes[`GET /v1/checkout/sessions/${session.id}`] = () => json(session);
     });
+
+    // Each regression uses the same production RPC adapter as a first
+    // purchase. The interleaving is controlled locally, without a provider.
+    if (planId === "growth") {
+      it("preserves the winning checkout when a slower retry refuses the price", async () => {
+        const endpoint = "POST /v1/checkout/sessions";
+        const original = routes[endpoint];
+        routes[endpoint] = () => {
+          throw new Error("reply lost");
+        };
+        expect(await checkout()).toEqual({ ok: false, reason: "provider_uncertain" });
+        expect(await request()).toEqual({ status: "pending", session_id: null });
+        routes[endpoint] = original;
+        let winner: unknown;
+        rpcHooks.set("stripe_claim_checkout_request", async (_args, invoke) => {
+          const snapshot = await invoke();
+          rpcHooks.delete("stripe_claim_checkout_request");
+          winner = await checkout();
+          routes[`GET /v1/prices/${price}`] = () =>
+            json(priceObject(price, product, amount + 1, { currency, livemode: true }));
+          return snapshot;
+        });
+        expect(await checkout()).toEqual({ ok: false, reason: "price_unapproved" });
+        expect(winner).toMatchObject({ ok: true, sessionId: session.id });
+        expect(await request()).toEqual({ status: "open", session_id: session.id });
+        expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+        const attempts = postsTo("/v1/checkout/sessions");
+        expect(attempts).toHaveLength(2);
+        expect(attempts[0].headers["Idempotency-Key"]).toBeTruthy();
+        expect(attempts[0].headers["Idempotency-Key"]).toBe(attempts[1].headers["Idempotency-Key"]);
+        expect(attempts[0].body).toBe(attempts[1].body);
+        await noAccess();
+        await expect(
+          exec(
+            "SELECT * FROM public.stripe_claim_checkout_request($1,$2,$3,'live','checkout','another')",
+            [OPERATION_B, COMMERCIAL_OWNER, COMMERCIAL_ACCOUNT_LIVE],
+          ),
+        ).rejects.toThrow("stripe_checkout_open");
+      });
+
+      it("keeps an ambiguous checkout retryable while the same price is temporarily refused", async () => {
+        const endpoint = `GET /v1/prices/${price}`;
+        const original = routes[endpoint];
+        rpcHooks.set("stripe_open_checkout_request", async () => {
+          throw new Error("write interrupted");
+        });
+        expect(await checkout()).toEqual({ ok: false, reason: "request_conflict" });
+        rpcHooks.delete("stripe_open_checkout_request");
+        routes[endpoint] = () =>
+          json(priceObject(price, product, amount + 1, { currency, livemode: true }));
+        expect(await checkout()).toEqual({ ok: false, reason: "price_unapproved" });
+        expect(await request()).toEqual({ status: "pending", session_id: null });
+        routes[endpoint] = original;
+        expect(await checkout()).toMatchObject({ ok: true, sessionId: session.id });
+        const attempts = postsTo("/v1/checkout/sessions");
+        expect(attempts).toHaveLength(2);
+        expect(attempts[0].headers["Idempotency-Key"]).toBe(attempts[1].headers["Idempotency-Key"]);
+        expect(attempts[0].body).toBe(attempts[1].body);
+        await noAccess();
+      });
+
+      it("refuses a protected expired legacy entitlement before offering a payment", async () => {
+        await exec(
+          "INSERT INTO public.entitlements(user_id,plan_id,status,provider,current_period_end) VALUES($1,'pro','active','paddle',now()-interval '1 day')",
+          [COMMERCIAL_OWNER],
+        );
+        expect(await checkout()).toEqual({ ok: false, reason: "checkout_access_conflict" });
+        expect(await request()).toBeUndefined();
+        expect(calls).toHaveLength(0);
+        expect(
+          await one("SELECT provider,plan_id,status FROM public.entitlements WHERE user_id=$1", [
+            COMMERCIAL_OWNER,
+          ]),
+        ).toEqual({ provider: "paddle", plan_id: "pro", status: "active" });
+      });
+
+      it("recovers an older mixed-case request by observation without posting a new session", async () => {
+        const base = stripeLifecycleConfig(env).returnBase;
+        const prior = digest({
+          mode: "live",
+          planId,
+          base: price,
+          seat: null,
+          seatQuantity: 0,
+          successUrl: base + "?stripe=returned",
+          cancelUrl: base + "?stripe=cancelled",
+        });
+        await exec("SELECT public.stripe_upsert_customer($1,$2,'live',$3)", [
+          COMMERCIAL_OWNER,
+          COMMERCIAL_ACCOUNT_LIVE,
+          COMMERCIAL_CUSTOMER_LIVE,
+        ]);
+        await exec(
+          "SELECT * FROM public.stripe_claim_checkout_request($1,$2,$3,'live','checkout',$4)",
+          [requestId.toUpperCase(), COMMERCIAL_OWNER, COMMERCIAL_ACCOUNT_LIVE, prior],
+        );
+        routes["GET /v1/checkout/sessions"] = () => json(list([]));
+        expect(await checkout()).toEqual({ ok: false, reason: "request_unresolved" });
+        expect(await request()).toEqual({ status: "pending", session_id: null });
+        const oldSession = { ...session, client_reference_id: requestId.toUpperCase() };
+        routes["GET /v1/checkout/sessions"] = () => json(list([oldSession]));
+        routes[`GET /v1/checkout/sessions/${session.id}`] = () => json(oldSession);
+        expect(await checkout()).toMatchObject({ ok: true, sessionId: session.id, reused: true });
+        expect(await request()).toEqual({ status: "open", session_id: session.id });
+        expect(await checkout()).toMatchObject({ ok: true, sessionId: session.id, reused: true });
+        expect(providerPosts()).toEqual([]);
+        await noAccess();
+      });
+    }
 
     const open = async () => {
       expect(await checkout()).toEqual({
