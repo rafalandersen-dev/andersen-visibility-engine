@@ -111,10 +111,13 @@ export function isShopify(project: Project): boolean {
   return project.connectorType === "shopify";
 }
 
+export function defaultsToWordPressPage(asset: ContentAsset): boolean {
+  return /service|landing|location/i.test(asset.assetType ?? "");
+}
+
 export function wpPostTypeFor(asset: ContentAsset, project: Project): "post" | "page" {
   if (asset.wordpressPostType) return asset.wordpressPostType;
-  const at = (asset.assetType ?? "").toLowerCase();
-  if (/service|landing|location/.test(at)) return "page";
+  if (defaultsToWordPressPage(asset)) return "page";
   return project.wordpress?.defaultPostType ?? "post";
 }
 
@@ -156,6 +159,10 @@ export function shopifyCreds(project: Project): { shopDomain: string; adminAcces
   return { shopDomain, adminAccessToken };
 }
 
+export function shopifyBlogFor(asset: ContentAsset, project: Project): string {
+  return asset.shopifyBlogGid || project.shopify?.defaultBlogId || "";
+}
+
 export function shopifyArticleArgs(
   asset: ContentAsset,
   project: Project,
@@ -173,7 +180,7 @@ export function shopifyArticleArgs(
     projectId: project.id,
     assetId: asset.id,
     ...shopifyCreds(project),
-    blogGid: asset.shopifyBlogGid || sh.defaultBlogId || "",
+    blogGid: shopifyBlogFor(asset, project),
     blogHandle: sh.defaultBlogHandle || "",
     articleGid: asset.shopifyArticleGid,
     title: asset.title,

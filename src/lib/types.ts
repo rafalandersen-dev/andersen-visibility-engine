@@ -782,6 +782,8 @@ export interface ContentAsset {
   livePublishStatus?: LivePublishStatus;
   liveUrl?: string;
   livePublishedAt?: string;
+  /** Most recent failed attempt, separate from the last successful publication. */
+  livePublishAttemptedAt?: string;
   livePublishError?: string;
   autoPublishAttemptedAt?: string;
   autoPublishError?: string;

@@ -271,6 +271,11 @@ describe("transport failure classification", () => {
     expect(classifyHttpFailure(404, "no api").retryable).toBe(false);
   });
 
+  it.each([408, 499])("parks a timed out or interrupted request (HTTP %s)", (status) => {
+    const error = classifyHttpFailure(status, "outcome uncertain");
+    expect(error).toMatchObject({ status, permanent: true, retryable: false });
+  });
+
   it("treats other 4xx as retryable — the far end refused before acting", () => {
     for (const status of [400, 409, 422, 429]) {
       const e = classifyHttpFailure(status, "refused");

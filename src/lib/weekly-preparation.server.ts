@@ -118,7 +118,8 @@ export async function readWeeklyPreparation(
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .parse(weekStart);
   const { normalizeAutoSchedulerConfig } = await import("./auto-scheduler");
-  const { weeklyReadiness, weeklyQueueSchema } = await import("./weekly-readiness");
+  const { weeklyReadiness, weeklyQueueSchema, weeklyStageHold } =
+    await import("./weekly-readiness");
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   let project: WeeklyPreparationInput["project"];
   let assets: WeeklyPreparationInput["assets"];
@@ -188,19 +189,16 @@ export async function readWeeklyPreparation(
     queue,
   });
   const { readWeeklyStages } = await import("./weekly-stage.server");
-  const { readWeeklySummary } = await import("./weekly-executor.server");
+  const { readWeeklySummary } = await import("./weekly-storage.server");
   const stages = await readWeeklyStages(scope, readiness.period);
   const summary = await readWeeklySummary(scope, readiness.period);
-  const cancelled = (publishAt: string) =>
-    stages.some(
-      (s) => Date.parse(s.publishAt) === Date.parse(publishAt) && s.state === "cancelled",
-    );
-  readiness.missing = readiness.missing.filter((s) => !cancelled(s.publishAt));
-  readiness.readiness = readiness.readiness.map((s) =>
-    cancelled(s.publishAt) && !["queued", "publishing", "published", "conflict"].includes(s.state)
-      ? { ...s, state: "cancelled" }
-      : s,
-  );
+  readiness.missing = readiness.missing.filter((s) => !weeklyStageHold(s, stages));
+  readiness.readiness = readiness.readiness.map((s) => {
+    const hold = weeklyStageHold(s, stages);
+    return hold && !["queued", "publishing", "published", "conflict"].includes(s.state)
+      ? { ...s, state: hold }
+      : s;
+  });
 
   return {
     ...readiness,

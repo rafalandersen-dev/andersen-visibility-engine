@@ -1414,7 +1414,7 @@ export const markContentAssetLivePublishFailed = (
             ...c,
             livePublishStatus: "failed" as const,
             livePublishError: error,
-            livePublishedAt: attemptedAt,
+            livePublishAttemptedAt: attemptedAt,
             ...(opts?.auto ? { autoPublishAttemptedAt: attemptedAt, autoPublishError: error } : {}),
           }
         : c,

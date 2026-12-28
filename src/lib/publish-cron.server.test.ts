@@ -62,6 +62,21 @@ describe("scheduled publication refresh budget", () => {
     expect(mocked.update).toHaveBeenCalledTimes(20);
     expect(mocked.rpc.mock.calls.at(-1)?.[0]).toBe("record_cron_heartbeat");
   });
+  it("parks a refused send for review without clearing the queued date or update intent", async () => {
+    mocked.publish.mockRejectedValue(
+      Object.assign(new Error("Earlier send needs review"), {
+        permanent: true,
+        publicationHold: true,
+      }),
+    );
+    expect(await runScheduledPublishes()).toMatchObject({ published: 0, failed: 1, retrying: 0 });
+    expect(mocked.failure).not.toHaveBeenCalled();
+    expect(mocked.update).toHaveBeenCalledOnce();
+    expect(mocked.update).toHaveBeenCalledWith(
+      expect.objectContaining({ status: "review_required", retry_after: null }),
+    );
+    expect(mocked.eq).toHaveBeenCalledWith("id", "row");
+  });
   it("bounds caller requests and does not let one failed row prevent other publications", async () => {
     mocked.rpc.mockImplementation(async (name) => ({
       data:
@@ -100,6 +115,7 @@ describe("scheduled publication refresh budget", () => {
       "Source facts need review",
       true,
       true,
+      "p",
     );
     expect(mocked.update).toHaveBeenCalledWith(expect.objectContaining({ status: "failed" }));
     expect(mocked.rpc.mock.calls.at(-1)?.[0]).toBe("record_cron_heartbeat");
@@ -126,7 +142,14 @@ it("defers preflight failures with a separate retry budget and preserves connect
     preflight_started_at: expect.any(String),
     retry_after: expect.any(String),
   });
-  expect(mocked.failure).toHaveBeenCalledExactlyOnceWith("owner", "a", error.message, false);
+  expect(mocked.failure).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    "a",
+    error.message,
+    false,
+    false,
+    "p",
+  );
 });
 
 it("passes the claimed queue row id so only that row can authorise a live update", async () => {
@@ -134,6 +157,7 @@ it("passes the claimed queue row id so only that row can authorise a live update
   await runScheduledPublishes();
   expect(mocked.publish).toHaveBeenCalledExactlyOnceWith("owner", "a", {
     actor: { actorId: "owner", initiator: "scheduler" },
+    projectId: "p",
     queueId: "row",
   });
 });

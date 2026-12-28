@@ -1,4 +1,5 @@
 import { assembleContentAsset } from "./content-assembler";
+import { defaultsToWordPressPage, shopifyBlogFor, wpPostTypeFor } from "./publish-targets";
 import type { ContentAsset, Project } from "./types";
 import { z } from "zod";
 export const publicationVersionSchema = z
@@ -27,6 +28,7 @@ export async function publicationVersion(
   if (asset.projectId !== project.id) throw new Error("publication_version_scope");
   const paths = z.array(z.string().max(2000)).max(5000).parse(knownInternalPaths);
   const assembled = assembleContentAsset(asset, project, { activeInternalPaths: new Set(paths) });
+  const storedPostType = asset.wordpressPostType ?? project.wordpress?.defaultPostType;
   const input = {
     algorithm: "milo-publication-v1",
     projectId: project.id,
@@ -67,12 +69,25 @@ export async function publicationVersion(
       externalId: asset.publishExternalId,
       wordpress: {
         siteUrl: project.wordpress?.siteUrl,
-        postType: asset.wordpressPostType ?? project.wordpress?.defaultPostType,
+        postType: storedPostType,
+        // Existing "post" grants on page-like content could refer to a page
+        // or an explicit post. Require fresh review for both interpretations.
+        resolvedPostType:
+          project.connectorType === "wordpress" &&
+          defaultsToWordPressPage(asset) &&
+          storedPostType === "post"
+            ? wpPostTypeFor(asset, project)
+            : undefined,
         postId: asset.wordpressPostId,
       },
       shopify: {
         shopDomain: project.shopify?.shopDomain,
         blogId: asset.shopifyBlogGid ?? project.shopify?.defaultBlogId,
+        // A blank override falls through to the configured blog at delivery.
+        resolvedBlogId:
+          project.connectorType === "shopify" && asset.shopifyBlogGid === ""
+            ? shopifyBlogFor(asset, project)
+            : undefined,
         blogHandle: project.shopify?.defaultBlogHandle,
         articleId: asset.shopifyArticleGid,
         author: project.shopify?.defaultAuthorName,

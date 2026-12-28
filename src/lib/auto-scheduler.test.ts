@@ -16,6 +16,7 @@ import {
   refillableSuggestions,
   runTarget,
   selectCandidates,
+  unfilledSchedulerSlots,
   zonedTimeToUtc,
 } from "./auto-scheduler";
 import type { DiscoverySuggestion, Opportunity } from "./types";
@@ -107,6 +108,42 @@ describe("slot computation", () => {
     expect(slots).toHaveLength(8);
     expect(slots.some((s) => s.localDate === "2026-09-03")).toBe(false);
   });
+
+  it.each([
+    ["Europe/Stockholm", "2026-03-29"],
+    ["America/New_York", "2026-03-08"],
+    ["Australia/Lord_Howe", "2026-10-04"],
+  ])("leaves a nonexistent project time unbooked in %s", (timeZone, localDate) => {
+    const slots = computeMonthlySlots(2026, Number(localDate.slice(5, 7)), {
+      timeZone,
+      weekdays: [7],
+      publishTime: "02:15",
+    });
+    expect(slots.some((slot) => slot.localDate === localDate)).toBe(false);
+    expect(slots.length).toBeGreaterThan(2);
+  });
+
+  it.each([
+    ["Europe/Stockholm", 10, "25", "02:30", "00:30", "01:30"],
+    ["America/New_York", 11, "01", "01:30", "05:30", "06:30"],
+  ] as const)(
+    "uses the first occurrence and honors either reservation in %s",
+    (timeZone, month, day, publishTime, early, late) => {
+      const date = `2026-${month}-${day}`;
+      const cfg = { timeZone, publishTime, weekdays: [7] };
+      const slots = computeMonthlySlots(2026, month, cfg);
+      const matches = slots.filter((slot) => slot.localDate === date);
+      expect(matches.map((s) => s.publishAt)).toEqual([`${date}T${early}:00.000Z`]);
+      for (const time of [early, late]) {
+        const booked = `${date}T${time}:00Z`;
+        expect(computeMonthlySlots(2026, month, cfg, [booked])).toHaveLength(slots.length - 1);
+        expect(unfilledSchedulerSlots(slots, [booked], [])).toHaveLength(slots.length - 1);
+        expect(
+          unfilledSchedulerSlots(slots, [], [{ autoSchedulerPlannedAt: booked }]),
+        ).toHaveLength(slots.length - 1);
+      }
+    },
+  );
 
   it("nextMonthOf rolls the year over", () => {
     expect(nextMonthOf(new Date("2026-12-25T06:00:00Z"))).toEqual({ year: 2027, month: 1 });

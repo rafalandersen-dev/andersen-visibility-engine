@@ -5,6 +5,7 @@ import { buildActiveInternalPaths } from "./publish-targets";
 import { publishBlockers } from "./checklist";
 import { scheduledUpdateIntent, scheduledUpdateRefusal } from "./scheduled-published-updates";
 import type { ContentAsset, Project } from "./types";
+import { assertLivePublicationAllowed } from "./publication-authority";
 import { z } from "zod";
 /** The authenticated owner's manual scheduling action uses the saved exact
  * approval. Validate before replacing an existing schedule; the SQL transaction
@@ -24,6 +25,7 @@ export async function scheduleApprovedPublication(
     project,
     content.filter((a) => a.projectId === projectId),
   );
+  assertLivePublicationAllowed(asset, project);
   await assertPublicationApproved(ownerId, asset, project, paths);
   if (publishBlockers(asset, project, content).length)
     throw new Error("Resolve the article's publication checks before scheduling it.");

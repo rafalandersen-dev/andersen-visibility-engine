@@ -2,6 +2,7 @@ import { gscPageUrl, gscPageInProperty, safeGscRow, MAX_ROWS_PER_IMPORT } from "
 import { z } from "zod";
 import { assembleContentAsset } from "./content-assembler";
 import { publicationVersion } from "./publication-version";
+import { shopifyBlogFor, wpPostTypeFor } from "./publish-targets";
 import type { ContentAsset, Project, GscImport } from "./types";
 
 /** No query strings, credentials or active protocols enter the evidence UI. */
@@ -17,6 +18,35 @@ export function evidencePublicUrl(value: unknown): string {
     return "";
   }
 }
+// Bind the actual target and saved identity independently of approval. A queued
+// CREATE must not proceed after another attempt has attached its receipt.
+// Never copy a webhook address, query string or arbitrary external ID into history.
+async function bindingHash(...parts: string[]) {
+  if (parts.some((part) => typeof part !== "string" || part.includes("\u001f")))
+    throw Error("invalid_publication_target");
+  const bytes = new TextEncoder().encode(parts.join("\u001f"));
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
+}
+
+async function publicationBinding(asset: ContentAsset, project: Project) {
+  const connector = project.connectorType ?? "custom";
+  const [site, scope, id] =
+    connector === "wordpress"
+      ? [
+          project.wordpress?.siteUrl,
+          wpPostTypeFor(asset, project),
+          String(asset.wordpressPostId ?? ""),
+        ]
+      : connector === "shopify"
+        ? [project.shopify?.shopDomain, shopifyBlogFor(asset, project), asset.shopifyArticleGid]
+        : [project.publishEndpoint, project.livePublishEndpoint, asset.publishExternalId];
+  return {
+    targetHash: await bindingHash(connector, site ?? "", scope ?? ""),
+    stateHash: await bindingHash(id ?? "", asset.liveUrl ?? "", asset.livePublishStatus ?? ""),
+  };
+}
+
 export async function capturePublicationSnapshot(
   asset: ContentAsset,
   project: Project,
@@ -46,6 +76,7 @@ export async function capturePublicationSnapshot(
     })),
     destination: {
       connector: project.connectorType ?? "custom",
+      binding: await publicationBinding(asset, project),
       websiteUrl: evidencePublicUrl(project.websiteUrl),
       type: asset.publishDestinationType ?? project.defaultDestinationType ?? "blogPost",
     },

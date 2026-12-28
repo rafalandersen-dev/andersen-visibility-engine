@@ -103,6 +103,23 @@ function zoneOffsetMs(instant: Date, timeZone: string): number {
   return asUtc - instant.getTime();
 }
 
+type WallTime = { year: number; month: number; day: number; hour: number; minute: number };
+
+/** Round-trip the offsets on either side of the requested calendar day.
+ * A gap has no real instant. A fold has two, including half-hour rollbacks.
+ * Plan the first occurrence and honor a pre-existing booking of either. */
+export function wallTimeInstants(local: WallTime, timeZone: string): Date[] {
+  const guess = Date.UTC(local.year, local.month - 1, local.day, local.hour, local.minute);
+  const day = 86_400_000;
+  const offsets = new Set(
+    [guess - day, guess, guess + day].map((t) => zoneOffsetMs(new Date(t), timeZone)),
+  );
+  return [...offsets]
+    .map((offset) => new Date(guess - offset))
+    .filter((utc) => utc.getTime() + zoneOffsetMs(utc, timeZone) === guess)
+    .sort((a, b) => a.getTime() - b.getTime());
+}
+
 /**
  * The UTC instant at which `timeZone`'s wall clock reads the given local time.
  * Throws on an unknown zone (the runner catches per-project and reports).
@@ -126,6 +143,17 @@ export interface ScheduleSlot {
   publishAt: string;
   /** Local calendar day "YYYY-MM-DD" in the project zone, for emails/UI. */
   localDate: string;
+  /** Other UTC instant for an already occupied repeated wall time. */
+  repeatedAt?: string;
+}
+
+const bookedMinute = (value?: string) => (value ? Math.floor(Date.parse(value) / 60_000) : NaN);
+
+/** Reservations use the project wall minute. Never use this comparison to
+ * authorize a stage, an approval or a dispatch at a different instant. */
+export function matchesScheduleSlot(slot: ScheduleSlot, value?: string) {
+  const minute = bookedMinute(value);
+  return minute === bookedMinute(slot.publishAt) || minute === bookedMinute(slot.repeatedAt);
 }
 
 /**
@@ -140,11 +168,7 @@ export function computeMonthlySlots(
   bookedInstants: Iterable<string> = [],
 ): ScheduleSlot[] {
   const [hour, minute] = config.publishTime.split(":").map(Number);
-  const booked = new Set<number>();
-  for (const iso of bookedInstants) {
-    const t = new Date(iso).getTime();
-    if (!Number.isNaN(t)) booked.add(Math.floor(t / 60_000));
-  }
+  const booked = new Set(Array.from(bookedInstants, bookedMinute).filter(Number.isFinite));
   const slots: ScheduleSlot[] = [];
   const daysInMonth = new Date(Date.UTC(year, month, 0)).getUTCDate();
   for (let day = 1; day <= daysInMonth; day++) {
@@ -152,10 +176,12 @@ export function computeMonthlySlots(
     // date has the same weekday everywhere).
     const isoWeekday = new Date(Date.UTC(year, month - 1, day)).getUTCDay() || 7;
     if (!config.weekdays.includes(isoWeekday)) continue;
-    const utc = zonedTimeToUtc({ year, month, day, hour, minute }, config.timeZone);
-    if (booked.has(Math.floor(utc.getTime() / 60_000))) continue;
+    const instants = wallTimeInstants({ year, month, day, hour, minute }, config.timeZone);
+    if (!instants.length || instants.some((utc) => booked.has(Math.floor(utc.getTime() / 60_000))))
+      continue;
     slots.push({
-      publishAt: utc.toISOString(),
+      publishAt: instants[0].toISOString(),
+      ...(instants[1] ? { repeatedAt: instants[1].toISOString() } : {}),
       localDate: `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
     });
   }
@@ -318,17 +344,21 @@ export function unfilledSchedulerSlots(
   booked: string[],
   drafted: Pick<ContentAsset, "autoSchedulerPlannedAt" | "scheduledPublishAt">[],
 ): ScheduleSlot[] {
-  const instant = (value: string | undefined) => (value ? Date.parse(value) : NaN);
-  const occupied = new Set(booked.map(instant).filter(Number.isFinite));
+  const occupied = new Set(booked.map(bookedMinute).filter(Number.isFinite));
   let legacyDrafts = 0;
   for (const draft of drafted) {
-    const planned = instant(draft.autoSchedulerPlannedAt);
-    const scheduled = instant(draft.scheduledPublishAt);
+    const planned = bookedMinute(draft.autoSchedulerPlannedAt);
+    const scheduled = bookedMinute(draft.scheduledPublishAt);
     if (Number.isFinite(planned)) occupied.add(planned);
-    else if (Number.isFinite(scheduled)) occupied.add(scheduled);
-    else legacyDrafts++;
+    if (Number.isFinite(scheduled)) occupied.add(scheduled);
+    if (!Number.isFinite(planned) && !Number.isFinite(scheduled)) legacyDrafts++;
   }
   // Older held drafts have only a month marker. Reserve earliest available
   // places deterministically; never invent actual publication queue rows.
-  return slots.filter((slot) => !occupied.has(instant(slot.publishAt))).slice(legacyDrafts);
+  return slots
+    .filter(
+      (slot) =>
+        !occupied.has(bookedMinute(slot.publishAt)) && !occupied.has(bookedMinute(slot.repeatedAt)),
+    )
+    .slice(legacyDrafts);
 }

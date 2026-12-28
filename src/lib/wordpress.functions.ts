@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   ambiguousTransportFailure,
   classifyHttpFailure,
+  PUBLICATION_UNCONFIRMED,
   PublishTransportError,
 } from "./publish-outcome";
 import { markdownToHtml, slugifyForPublish, unresolvedInternalLinks } from "./markdown";
@@ -39,7 +40,6 @@ function b64(s: string): string {
   const bytes = new TextEncoder().encode(s);
   let bin = "";
   for (const b of bytes) bin += String.fromCharCode(b);
-  // eslint-disable-next-line no-undef
   return btoa(bin);
 }
 
@@ -77,7 +77,9 @@ async function wpRequest(
   const endpoint = `${base.origin}${base.pathname.replace(/\/+$/, "")}/wp-json/wp/v2${path}`;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
+  const publishing = method === "POST" && isRecord(body) && body.status === "publish";
   let res: Response;
+  let raw: string;
   try {
     res = await fetch(endpoint, {
       method,
@@ -88,10 +90,12 @@ async function wpRequest(
       },
       body: body ? JSON.stringify(body) : undefined,
     });
+    // The response body can stall even after the headers arrive.
+    raw = await res.text();
   } catch {
     // Network error or 12s abort: WordPress may or may not have processed it.
     // Never retryable — a retry without a postId would CREATE a second post.
-    throw ambiguousTransportFailure(FRIENDLY_CONNECT);
+    throw ambiguousTransportFailure(publishing ? PUBLICATION_UNCONFIRMED : FRIENDLY_CONNECT);
   } finally {
     clearTimeout(timer);
   }
@@ -103,7 +107,8 @@ async function wpRequest(
     status: res.status,
   });
 
-  const raw = await res.text().catch(() => "");
+  if (publishing && res.ok && res.status !== 200 && res.status !== 201)
+    throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
   let parsed: unknown;
   try {
     parsed = raw ? JSON.parse(raw) : undefined;
@@ -124,11 +129,7 @@ async function wpRequest(
     );
   }
   if (!res.ok) {
-    const apiMsg = isRecord(parsed) ? asString(parsed.message) : "";
-    throw classifyHttpFailure(
-      res.status,
-      apiMsg ? `WordPress error: ${apiMsg}` : `WordPress returned an error (status ${res.status}).`,
-    );
+    throw classifyHttpFailure(res.status, `WordPress returned an error (status ${res.status}).`);
   }
   return parsed;
 }
@@ -398,6 +399,15 @@ export async function publishWordPressLiveDirect(
       }
       const r = isRecord(result) ? result : {};
       const postId = asNumber(r.id);
+      // A login page or a draft response cannot confirm the requested live post.
+      if (
+        !postId ||
+        !Number.isSafeInteger(postId) ||
+        postId < 1 ||
+        (data.postId !== undefined && postId !== data.postId) ||
+        r.status !== "publish"
+      )
+        throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
       const liveUrl = asString(r.link);
       return {
         success: true,

@@ -4,6 +4,7 @@ import { buildActiveInternalPaths } from "./publish-targets";
 import { publishBlockers } from "./checklist";
 import { normalizeAutoSchedulerConfig } from "./auto-scheduler";
 import type { ContentAsset, Project } from "./types";
+import { assertLivePublicationAllowed } from "./publication-authority";
 /** Caller supplies its immutable prepared snapshot. Current authority and the
  * exact saved version must still agree before the atomic grant/queue commit. */
 export async function armSchedulerPublication(
@@ -45,6 +46,7 @@ export async function armSchedulerPublication(
     publishBlockers(currentAsset, currentProject, content).length
   )
     throw new Error("scheduler_publication_needs_review");
+  assertLivePublicationAllowed(currentAsset, currentProject);
   const version = await publicationVersion(currentAsset, currentProject, paths);
   if (!samePublicationVersion(expected, version)) throw new Error("scheduler_publication_changed");
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");

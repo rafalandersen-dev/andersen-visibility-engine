@@ -29,7 +29,11 @@ export function schedulerDemand(args: {
     if (!cfg.enabled) return [];
     const content = args.assets.filter((asset) => asset.projectId === project.id);
     const booked = args.scheduled
-      .filter((q) => q.projectId === project.id && ["pending", "publishing"].includes(q.status))
+      .filter(
+        (q) =>
+          q.projectId === project.id &&
+          ["pending", "publishing", "review_required"].includes(q.status),
+      )
       .map((q) => q.publishAt);
     booked.push(
       ...content.flatMap((asset) => (asset.scheduledPublishAt ? [asset.scheduledPublishAt] : [])),

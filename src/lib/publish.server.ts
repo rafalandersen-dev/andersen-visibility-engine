@@ -17,6 +17,8 @@ import {
   type WorkspaceData,
 } from "./workspace.server";
 import { serializePublicationWrite } from "./publication-write.server";
+import { hasPriorPublication } from "./scheduled-published-updates";
+import { assertLivePublicationAllowed } from "./publication-authority";
 const mutateWorkspace: typeof mutateWorkspaceUnserialized = (userId, mutate) =>
   serializePublicationWrite(userId, () => mutateWorkspaceUnserialized(userId, mutate));
 import { draftPayloadFor, publishDraftDirect, publishLiveDirect } from "./publish.functions";
@@ -60,6 +62,14 @@ export interface ServerPublishResult {
   liveUrl: string;
   publishedAt: string;
   platform: "wordpress" | "shopify" | "customEndpoint";
+}
+
+/** Never let an old queue entry follow an asset into a different project. */
+function scheduledTarget(data: WorkspaceData, assetId: string, projectId: string) {
+  const target = findAssetAndProject(data, assetId);
+  if (!projectId || target.project.id !== projectId)
+    throw new PublishNotPossibleError("This article no longer belongs to the scheduled project.");
+  return target;
 }
 
 /**
@@ -186,27 +196,36 @@ async function runConnectorPublishTransport(
       secret,
     });
     externalId = draft.externalId || externalId;
+    const { customDraftHeld, recheckCustomDraft } = await import("./custom-draft-recheck.server");
+    const checked = await recheckCustomDraft(
+      userId,
+      asset,
+      project,
+      knownInternalPaths,
+      draft.externalId,
+    );
 
     // Persist the draft the moment it exists, BEFORE the live call. These are two
     // separate side effects on the customer's site; if the live step then fails,
     // without this the asset still reads "never sent" while a real draft sits
     // there — and the manual recovery path refuses to act on exactly that state.
-    await mutateWorkspace(userId, (data) => ({
-      data: applyAssetPatch(data, asset.id, {
-        publishStatus: "sent",
-        ...(draft.externalId ? { publishExternalId: draft.externalId } : {}),
-        ...(draft.draftUrl ? { publishedDraftUrl: draft.draftUrl } : {}),
-        lastPublishedAt: draft.sentAt,
-      }),
-      result: null,
-    })).catch((e) =>
-      // Best effort: the draft exists either way, and failing here must not
-      // requeue a publish whose draft step already succeeded.
-      console.error("[publish.server] could not record the sent draft", {
-        assetId: asset.id,
-        message: e instanceof Error ? e.message : "error",
-      }),
-    );
+    await mutateWorkspace(userId, (data) => {
+      const current = scheduledTarget(data, asset.id, project.id);
+      // Do not attach this draft ID to an article or project edited between
+      // the recheck and a revision-guarded write (including a CAS retry).
+      if (JSON.stringify(current) !== JSON.stringify(checked)) throw customDraftHeld();
+      return {
+        data: applyAssetPatch(data, asset.id, {
+          publishStatus: "sent",
+          ...(draft.externalId ? { publishExternalId: draft.externalId } : {}),
+          ...(draft.draftUrl ? { publishedDraftUrl: draft.draftUrl } : {}),
+          lastPublishedAt: draft.sentAt,
+        }),
+        result: null,
+      };
+    }).catch(() => {
+      throw customDraftHeld();
+    });
   }
 
   const res = await publishLiveDirect({
@@ -243,7 +262,13 @@ async function runConnectorPublish(
 ) {
   const { assertAssetSourcesCurrent } = await import("./source-publication.server");
   const { assertPublicationApproved } = await import("./publication-approval.server");
-  await assertPublicationApproved(userId, asset, project, knownInternalPaths);
+  try {
+    await assertPublicationApproved(userId, asset, project, knownInternalPaths);
+  } catch (error) {
+    if (error instanceof Error && error.message === "publication_approval_required")
+      throw Object.assign(new PublishNotPossibleError(error.message), { publicationHold: true });
+    throw error;
+  }
   await assertAssetSourcesCurrent(userId, asset);
   const { withPublicationEvidence } = await import("./publication-evidence.server");
   return withPublicationEvidence({
@@ -271,10 +296,11 @@ export async function publishAssetServerSide(
   userId: string,
   assetId: string,
   options: {
+    projectId: string;
     actor?: { actorId: string; initiator: "interactive" | "scheduler" };
     /** The firing queue row; the only thing that can authorise a live UPDATE. */
     queueId?: string;
-  } = {},
+  },
 ): Promise<ServerPublishResult> {
   let isUpdate = false;
   // 1. Read-only pass to decide what to do (no write yet — the connector call
@@ -283,24 +309,20 @@ export async function publishAssetServerSide(
     const { readWorkspaceRow } = await import("./workspace.server");
     const row = await readWorkspaceRow(userId);
     if (!row) throw new PublishNotPossibleError("The workspace no longer exists.");
-    const { asset, project } = findAssetAndProject(row.data, assetId);
+    const { asset, project } = scheduledTarget(row.data, assetId, options.projectId);
 
-    // Fire-time consent check. The queue row was armed when the draft was ready;
-    // between then and now the user may have sent it back for edits, rejected it
-    // or reverted it to a draft. Nothing else re-reads asset.status, so without
-    // this the runner happily publishes content its author explicitly withdrew.
-    if (asset.status !== "Approved" && asset.status !== "Exported") {
-      throw new PublishNotPossibleError(
-        asset.status === "Rejected"
-          ? "You rejected this draft, so it was not published."
-          : "This draft is no longer approved, so it was not published. Approve it again to schedule it.",
-      );
-    }
+    // The owner can change the project's live mode or withdraw editorial
+    // consent after arming and before the queue fires.
+    assertLivePublicationAllowed(asset, project);
 
     // Recognise "already live" even when we never learned the URL: a publish can
     // legitimately succeed with an unknown permalink, and requiring liveUrl here
     // would send such an asset back through the connector and duplicate it.
     const updateIntent = firingUpdateIntent(asset, options.queueId);
+    if (!updateIntent && asset.livePublishStatus === "failed" && hasPriorPublication(asset))
+      throw new PublishNotPossibleError(
+        "An earlier edit failed. Review the existing page and schedule an update before publishing.",
+      );
     if (isLivePublished(asset) && !updateIntent) {
       // Already live (e.g. the user published manually before the slot came up).
       // Treat as success rather than publishing a second time. Only a queue row
@@ -338,7 +360,8 @@ export async function publishAssetServerSide(
       // An update must target the existing connector object. Without its id,
       // WordPress/Shopify would CREATE a duplicate, so refuse before any send.
       const unresolved = scheduledUpdateRefusal(asset, project);
-      if (unresolved) throw new PublishNotPossibleError(unresolved);
+      if (unresolved)
+        throw Object.assign(new PublishNotPossibleError(unresolved), { publicationHold: true });
       // The queue row was armed against one exact approved version of one live
       // destination. Refuse (permanently) if either moved since.
       const { publicationVersion } = await import("./publication-version");
@@ -347,7 +370,10 @@ export async function publishAssetServerSide(
         updateIntent,
         (await publicationVersion(asset, project, activeInternalPaths)).hash,
       );
-      if (refusal) throw new PublishNotPossibleError(refusal);
+      // Changes to the approved version or destination need a new review.
+      // Keep the original date and update intent available to the owner.
+      if (refusal)
+        throw Object.assign(new PublishNotPossibleError(refusal), { publicationHold: true });
       isUpdate = true;
     }
     return runConnectorPublish(asset, project, userId, activeInternalPaths, options.actor);
@@ -362,6 +388,7 @@ export async function publishAssetServerSide(
   //    would CREATE a second copy on the customer's site. Rethrow as permanent.
   try {
     await mutateWorkspace(userId, (data) => {
+      scheduledTarget(data, assetId, options.projectId);
       const patch = {
         ...assetPatch,
         livePublishStatus: "published" as const,
@@ -413,13 +440,18 @@ export async function recordScheduledPublishFailure(
   message: string,
   terminal = true,
   preserveSourceSchedule = false,
+  // The legacy stale-claim reaper returns only owner and asset identifiers.
+  projectId?: string,
 ): Promise<void> {
   await mutateWorkspace(userId, (data) => ({
     data: applyAssetPatch(
       data,
       assetId,
       scheduledPublishFailurePatch(
-        findAssetAndProject(data, assetId).asset,
+        (projectId === undefined
+          ? findAssetAndProject(data, assetId)
+          : scheduledTarget(data, assetId, projectId)
+        ).asset,
         message,
         terminal,
         preserveSourceSchedule,

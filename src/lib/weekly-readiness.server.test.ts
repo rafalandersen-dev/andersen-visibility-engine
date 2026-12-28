@@ -142,6 +142,46 @@ describe("weekly readiness authenticated storage boundary", () => {
     });
     expect(result.missing.some((s) => s.publishAt === "2026-09-15T07:00:00.000Z")).toBe(false);
   });
+  it.each([
+    ["cancelled", "cancelled"],
+    ["unknown", "held"],
+    ["running", "held"],
+    ["retained", "held"],
+  ] as const)("preserves a %s weekly stage in the later occurrence", async (state, expected) => {
+    const data = (await mocked.workspace()).data;
+    Object.assign(data.projects[0].autoScheduler, { weekdays: [7], publishTime: "02:30" });
+    const read = mocked.rpc.getMockImplementation()!;
+    mocked.rpc.mockImplementation(async (name) =>
+      name === "read_weekly_preparation_stages"
+        ? {
+            data: [
+              {
+                publishAt: "2026-10-25T01:30:12Z",
+                stage: "research",
+                state,
+                requestId: "00000000-0000-4000-8000-000000000003",
+                outputId: "00000000-0000-4000-8000-000000000004",
+                inputHash: "a".repeat(64),
+                result: null,
+                deliveredAt: null,
+                outputChanged: false,
+              },
+            ],
+            error: null,
+          }
+        : read(name),
+    );
+    const run = () => readWeeklyPreparation(scope, "2026-10-19", new Date("2026-10-16T14:00:00Z"));
+    const result = await run();
+    expect(result.readiness[0].state).toBe(expected);
+    expect(result.missing).toEqual([]);
+    mocked.limit.mockResolvedValueOnce({
+      data: [{ asset_id: "new", publish_at: "2026-10-25T00:30:00Z", status: "pending" }],
+      count: 1,
+      error: null,
+    });
+    expect((await run()).readiness[0].state).toBe("queued");
+  });
   it("refuses missing project and incomplete queue reads", async () => {
     await expect(
       readWeeklyPreparation({ ...scope, projectId: "foreign" }, "2026-09-14"),

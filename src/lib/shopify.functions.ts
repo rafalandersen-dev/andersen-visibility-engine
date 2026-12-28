@@ -13,6 +13,7 @@ import { z } from "zod";
 import {
   ambiguousTransportFailure,
   classifyHttpFailure,
+  PUBLICATION_UNCONFIRMED,
   PublishTransportError,
 } from "./publish-outcome";
 import { markdownToHtml, slugifyForPublish, unresolvedInternalLinks } from "./markdown";
@@ -41,6 +42,7 @@ async function shopifyGraphQL(
   token: string,
   query: string,
   variables?: unknown,
+  publishing = false,
 ): Promise<unknown> {
   const domain = normalizeShopDomain(shopDomain);
   if (!domain) throw new Error("The Shopify shop domain is not valid.");
@@ -50,6 +52,7 @@ async function shopifyGraphQL(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12_000);
   let res: Response;
+  let raw: string;
   try {
     res = await fetch(endpoint, {
       method: "POST",
@@ -57,10 +60,12 @@ async function shopifyGraphQL(
       headers: { "Content-Type": "application/json", "X-Shopify-Access-Token": token.trim() },
       body: JSON.stringify({ query, variables: variables ?? {} }),
     });
+    // The response body can stall even after the headers arrive.
+    raw = await res.text();
   } catch {
     // Network error or abort: Shopify may already have applied the mutation.
     // Never retryable — a retry without an articleGid would CREATE a second article.
-    throw ambiguousTransportFailure(FRIENDLY_CONNECT);
+    throw ambiguousTransportFailure(publishing ? PUBLICATION_UNCONFIRMED : FRIENDLY_CONNECT);
   } finally {
     clearTimeout(timer);
   }
@@ -79,7 +84,8 @@ async function shopifyGraphQL(
       "Shopify store not found. Check the shop domain (for example mystore.myshopify.com).",
     );
   }
-  const raw = await res.text().catch(() => "");
+  if (publishing && res.ok && res.status !== 200 && res.status !== 201)
+    throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
   let parsed: unknown;
   try {
     parsed = raw ? JSON.parse(raw) : undefined;
@@ -90,13 +96,10 @@ async function shopifyGraphQL(
     throw classifyHttpFailure(res.status, `Shopify returned an error (status ${res.status}).`);
   }
   if (isRecord(parsed) && Array.isArray(parsed.errors) && parsed.errors.length) {
-    const msg = isRecord(parsed.errors[0])
-      ? asString((parsed.errors[0] as Record<string, unknown>).message)
-      : "";
     // GraphQL errors arrive with HTTP 200. The mutation may have partially
     // applied, so treat them as ambiguous rather than safe to repeat.
     throw ambiguousTransportFailure(
-      msg ? `Shopify error: ${msg}` : "Shopify rejected the request (check access scopes).",
+      publishing ? PUBLICATION_UNCONFIRMED : "Shopify rejected the request (check access scopes).",
     );
   }
   return isRecord(parsed) ? parsed.data : undefined;
@@ -307,8 +310,7 @@ function readArticleResult(
   const node = isRecord(out) && isRecord(out[key]) ? (out[key] as Record<string, unknown>) : {};
   const errs = Array.isArray(node.userErrors) ? node.userErrors : [];
   if (errs.length) {
-    const e0 = isRecord(errs[0]) ? errs[0] : {};
-    return { error: asString(e0.message) || "Shopify rejected the article." };
+    return { error: "Shopify rejected the article. Review the content and blog settings." };
   }
   return {
     article: isRecord(node.article) ? (node.article as Record<string, unknown>) : undefined,
@@ -329,15 +331,27 @@ export async function upsertArticle(
   let out: unknown;
   let res: { article?: Record<string, unknown>; error?: string };
   if (data.articleGid) {
-    out = await shopifyGraphQL(data.shopDomain, data.adminAccessToken, UPDATE_MUTATION, {
-      id: data.articleGid,
-      article: fields,
-    });
+    out = await shopifyGraphQL(
+      data.shopDomain,
+      data.adminAccessToken,
+      UPDATE_MUTATION,
+      {
+        id: data.articleGid,
+        article: fields,
+      },
+      isPublished,
+    );
     res = readArticleResult(out, "articleUpdate");
   } else {
-    out = await shopifyGraphQL(data.shopDomain, data.adminAccessToken, CREATE_MUTATION, {
-      article: { blogId: data.blogGid, ...fields },
-    });
+    out = await shopifyGraphQL(
+      data.shopDomain,
+      data.adminAccessToken,
+      CREATE_MUTATION,
+      {
+        article: { blogId: data.blogGid, ...fields },
+      },
+      isPublished,
+    );
     res = readArticleResult(out, "articleCreate");
   }
   if (res.error || !res.article)
@@ -349,6 +363,16 @@ export async function upsertArticle(
   const blogGid = asString(blog.id) || data.blogGid;
   const blogHandle = asString(blog.handle) || data.blogHandle;
   const published = a.isPublished === true;
+  // Both callers use success to mark an article live. A draft or a different
+  // article cannot establish that the intended live update happened.
+  if (
+    isPublished &&
+    (!published ||
+      !/^gid:\/\/shopify\/Article\/[1-9]\d*$/.test(gid) ||
+      (data.articleGid && gid !== data.articleGid) ||
+      (data.blogGid && blog.id !== data.blogGid))
+  )
+    return { success: false, error: PUBLICATION_UNCONFIRMED, retryable: false };
   return {
     success: true,
     articleGid: gid,

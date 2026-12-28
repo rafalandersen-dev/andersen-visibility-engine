@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PUBLICATION_UNCONFIRMED } from "./publish-outcome";
 
 const identity = z.string().min(1).max(200);
 const instant = z.string().datetime({ offset: true });
@@ -56,6 +57,7 @@ export function publicationFailureReason(error: string | null): PublicationFailu
   if (http) return { kind: "destination", checks: [], httpStatus: Number(http[1]) };
   if (
     [
+      PUBLICATION_UNCONFIRMED,
       "Could not reach the website endpoint. Check the URL and try again.",
       "Could not reach the live-publish endpoint. Check the URL and try again.",
     ].includes(error)

@@ -12,7 +12,13 @@ import { assertSavedDraftSelection } from "./draft-selection";
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
-import { ambiguousTransportFailure, classifyHttpFailure } from "./publish-outcome";
+import {
+  ambiguousTransportFailure,
+  classifyHttpFailure,
+  PUBLICATION_UNCONFIRMED,
+  PublishNotPossibleError,
+} from "./publish-outcome";
+import { evidencePublicUrl } from "./publication-evidence";
 import { publishBlockers } from "./checklist";
 import { assembleContentAsset } from "./content-assembler";
 import { buildActiveInternalPaths } from "./publish-targets";
@@ -125,6 +131,45 @@ const isRecord = (v: unknown): v is Record<string, unknown> =>
 
 const asString = (v: unknown): string => (typeof v === "string" ? v : "");
 
+/** A 2xx login page or asynchronous acceptance does not confirm a write.
+ * Both stages require a final receipt. Keep the deadline through the body read. */
+async function postWebsite(url: URL, secret: string, payload: object, stage: "draft" | "live") {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 10_000);
+  let res: Response;
+  let body: unknown;
+  try {
+    res = await fetch(url.toString(), {
+      method: "POST",
+      redirect: "error",
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", "x-milo-publish-secret": secret },
+      body: JSON.stringify(payload),
+    });
+    body = await res.json();
+  } catch {
+    throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
+  } finally {
+    clearTimeout(timer);
+  }
+  // Accept a retry only on a definite rejection. An intermediary timeout,
+  // truncated body or conflicting receipt cannot rule out a side effect.
+  // Once the website accepted the draft, a new attempt would resend its body.
+  if (
+    stage === "draft" &&
+    res.status === 429 &&
+    isRecord(body) &&
+    body.ok === false &&
+    body.externalId == null &&
+    body.liveUrl == null &&
+    body.draftUrl == null
+  )
+    throw classifyHttpFailure(res.status, `Website returned an error (status ${res.status}).`);
+  if (![200, 201].includes(res.status) || !isRecord(body) || body.ok !== true)
+    throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
+  return body;
+}
+
 /**
  * The draft payload for an asset, derived entirely server-side — the ONE
  * builder shared by the manual publish-live flow and the scheduled runner, so
@@ -167,17 +212,23 @@ export async function publishDraftDirect(
     const { endpoint, secret } = data;
 
     // ---- Validate configuration (never echo the secret back) ----
-    if (!endpoint) throw new Error("No publish endpoint configured. Add one in Project Setup.");
-    if (!secret) throw new Error("No publish secret configured. Add one in Project Setup.");
+    if (!endpoint)
+      throw new PublishNotPossibleError(
+        "No publish endpoint configured. Add one in Project Setup.",
+      );
+    if (!secret)
+      throw new PublishNotPossibleError("No publish secret configured. Add one in Project Setup.");
 
     let url: URL;
     try {
       url = new URL(endpoint);
     } catch {
-      throw new Error("The publish endpoint is not a valid URL.");
+      throw new PublishNotPossibleError("The publish endpoint is not a valid URL.");
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new Error("The publish endpoint must start with http:// or https://.");
+      throw new PublishNotPossibleError(
+        "The publish endpoint must start with http:// or https://.",
+      );
     }
 
     const sentAt = new Date().toISOString();
@@ -207,57 +258,16 @@ export async function publishDraftDirect(
       destinationType: data.destinationType,
     });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-
-    let res: Response;
-    try {
-      res = await fetch(url.toString(), {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          "x-milo-publish-secret": secret,
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      throw new Error("Could not reach the website endpoint. Check the URL and try again.");
-    } finally {
-      clearTimeout(timer);
-    }
-
-    // Read the body once, safely.
-    const rawText = await res.text().catch(() => "");
-    let body: unknown = undefined;
-    if (rawText) {
-      try {
-        body = JSON.parse(rawText);
-      } catch {
-        body = undefined;
-      }
-    }
-
-    if (!res.ok) {
-      const apiError = isRecord(body) ? asString(body.error) : "";
-      throw classifyHttpFailure(
-        res.status,
-        apiError
-          ? `Website rejected the draft: ${apiError}`
-          : `Website returned an error (status ${res.status}).`,
-      );
-    }
-
-    // 2xx but explicit { ok: false }
-    if (isRecord(body) && body.ok === false) {
-      const apiError = asString(body.error);
-      throw new Error(
-        apiError ? `Website rejected the draft: ${apiError}` : "Website rejected the draft.",
-      );
-    }
-
-    const draftUrl = isRecord(body) ? asString(body.draftUrl) : "";
-    const externalId = isRecord(body) ? asString(body.externalId) : "";
+    const body = await postWebsite(url, secret, payload, "draft");
+    const draftUrl = asString(body.draftUrl);
+    if (
+      body.externalId != null &&
+      (typeof body.externalId !== "string" ||
+        body.externalId.trim() !== body.externalId ||
+        body.externalId.length > 500)
+    )
+      throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
+    const externalId = asString(body.externalId);
 
     console.info("[publish.functions] draft accepted", {
       host: url.host,
@@ -330,17 +340,22 @@ export async function publishLiveDirect(
     const secret = data.secret.trim();
 
     if (!endpoint)
-      throw new Error("No live-publish endpoint configured. Add one in Project Setup.");
-    if (!secret) throw new Error("No publish secret configured. Add one in Project Setup.");
+      throw new PublishNotPossibleError(
+        "No live-publish endpoint configured. Add one in Project Setup.",
+      );
+    if (!secret)
+      throw new PublishNotPossibleError("No publish secret configured. Add one in Project Setup.");
 
     let url: URL;
     try {
       url = new URL(endpoint);
     } catch {
-      throw new Error("The live-publish endpoint is not a valid URL.");
+      throw new PublishNotPossibleError("The live-publish endpoint is not a valid URL.");
     }
     if (url.protocol !== "http:" && url.protocol !== "https:") {
-      throw new Error("The live-publish endpoint must start with http:// or https://.");
+      throw new PublishNotPossibleError(
+        "The live-publish endpoint must start with http:// or https://.",
+      );
     }
 
     const payload = {
@@ -358,62 +373,17 @@ export async function publishLiveDirect(
       destinationType: data.destinationType,
     });
 
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 10_000);
-
-    let res: Response;
-    try {
-      res = await fetch(url.toString(), {
-        method: "POST",
-        signal: controller.signal,
-        headers: {
-          "Content-Type": "application/json",
-          "x-milo-publish-secret": secret,
-        },
-        body: JSON.stringify(payload),
-      });
-    } catch {
-      // Unknown outcome: the site may have published before the connection died.
-      throw ambiguousTransportFailure(
-        "Could not reach the live-publish endpoint. Check the URL and try again.",
-      );
-    } finally {
-      clearTimeout(timer);
-    }
-
-    const rawText = await res.text().catch(() => "");
-    let body: unknown = undefined;
-    if (rawText) {
-      try {
-        body = JSON.parse(rawText);
-      } catch {
-        body = undefined;
-      }
-    }
-
-    if (!res.ok) {
-      const apiError = isRecord(body) ? asString(body.error) : "";
-      throw classifyHttpFailure(
-        res.status,
-        apiError
-          ? `Website rejected the publish: ${apiError}`
-          : `Website returned an error (status ${res.status}).`,
-      );
-    }
-
-    if (isRecord(body) && body.ok === false) {
-      const apiError = asString(body.error);
-      throw classifyHttpFailure(
-        400,
-        apiError ? `Website rejected the publish: ${apiError}` : "Website rejected the publish.",
-      );
-    }
-
-    const liveUrl = isRecord(body) ? asString(body.liveUrl) : "";
-    const externalId = isRecord(body) ? asString(body.externalId) : "";
-    // Deliberately NOT an error. The publish succeeded; the endpoint simply did
-    // not tell us where it landed. Failing here would send the queue row back to
-    // 'pending' and republish a page that is already live.
+    const body = await postWebsite(url, secret, payload, "live");
+    // A missing or unsafe live permalink cannot be used to verify this receipt.
+    // The destination may already have published, so never requeue it.
+    const liveUrl = evidencePublicUrl(body.liveUrl);
+    if (!liveUrl) throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
+    const externalId = asString(body.externalId);
+    if (
+      (externalId && data.externalId && externalId !== data.externalId) ||
+      (body.externalId != null && typeof body.externalId !== "string")
+    )
+      throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
 
     const publishedAt = new Date().toISOString();
     console.info("[publish.functions] live publish accepted", {
@@ -464,6 +434,8 @@ export const publishLiveFn = createServerFn({ method: "POST" })
           endpoint: draftEndpoint,
           secret,
         });
+        const { recheckCustomDraft } = await import("./custom-draft-recheck.server");
+        await recheckCustomDraft(context.userId, asset, project, paths, draft.externalId);
         return publishLiveDirect({
           projectId: project.id,
           assetId: asset.id,

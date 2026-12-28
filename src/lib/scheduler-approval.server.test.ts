@@ -19,6 +19,7 @@ const project = {
   websiteUrl: "https://example.com",
   autoScheduler: { enabled: true, mode: "auto_publish" },
   connectorType: "wordpress",
+  publishMode: "manualLive",
 } as Project;
 const arm = () =>
   armSchedulerPublication(
@@ -62,6 +63,14 @@ describe("scheduler exact approval and atomic queue boundary", () => {
       data: { projects: [{ ...project, autoScheduler }], content: [asset] },
     });
     await expect(arm()).rejects.toThrow("scheduler_authority_changed");
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+  it("never converts a draft-only project into a live queue entry in automatic mode", async () => {
+    const saved = { ...project, publishMode: "draftOnly" as const };
+    h.read.mockResolvedValue({ rev: 5, data: { projects: [saved], content: [asset] } });
+    await expect(
+      armSchedulerPublication(owner, asset, saved, [asset], "lease", asset.autoSchedulerPlannedAt!),
+    ).rejects.toThrow("live publishing");
     expect(h.rpc).not.toHaveBeenCalled();
   });
   it("refuses owner edits before automatic approval", async () => {
