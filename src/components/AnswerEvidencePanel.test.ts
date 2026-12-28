@@ -237,6 +237,20 @@ describe("domain coverage and exact drill-down (CG-03A)", () => {
     expect(html).toContain("answerCoverage.quality.truncated {&quot;count&quot;:1}");
   });
 
+  it("masks stale results in record details without losing known mentions or measured zeros", () => {
+    const failed = answer(ids.failed, { status: "failed", rawAnswer: "", failure: "Unavailable" });
+    failed.analysis.mention = false;
+    failed.analysis.ownCitation = true;
+    const partial = answer(ids.own, { citationsComplete: false });
+    partial.analysis.ownCitation = false;
+    const zero = answer(ids.empty, { rawAnswer: "Another business" });
+    h.state = { prompts: [prompt], answers: [failed, partial, zero] };
+    const html = render();
+    expect(html).toContain("answer.mentions: answer.unknown · answer.ownCitations: answer.unknown");
+    expect(html).toContain("answer.mentions: answer.yes · answer.ownCitations: answer.unknown");
+    expect(html).toContain("answer.mentions: answer.no · answer.ownCitations: answer.no");
+  });
+
   it("controls naming a long host wrap instead of overflowing a phone screen", () => {
     const host = `${"a".repeat(63)}.${"b".repeat(40)}.example.com`;
     const long = { ...prompt, data: { ...prompt.data, competitorUrls: [`https://${host}`] } };

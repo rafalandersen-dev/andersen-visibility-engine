@@ -172,7 +172,8 @@ export const bgCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Първо импортирайте заснет отговор.",
   "citationAuthoring.author.source": "Цитиран източник (по избор)",
   "citationAuthoring.author.sourceNone": "няма активен източник",
-  "citationAuthoring.author.entityMatch": "Съответствие на субекта",
+  "citationAuthoring.author.entityMatch":
+    "Това ли е правилната фирма? Проверете другите ѝ имена и местоположението, за да изключите фирми със същото име.",
   "citationAuthoring.entity.confirmed": "потвърдено",
   "citationAuthoring.entity.ambiguous": "двусмислено",
   "citationAuthoring.entity.not_this_business": "не този бизнес",

@@ -97,7 +97,7 @@ export function newFindingDraft(findingId: string, family: Finding["family"]): F
     answerId: null,
     sourceId: null,
     natives: [],
-    entityMatch: "confirmed",
+    entityMatch: "ambiguous",
     answerComplete: true,
     citationsComplete: true,
     observation: "",
@@ -489,11 +489,19 @@ export interface AuthoringState {
   conflict: { id: string; version: number; record: Finding | null } | null;
   saved: { version: number } | null;
 }
+type SavedCapture = Pick<EvidenceRow["input"], "capturedAt" | "status" | "citationsComplete">;
+
+/** Owners can be more conservative than the saved capture, never more certain. */
+export function captureLimits(answer: SavedCapture | null): Finding["capture"] {
+  const answerComplete = answer?.status === "complete";
+  return { answerComplete, citationsComplete: answerComplete && answer.citationsComplete === true };
+}
+
 export type AuthoringAction =
   | { type: "startNew"; draft: FindingDraft }
   | { type: "startEdit"; draft: FindingDraft }
   | { type: "edit"; patch: Partial<FindingDraft> }
-  | { type: "review"; ownerId: string; nowIso: string; answerCapturedAt: string | null }
+  | { type: "review"; ownerId: string; nowIso: string; answer: SavedCapture | null }
   | { type: "back" }
   | { type: "saveStarted" }
   | { type: "saved"; version: number }
@@ -517,26 +525,26 @@ export function initialAuthoringState(identity: string): AuthoringState {
   };
 }
 /** The draft inputs that determine the record — everything except the concurrency token. */
-export function reviewKey(draft: FindingDraft, answerCapturedAt: string | null): string {
+export function reviewKey(draft: FindingDraft, answer: SavedCapture | null): string {
   const { expectedVersion: _v, expectedHeadId: _h, ...inputs } = draft;
-  return JSON.stringify([inputs, answerCapturedAt]);
+  return JSON.stringify([inputs, answer?.capturedAt ?? null, captureLimits(answer)]);
 }
 /** Whether the owner may acknowledge the current head and continue on top of it. */
 export function canContinueOnHead(state: AuthoringState): boolean {
   return state.conflict !== null && state.conflict.record !== null;
 }
 /** Whether the FROZEN reviewed payload still matches the live evidence binding (draft inputs + the answer's
- * capture instant from the fresh read). A retry after a lost response or an unrelated refetch keeps it true; a
+ * capture instant and completeness from the fresh read). A retry after a lost response or an unrelated refetch keeps it true; a
  * changed/vanished capture instant makes it false, and the save must be refused until the owner reviews again
  * (the frozen payload is never rebuilt behind the owner's back). */
 export function reviewedBindingCurrent(
   state: AuthoringState,
-  answerCapturedAt: string | null,
+  answer: SavedCapture | null,
 ): boolean {
   return (
     state.draft !== null &&
     state.reviewed !== null &&
-    state.reviewed.key === reviewKey(state.draft, answerCapturedAt)
+    state.reviewed.key === reviewKey(state.draft, answer)
   );
 }
 export function authoringReducer(state: AuthoringState, action: AuthoringAction): AuthoringState {
@@ -549,18 +557,42 @@ export function authoringReducer(state: AuthoringState, action: AuthoringAction)
     case "edit": {
       if (!state.draft) return state;
       // A field change invalidates the reviewed payload (a new review mints a new instant); the token is untouched.
-      return { ...state, draft: { ...state.draft, ...action.patch }, reviewed: null, issues: [] };
+      const draft = { ...state.draft, ...action.patch };
+      // A human match belongs to the selected evidence and business, never to its replacement.
+      if (
+        draft.answerId !== state.draft.answerId ||
+        draft.sourceId !== state.draft.sourceId ||
+        (draft.scope !== state.draft.scope &&
+          JSON.stringify(draft.scope) !== JSON.stringify(state.draft.scope)) ||
+        (draft.natives !== state.draft.natives &&
+          JSON.stringify(draft.natives) !== JSON.stringify(state.draft.natives))
+      )
+        draft.entityMatch = "ambiguous";
+      if (
+        state.draft.entityMatch === "confirmed" &&
+        draft.entityMatch !== "confirmed" &&
+        draft.decision === "accepted"
+      )
+        draft.decision = "needs_second_review";
+      return { ...state, draft, reviewed: null, issues: [] };
     }
     case "review": {
       if (!state.draft) return state;
-      const key = reviewKey(state.draft, action.answerCapturedAt);
+      const key = reviewKey(state.draft, action.answer);
       if (state.reviewed && state.reviewed.key === key)
         return { ...state, stage: "review", issues: [] };
+      // Clamp only the new review. Preserve the inspected historical row and validate
+      // any absence claim against the actual saved capture before freezing the payload.
+      const limits = captureLimits(action.answer);
       const built = draftToFinding(
-        state.draft,
+        {
+          ...state.draft,
+          answerComplete: state.draft.answerComplete && limits.answerComplete,
+          citationsComplete: state.draft.citationsComplete && limits.citationsComplete,
+        },
         action.ownerId,
         action.nowIso,
-        action.answerCapturedAt,
+        action.answer?.capturedAt ?? null,
       );
       if (!built.ok) return { ...state, issues: built.issues, stage: "edit" };
       return {

@@ -175,7 +175,8 @@ export const roCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importați mai întâi un răspuns capturat.",
   "citationAuthoring.author.source": "Sursă citată (opțional)",
   "citationAuthoring.author.sourceNone": "nicio sursă activă",
-  "citationAuthoring.author.entityMatch": "Potrivirea entității",
+  "citationAuthoring.author.entityMatch":
+    "Este firma corectă? Verifică celelalte denumiri și locația pentru a exclude firmele cu același nume.",
   "citationAuthoring.entity.confirmed": "confirmată",
   "citationAuthoring.entity.ambiguous": "ambiguă",
   "citationAuthoring.entity.not_this_business": "nu această afacere",

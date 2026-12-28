@@ -41,7 +41,7 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   // P4 citation review candidate after bab861c8 (2026-09-26); English source in src/i18n/citation-review.ts.
   "citation review": "6320ed498d4ce0af5c43d77d46109f8e85cffeebb25d64f16d815eb2332beae4",
   // Owner authoring candidate after a392775c (2026-09-26); English source in src/i18n/citation-authoring.ts.
-  "citation authoring": "ffb6a332b8756b5467c8e06e740b9829d118f7c6112240a88046298922055c2a",
+  "citation authoring": "cf1cdc304fd5d17b08fc433e94e5f52f8bded9930a9f42ff3a3e1c06d94904ec",
   // Forward workflow candidate after 64db7a4b with the Codex N1 corrections (2026-09-27/28); English source in
   // src/i18n/citation-forward.ts.
   "citation forward": "692652100abfecf97689fd04a6f508d7d66db62417cfd2cfc3dc6f2adf8fcb70",

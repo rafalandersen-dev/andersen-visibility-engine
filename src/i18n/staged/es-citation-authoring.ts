@@ -175,7 +175,8 @@ export const esCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importa primero una respuesta capturada.",
   "citationAuthoring.author.source": "Fuente citada (opcional)",
   "citationAuthoring.author.sourceNone": "ninguna fuente activa",
-  "citationAuthoring.author.entityMatch": "Coincidencia de entidad",
+  "citationAuthoring.author.entityMatch":
+    "¿Es la empresa correcta? Comprueba sus otros nombres y su ubicación para descartar empresas con el mismo nombre.",
   "citationAuthoring.entity.confirmed": "confirmada",
   "citationAuthoring.entity.ambiguous": "ambigua",
   "citationAuthoring.entity.not_this_business": "no es este negocio",

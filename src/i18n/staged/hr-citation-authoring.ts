@@ -170,7 +170,8 @@ export const hrCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Najprije uvezite snimljeni odgovor.",
   "citationAuthoring.author.source": "Citirani izvor (neobavezno)",
   "citationAuthoring.author.sourceNone": "nema aktivnog izvora",
-  "citationAuthoring.author.entityMatch": "Podudaranje subjekta",
+  "citationAuthoring.author.entityMatch":
+    "Je li to prava tvrtka? Provjerite druge nazive i lokaciju kako biste isključili istoimene tvrtke.",
   "citationAuthoring.entity.confirmed": "potvrđeno",
   "citationAuthoring.entity.ambiguous": "dvosmisleno",
   "citationAuthoring.entity.not_this_business": "nije ovaj poslovni subjekt",

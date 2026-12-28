@@ -170,7 +170,8 @@ export const csCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Nejprve importujte zachycenou odpověď.",
   "citationAuthoring.author.source": "Citovaný zdroj (volitelné)",
   "citationAuthoring.author.sourceNone": "žádný aktivní zdroj",
-  "citationAuthoring.author.entityMatch": "Shoda subjektu",
+  "citationAuthoring.author.entityMatch":
+    "Jde o správnou firmu? Ověřte její další názvy a sídlo, abyste vyloučili firmy se stejným názvem.",
   "citationAuthoring.entity.confirmed": "potvrzeno",
   "citationAuthoring.entity.ambiguous": "nejednoznačné",
   "citationAuthoring.entity.not_this_business": "není tato firma",

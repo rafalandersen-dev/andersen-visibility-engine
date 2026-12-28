@@ -172,7 +172,8 @@ export const ptCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importe primeiro uma resposta capturada.",
   "citationAuthoring.author.source": "Fonte citada (opcional)",
   "citationAuthoring.author.sourceNone": "nenhuma fonte ativa",
-  "citationAuthoring.author.entityMatch": "Correspondência de entidade",
+  "citationAuthoring.author.entityMatch":
+    "É a empresa certa? Verifique os outros nomes e a localização para excluir empresas com o mesmo nome.",
   "citationAuthoring.entity.confirmed": "confirmada",
   "citationAuthoring.entity.ambiguous": "ambígua",
   "citationAuthoring.entity.not_this_business": "não é este negócio",
