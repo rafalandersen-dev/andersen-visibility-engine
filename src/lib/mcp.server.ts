@@ -158,6 +158,29 @@ async function loadWorkspace(userId: string): Promise<Workspace> {
   };
 }
 
+/** Limit the workspace before dispatch, including reads like get_content that take only an asset id.
+ * Missing or ambiguous ownership must never expose orphaned rows or fall back to another project. */
+function workspaceForProject(ws: Workspace, id: string): Workspace | null {
+  for (const rows of Object.values(ws)) {
+    if (
+      !Array.isArray(rows) ||
+      rows.some((row) => !row || typeof row !== "object" || Array.isArray(row))
+    )
+      return null;
+  }
+  const projects = ws.projects.filter((project) => project.id === id);
+  if (projects.length !== 1) return null;
+  const matches = (row: { projectId: string }) => row.projectId === id;
+  return {
+    projects,
+    services: ws.services.filter(matches),
+    opportunities: ws.opportunities.filter(matches),
+    content: ws.content.filter(matches),
+    audits: ws.audits.filter(matches),
+    authorityOpportunities: ws.authorityOpportunities.filter(matches),
+  };
+}
+
 // ---- MCP tools (read-only) ----
 interface McpTool {
   name: string;
@@ -439,6 +462,10 @@ export interface McpGrant {
   userId: string;
   scopes: string[] | null;
   writeEnabled?: boolean;
+  /** A non-null binding restricts this grant to reads of one exact project. */
+  projectId?: string | null;
+  /** Immutable service-issued binding. Neither half is sufficient on its own. */
+  projectGrantId?: string | null;
   /** OAuth client_id (public identifier) — attribution + own-proposal visibility. */
   clientId?: string;
 }
@@ -811,6 +838,18 @@ function validateWriteArgs(name: WriteToolName, args: Record<string, unknown>): 
 
 /** Hooks the route supplies so this module stays DB/audit-agnostic for writes. */
 export interface McpHooks {
+  /** Optional project-only reader. Validate the live grant, its original project identity,
+   * user, client, scope and expiration atomically with the read for EACH call.
+   * No account-wide fallback, cached authorization or lazy workspace backfill. */
+  readProjectGrant?: (request: {
+    ownerId: string;
+    clientId: string;
+    grantId: string;
+    projectId: string;
+    contentId?: string;
+    tool: string;
+    scope: string;
+  }) => Promise<Workspace | null>;
   /** Retain request admission through physical I/O settlement after timeouts. */
   trackImageWork?: McpImageWorkTracker;
   /** Rate-limit verdict for a write call (fail-open handled by the limiter). */
@@ -1665,7 +1704,27 @@ async function dispatchPendingTool(
 export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hooks?: McpHooks): Promise<object | null> {
   const { method, id } = msg;
   const isNotification = id === undefined || id === null;
-  const writeEnabled = grant.writeEnabled === true;
+  const bound = grant.projectId;
+  const restricted = bound != null || grant.projectGrantId != null;
+  // Bound grants never advertise or dispatch writes, including pending actions and images.
+  const writeEnabled = !restricted && grant.writeEnabled === true;
+  if (
+    restricted &&
+    (method === "tools/list" || method === "tools/call") &&
+    (typeof grant.userId !== "string" ||
+      !grant.userId.trim() ||
+      typeof grant.clientId !== "string" ||
+      !grant.clientId.trim() ||
+      typeof grant.projectGrantId !== "string" ||
+      !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(grant.projectGrantId) ||
+      typeof bound !== "string" ||
+      !/^[A-Za-z0-9_-]{1,64}$/.test(bound) ||
+      !Array.isArray(grant.scopes) ||
+      !grant.scopes.every((scope) => typeof scope === "string" && scope.length > 0) ||
+      !TOOLS.some((tool) => toolAllowed(tool.name, grant.scopes)))
+  ) {
+    return rpcError(id, -32002, "Insufficient scope for this tool.");
+  }
 
   if (method === "initialize") {
     return result(id, {
@@ -1719,11 +1778,49 @@ export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hoo
     // Valid token but missing scope → JSON-RPC error, not 401. Message is
     // deliberately generic (does not reveal which scope would be needed).
     if (!toolAllowed(name, grant.scopes)) return rpcError(id, -32002, "Insufficient scope for this tool.");
+    // resolveProject allows omitted ids in a one-project workspace. Reject an explicit
+    // mismatch before that fallback, even on tools with no projectId argument.
+    if (
+      bound != null &&
+      (msg.params?.arguments === null ||
+        typeof args !== "object" ||
+        Array.isArray(args) ||
+        ("projectId" in args && args.projectId !== bound) ||
+        (name === "get_content" && (typeof args.contentId !== "string" || !args.contentId.trim() || args.contentId.trim() !== args.contentId)))
+    ) {
+      return rpcError(id, -32002, "Insufficient scope for this tool.");
+    }
     try {
-      const ws = await loadWorkspace(grant.userId);
+      let ws: Workspace | null;
+      if (restricted) {
+        if (!bound || !grant.clientId || !grant.projectGrantId || !hooks?.readProjectGrant) {
+          return rpcError(id, -32002, "Insufficient scope for this tool.");
+        }
+        const snapshot = await hooks.readProjectGrant({
+          ownerId: grant.userId,
+          clientId: grant.clientId,
+          grantId: grant.projectGrantId,
+          projectId: bound,
+          ...(name === "get_content" ? { contentId: args.contentId as string } : {}),
+          tool: name,
+          scope: TOOL_SCOPES[name],
+        });
+        ws = snapshot ? workspaceForProject(snapshot, bound) : null;
+      } else {
+        ws = await loadWorkspace(grant.userId);
+      }
+      if (!ws) return rpcError(id, -32002, "Insufficient scope for this tool.");
+      if (
+        bound != null &&
+        name === "get_content" &&
+        ws.content.filter((asset) => asset.id === args.contentId).length !== 1
+      ) {
+        return rpcError(id, -32002, "Insufficient scope for this tool.");
+      }
       const out = tool.run(ws, args);
       return result(id, { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] });
     } catch {
+      if (restricted) return rpcError(id, -32002, "Insufficient scope for this tool.");
       return result(id, { content: [{ type: "text", text: "Milo could not complete that request." }], isError: true });
     }
   }
