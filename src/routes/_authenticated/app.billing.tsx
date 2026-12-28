@@ -56,6 +56,7 @@ import {
   confirmChangeRequest,
   createSessionGuard,
   createSingleFlight,
+  evidenceCurrent,
   focusIfConnected,
   freeSelectionAvailable,
   initialCommercialUiState,
@@ -74,6 +75,7 @@ import { continuityText, type ContinuityKey } from "@/i18n/onboarding-continuity
 import {
   billingHandoffPlan,
   billingHandoffReview,
+  checkoutCountryStatus,
   checkoutMode,
   type PaidPlanId,
 } from "@/lib/onboarding-continuity";
@@ -126,6 +128,14 @@ function BillingPage() {
   const [handoff, setHandoff] = useState<{ userId: string | null; plan: PaidPlanId } | null>(null);
   const mode = checkoutMode(lifecycle);
   const checkoutAvailable = mode === "test" || mode === "live";
+  const countryInput = {
+    savedCountry,
+    formCountry: billingCountry,
+    saving: savingProfile,
+    saveFailed: profileSaveFailed,
+    needsReview: billingProfile?.billingMarketNeedsReview,
+  };
+  const countryStatus = checkoutCountryStatus(countryInput);
   // Allowlisted testers pay with Stripe test details; everyone else pays for real.
   const testCheckout = mode === "test";
   const checkoutErrorKey = testCheckout
@@ -163,6 +173,20 @@ function BillingPage() {
   const singleFlight = useRef(createSingleFlight()).current;
   const userId = user?.id ?? null;
   const summary = commercial.summary;
+  // A stale summary remains useful for display only. Do not start a second
+  // subscription for a paid account, or rely on another user's last read.
+  const checkoutSummary =
+    commercial.identity === userId && evidenceCurrent(commercial) ? summary : null;
+  const summaryLoading =
+    !commercial.summaryReason && (commercial.identity !== userId || !evidenceCurrent(commercial));
+  const reviewFor = (plan: PaidPlanId) =>
+    billingHandoffReview({
+      plan,
+      summary: checkoutSummary,
+      summaryLoading,
+      mode,
+      ...countryInput,
+    });
 
   // The live session generation. See `createSessionGuard`: it is what stops
   // an obsolete callback from enqueuing a read or settling an operation that
@@ -339,9 +363,10 @@ function BillingPage() {
     }
   }
 
-  async function openCheckout(planId: PlanId) {
-    if (!userId || savingProfile) return;
-    if (profileSaveFailed || !savedCountry || savedCountry !== billingCountry) {
+  async function openCheckout(planId: PaidPlanId) {
+    if (!userId || savingProfile || checkoutBusy) return;
+    if (reviewFor(planId) !== "ready") {
+      if (countryStatus === "ready") return;
       toast.error(t("billingScreen.reason.billingCountry"), {
         description: t("billing.saveProfile"),
       });
@@ -651,25 +676,24 @@ function BillingPage() {
         : null;
   const handoffPlan = handoff && handoff.userId === userId ? handoff.plan : null;
 
-  const handoffState = handoffPlan
-    ? savingProfile
-      ? "loading"
-      : profileSaveFailed
-        ? "unsavedCountry"
-        : billingHandoffReview({
-            plan: handoffPlan,
-            summary,
-            summaryLoading: commercial.summaryPhase !== "unavailable",
-            mode,
-            savedCountry,
-            formCountry: billingCountry,
-          })
-    : null;
+  const handoffState = handoffPlan ? reviewFor(handoffPlan) : null;
   const handoffVars = handoffPlan ? { plan: PLAN_META[handoffPlan].name } : undefined;
   const savedCountryOption = COUNTRY_OPTIONS.find((option) => option.code === savedCountry);
   const savedCountryName = savedCountryOption
     ? billingCountryLabel(savedCountryOption, locale, t)
     : (savedCountry ?? "");
+  const checkoutNotice =
+    checkoutAvailable && checkoutSummary?.access !== "free"
+      ? checkoutSummary?.access === "paid"
+        ? c("continuity.review.paidAlready")
+        : c(summaryLoading ? "continuity.status.loading" : "continuity.status.unavailable")
+      : countryStatus !== "ready" && countryStatus !== "loading"
+        ? c(`continuity.review.${countryStatus}`, { country: savedCountryName })
+        : null;
+  const paidDescription =
+    [paidPlanNotice ? "paid-plan-hold" : "", checkoutNotice ? "paid-checkout-hold" : ""]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const returnMessages = checkoutReturnMessages(
     returnSearch,
     summary?.provider === "stripe" && verifiedPaid,
@@ -868,7 +892,7 @@ function BillingPage() {
           ) : null}
           <Field label={t("billing.billingCountry")}>
             <Select value={billingCountry || undefined} onValueChange={changeBillingCountry}>
-              <SelectTrigger>
+              <SelectTrigger aria-label={t("billing.billingCountry")}>
                 <SelectValue placeholder="—" />
               </SelectTrigger>
               <SelectContent>
@@ -918,7 +942,7 @@ function BillingPage() {
       </p>
       {/* Why the Free choice is not offered, when it is not. The handler
           holds either way; this says so beside the disabled control. */}
-      {summary && !freeChoiceAllowed ? (
+      {summary && summary.access !== "free" && !freeChoiceAllowed ? (
         <p role="status" className="mt-1 max-w-3xl text-xs text-muted-foreground">
           {t(commercialReasonKey(summary.heldReason ?? "operation_unavailable"))}
         </p>
@@ -928,8 +952,10 @@ function BillingPage() {
           {t("billingScreen.commercial.freeIsCancellation")}
         </p>
       ) : null}
-      {!billingCountry ? (
-        <p className="mt-1 text-sm text-muted-foreground">{t("billing.selectCountryFirst")}</p>
+      {checkoutNotice ? (
+        <p id="paid-checkout-hold" role="status" className="mt-1 text-sm text-muted-foreground">
+          {checkoutNotice}
+        </p>
       ) : null}
       <div className="mt-4 grid plan-cards">
         {PLAN_IDS.map((pid) => {
@@ -982,11 +1008,9 @@ function BillingPage() {
                   disabled={
                     pid === "freePreview"
                       ? !freeChoiceAllowed
-                      : !checkoutAvailable || checkoutBusy || savingProfile
+                      : checkoutBusy || reviewFor(pid) !== "ready"
                   }
-                  aria-describedby={
-                    pid !== "freePreview" && paidPlanNotice ? "paid-plan-hold" : undefined
-                  }
+                  aria-describedby={pid !== "freePreview" ? paidDescription : undefined}
                   onClick={(event) => void choosePlan(pid, event.currentTarget)}
                 >
                   {pid === "freePreview" || mode === "live"

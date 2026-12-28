@@ -35,6 +35,7 @@ import {
   readCommercialSubscriptionState,
   selectionFingerprintInput,
 } from "./stripe-commercial";
+import { planPrice } from "./billing";
 import { STRIPE_LIFECYCLE_API_VERSION, buildPriceRegistry } from "./stripe-lifecycle";
 import {
   APPROVED_MINOR,
@@ -48,6 +49,7 @@ import {
   COMMERCIAL_SUBSCRIPTION_LIVE,
   DEFAULT_PRICE_OBJECTS,
   LIVE_PRICE_IDS,
+  LIVE_PRODUCT_IDS,
   PRICE_IDS,
   PRODUCT_IDS,
   REFUND_INVOICE,
@@ -61,6 +63,7 @@ import {
   list,
   paidInvoice,
   paymentIntent,
+  priceObject,
   proWithSeatsSubscription,
   prorationPreview,
   recurringPreview,
@@ -161,7 +164,13 @@ import {
 } from "./stripe-commercial.server";
 // The EXPORTED lifecycle entry point, so the guarded projection is reached the
 // way a real delivery reaches it, not by a handwritten RPC call.
-import { STRIPE_PROJECTION_RPC, receiveStripeWebhook } from "./stripe-lifecycle.server";
+import {
+  STRIPE_PROJECTION_RPC,
+  createStripeLifecycleCheckout,
+  receiveStripeWebhook,
+  replayPendingStripeReceipts,
+  stripeLifecycleConfig,
+} from "./stripe-lifecycle.server";
 
 /* -------------------------------------------------------------------------- */
 /* Install the frozen SQL, verbatim                                           */
@@ -4993,6 +5002,272 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
     routes[`GET /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION_LIVE}`] = () => json(subscription);
     routes["GET /v1/subscriptions"] = () => json(list([subscription]));
   };
+
+  describe("first paid checkout through signed deliveries and SQL", () => {
+    // Only the billing country exists at entry. Production must establish the
+    // customer, checkout request, subscription and entitlement from scratch.
+    const env = { ...COMMERCIAL_ENV, MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS: "" };
+    const requestId = "00000000-0000-4000-8000-00000000cafe";
+    const session = {
+      id: "cs_live_first1",
+      object: "checkout.session",
+      livemode: true,
+      client_reference_id: requestId,
+      customer: COMMERCIAL_CUSTOMER_LIVE,
+      status: "open",
+      subscription: null,
+      url: "https://checkout.stripe.com/c/pay/cs_live_first1",
+    };
+    const amount = planPrice("European Union", "growth") * 100;
+    const invoice = livePaidInvoice(NOW_S, {
+      billing_reason: "subscription_create",
+      amount_paid: amount,
+      status_transitions: { paid_at: NOW_S - 1 },
+    });
+    const paid = liveGrowthSubscription(NOW_S, { latest_invoice: invoice });
+    const event = (id: string, type: string, object: string, objectId: string, created: number) =>
+      liveEvent({ id, type, created, data: { object: { object, id: objectId } } });
+    const events = {
+      invoice: event("evt_firstI", "invoice.paid", "invoice", invoice.id, NOW_S - 1),
+      subscription: event(
+        "evt_firstS",
+        "customer.subscription.created",
+        "subscription",
+        COMMERCIAL_SUBSCRIPTION_LIVE,
+        NOW_S - 2,
+      ),
+      checkout: event(
+        "evt_firstC",
+        "checkout.session.completed",
+        "checkout.session",
+        session.id,
+        NOW_S,
+      ),
+    };
+    const checkout = () =>
+      createStripeLifecycleCheckout(
+        {
+          userId: COMMERCIAL_OWNER,
+          requestId,
+          planId: "growth",
+          seatQuantity: 0,
+          expectedCurrency: "eur",
+          mode: "live",
+        },
+        deps({ env }),
+      );
+    const replay = () => replayPendingStripeReceipts({ ...deps({ env }), mode: "live", limit: 3 });
+    const request = () =>
+      one<{ status: string; session_id: string | null }>(
+        "SELECT status,session_id FROM public.stripe_checkout_requests WHERE request_id=$1",
+        [requestId],
+      );
+    // SQL counts retries only. A receipt is inserted at zero on first delivery.
+    const receipts = async () =>
+      (
+        await exec(
+          "SELECT event_id,status,attempts FROM public.stripe_webhook_receipts ORDER BY event_id",
+        )
+      ).rows;
+    const noAccess = async () => {
+      expect(await entitlementRow()).toBeUndefined();
+      expect(await liveSubscriptionRow()).toBeUndefined();
+      expect(projectionArgs()).toHaveLength(0);
+    };
+    const onePaidPlan = async () => {
+      expect(
+        (
+          await exec(
+            "SELECT user_id,plan_id,status,provider,provider_customer_id,provider_subscription_id,current_period_end FROM public.entitlements",
+          )
+        ).rows,
+      ).toEqual([
+        {
+          user_id: COMMERCIAL_OWNER,
+          plan_id: "growth",
+          status: "active",
+          provider: "stripe",
+          provider_customer_id: COMMERCIAL_CUSTOMER_LIVE,
+          provider_subscription_id: COMMERCIAL_SUBSCRIPTION_LIVE,
+          current_period_end: new Date(PERIOD_END * 1000),
+        },
+      ]);
+      expect(
+        (
+          await exec(
+            "SELECT user_id,account_id,mode,subscription_id,plan_id,status,seat_quantity,latest_invoice_paid FROM public.stripe_subscriptions",
+          )
+        ).rows,
+      ).toEqual([
+        {
+          user_id: COMMERCIAL_OWNER,
+          account_id: COMMERCIAL_ACCOUNT_LIVE,
+          mode: "live",
+          subscription_id: COMMERCIAL_SUBSCRIPTION_LIVE,
+          plan_id: "growth",
+          status: "active",
+          seat_quantity: 0,
+          latest_invoice_paid: true,
+        },
+      ]);
+      expect(await request()).toEqual({ status: "completed", session_id: session.id });
+      expect(providerPosts().map((c) => c.path)).toEqual([
+        "/v1/customers",
+        "/v1/checkout/sessions",
+      ]);
+      expect(sqlErrors).toEqual([]);
+    };
+
+    beforeEach(async () => {
+      await exec(
+        `INSERT INTO public.workspace_meta(user_id,billing_profile)
+        VALUES($1,'{"billingCountry":"DE"}'::jsonb)`,
+        [COMMERCIAL_OWNER],
+      );
+      expect(stripeLifecycleConfig(env).modeFor(COMMERCIAL_OWNER)).toBe("live");
+      routes[`GET /v1/prices/${LIVE_PRICE_IDS.growthBase}`] = () =>
+        json(
+          priceObject(LIVE_PRICE_IDS.growthBase, LIVE_PRODUCT_IDS.growth, amount, {
+            livemode: true,
+          }),
+        );
+      routes["POST /v1/customers"] = () =>
+        json({ id: COMMERCIAL_CUSTOMER_LIVE, object: "customer", livemode: true });
+      routes["GET /v1/subscriptions"] = () => json(list([]));
+      routes["POST /v1/checkout/sessions"] = () => json(session);
+      routes[`GET /v1/checkout/sessions/${session.id}`] = () => json(session);
+    });
+
+    const open = async () => {
+      expect(await checkout()).toEqual({
+        ok: true,
+        sessionId: session.id,
+        checkoutUrl: session.url,
+        reused: false,
+      });
+      expect(await request()).toEqual({ status: "open", session_id: session.id });
+      expect(await checkout()).toMatchObject({ ok: true, sessionId: session.id, reused: true });
+      const post = postsTo("/v1/checkout/sessions")[0];
+      expect(Object.fromEntries(new URLSearchParams(post.body))).toMatchObject({
+        customer: COMMERCIAL_CUSTOMER_LIVE,
+        mode: "subscription",
+        client_reference_id: requestId,
+        "line_items[0][price]": LIVE_PRICE_IDS.growthBase,
+        "line_items[0][quantity]": "1",
+      });
+      await noAccess();
+      routes[`GET /v1/checkout/sessions/${session.id}`] = () =>
+        json({
+          ...session,
+          url: null,
+          status: "complete",
+          subscription: COMMERCIAL_SUBSCRIPTION_LIVE,
+        });
+      routes[`GET /v1/invoices/${invoice.id}`] = () => json(invoice);
+      liveRoutes(paid);
+    };
+
+    it.each([
+      ["invoice", "subscription", "checkout"],
+      ["invoice", "checkout", "subscription"],
+      ["subscription", "invoice", "checkout"],
+      ["subscription", "checkout", "invoice"],
+      ["checkout", "invoice", "subscription"],
+      ["checkout", "subscription", "invoice"],
+    ] as const)(
+      "reconciles %s then %s then %s exactly once per event",
+      async (first, second, third) => {
+        await open();
+        const order = [first, second, third];
+        let settled = false;
+        for (const type of order) {
+          const response = await deliver(events[type]);
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({ ok: true, applied: "applied_grant" });
+          // An authoritative paid subscription can arrive through any event,
+          // but only the completed session can settle its own checkout.
+          if (type === "checkout") settled = true;
+          expect((await request()).status).toBe(settled ? "completed" : "open");
+        }
+        const applied = ["evt_firstC", "evt_firstI", "evt_firstS"].map((event_id) => ({
+          event_id,
+          status: "applied",
+          attempts: 0,
+        }));
+        expect(await receipts()).toEqual(applied);
+        await onePaidPlan();
+        const reads = calls.length;
+        for (const type of order.reverse()) {
+          const duplicate = await deliver(events[type]);
+          expect(duplicate.status).toBe(200);
+          expect(await duplicate.json()).toEqual({ ok: true, duplicate: true });
+        }
+        expect(await replay()).toEqual({ attempted: 0, applied: 0, ignored: 0, uncertain: 0 });
+        expect(calls).toHaveLength(reads);
+        expect(projectionArgs()).toHaveLength(3);
+        expect(await receipts()).toEqual(applied);
+        await onePaidPlan();
+      },
+    );
+
+    it.each(["provider unavailable", "invoice still open"])(
+      "holds a completed checkout with %s and reconciles on replay",
+      async (reason) => {
+        await open();
+        routes["GET /v1/subscriptions"] = () =>
+          reason === "provider unavailable"
+            ? json({}, 503)
+            : json(
+                list([
+                  {
+                    ...paid,
+                    latest_invoice: {
+                      ...invoice,
+                      status: "open",
+                      amount_paid: 0,
+                      amount_remaining: amount,
+                      status_transitions: { paid_at: null },
+                    },
+                  },
+                ]),
+              );
+        expect((await deliver(events.checkout)).status).toBe(503);
+        await noAccess();
+        expect((await request()).status).toBe("open");
+        expect(await receipts()).toEqual([
+          { event_id: "evt_firstC", status: "uncertain", attempts: 0 },
+        ]);
+        liveRoutes(paid);
+        expect(await replay()).toEqual({ attempted: 1, applied: 1, ignored: 0, uncertain: 0 });
+        expect(await (await deliver(events.checkout)).json()).toEqual({
+          ok: true,
+          duplicate: true,
+        });
+        expect(await receipts()).toEqual([
+          { event_id: "evt_firstC", status: "applied", attempts: 1 },
+        ]);
+        expect(projectionArgs()).toHaveLength(1);
+        await onePaidPlan();
+      },
+    );
+
+    it("reuses the pending attempt after a lost provider response without granting or creating a second customer", async () => {
+      routes["POST /v1/checkout/sessions"] = () => json({}, 503);
+      expect(await checkout()).toEqual({ ok: false, reason: "provider_uncertain" });
+      expect(await request()).toEqual({ status: "pending", session_id: null });
+      await noAccess();
+      routes["POST /v1/checkout/sessions"] = () => json(session);
+      await open();
+      const posts = postsTo("/v1/checkout/sessions");
+      expect(posts).toHaveLength(2);
+      expect(posts[0].headers["Idempotency-Key"]).toBe(
+        `milo-chk:${COMMERCIAL_ACCOUNT_LIVE}:live:${requestId}`,
+      );
+      expect(posts[1]).toEqual(posts[0]);
+      expect(postsTo("/v1/customers")).toHaveLength(1);
+      expect(sqlErrors).toEqual([]);
+    });
+  });
 
   it.each<[string, Record<string, unknown>]>([
     ["an unreadable latest invoice", { latest_invoice: { id: "in_live_base", object: "invoice" } }],

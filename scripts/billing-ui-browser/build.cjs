@@ -169,6 +169,7 @@ async function main() {
       // The dev visual-QA hardcode is explicitly OFF: a hardcoded Pro/active
       // account cannot establish provider, price, operation or recovery.
       "import.meta.env.DEV": "false",
+      "import.meta.env.VITE_TURNSTILE_SITE_KEY": '""',
       "import.meta.env.VITE_MILO_VISUAL_QA": '""',
     },
   });
