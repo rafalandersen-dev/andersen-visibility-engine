@@ -1,7 +1,8 @@
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
-import { useT } from "@/i18n";
+import { useT, useAppLanguage } from "@/i18n";
+import { LocalVisibilitySetup } from "./LocalVisibilitySetup";
 import { Button } from "./ui/button";
 import {
   EVIDENCE_QUALITIES,
@@ -65,6 +66,7 @@ function ProjectEvidence({
   initialFocus?: EvidenceFocus;
 }) {
   const t = useT();
+  const locale = useAppLanguage();
   const scope = { projectId, expectedOwnerId: ownerId };
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
@@ -96,6 +98,21 @@ function ProjectEvidence({
       return null;
     }
   }, [state, start, end]);
+  const reviewable = useMemo(
+    () =>
+      new Set(
+        (state?.answers ?? [])
+          .filter(
+            ({ input }) =>
+              input.status === "complete" &&
+              input.failure === null &&
+              input.captureContext === undefined &&
+              input.rawAnswer.trim(),
+          )
+          .map(({ id }) => canonicalUuid(id)),
+      ),
+    [state],
+  );
   // Canonical UUID identity: a correction stored with an upper/mixed-case `supersedesId` still retires its
   // predecessor. Stored ids are displayed and exported unchanged.
   const superseded = useMemo(() => supersededAnswerIds(state?.answers ?? []), [state]);
@@ -421,6 +438,17 @@ function ProjectEvidence({
                 {t("answer.samples", { count: g.total })} {label("unverified")}
               </p>
               <DomainCoverageView cohort={g} focus={focus} onInspect={inspect} />
+              {g.answerIds.some((id) => reviewable.has(canonicalUuid(id))) && (
+                <LocalVisibilitySetup
+                  ownerId={ownerId}
+                  projectId={projectId}
+                  cohort={g}
+                  rows={state.answers}
+                  start={start + "T00:00:00Z"}
+                  end={end + "T00:00:00Z"}
+                  locale={locale}
+                />
+              )}
             </article>
           ))}
           {cohorts && !cohorts.length && (
