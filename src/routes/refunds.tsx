@@ -45,10 +45,9 @@ function RefundsPage() {
 
       <LegalSection heading="Who you buy from">
         <p>
-          Milo Growth is operated by {LEGAL_IDENTITY.operator}. Public paid checkout remains on hold
-          while Stripe setup and billing validation are completed. Stripe is the planned payment
-          provider. The seller, payment-provider, applicable tax and invoice details will be shown
-          before you pay.
+          Milo Growth is operated by {LEGAL_IDENTITY.operator}. Where paid checkout is available,
+          Stripe processes payments for Milo Growth. The seller, payment-provider, applicable tax
+          and invoice details will be shown before you pay.
         </p>
       </LegalSection>
 

@@ -1,11 +1,15 @@
-import { createFileRoute } from "@tanstack/react-router";
-import { LegalPage } from "@/components/LegalPage";
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { LegalPage, LegalSection } from "@/components/LegalPage";
+import { LEGAL_IDENTITY } from "@/lib/legal";
 
 export const Route = createFileRoute("/subprocessors")({
   head: () => ({
     meta: [
       { title: "Subprocessors — Milo Growth" },
-      { name: "description", content: "Third-party subprocessors used by Milo Growth." },
+      {
+        name: "description",
+        content: "Who processes business, website and billing data for Milo Growth, and why.",
+      },
     ],
     links: [{ rel: "canonical", href: "https://milogrowth.com/subprocessors" }],
   }),
@@ -16,115 +20,172 @@ type Row = {
   provider: string;
   purpose: string;
   data: string;
-  location: string;
-  status: "Active" | "Planned" | "Internal";
 };
 
 const ROWS: Row[] = [
   {
-    provider: "Supabase",
-    purpose: "Database, authentication, storage and backend infrastructure",
-    data: "Account data, project/workspace data, content data",
-    location: "To be confirmed before public launch",
-    status: "Active",
-  },
-  {
     provider: "Lovable",
-    purpose: "Hosting, deployment and application infrastructure",
-    data: "Application data in transit; deployment artifacts",
-    location: "To be confirmed before public launch",
-    status: "Active",
+    purpose: "App hosting, deployment and transactional email",
+    data: "Web requests, application data, email addresses and messages for sign-in and notifications.",
   },
   {
-    provider: "AI / model provider (configured provider)",
-    purpose: "AI text generation and analysis",
-    data: "Business/website context and prompts needed to generate the requested output",
-    location: "To be confirmed before public launch",
-    status: "Active",
+    provider: "Supabase",
+    purpose: "Authentication, database and storage",
+    data: "Account details, projects and content. A separate scanner database in Stockholm, Sweden, holds reports, request times, salted identifiers and daily totals.",
   },
   {
-    provider: "Google / Gemini provider",
-    purpose: "AI generation and analysis (where the configured provider is used)",
-    data: "Prompts and context needed to generate the requested output",
-    location: "To be confirmed before public launch",
-    status: "Active",
+    provider: "Cloudflare",
+    purpose: "Domain services, request handling and abuse prevention",
+    data: "Domain queries and web requests. Turnstile checks IP addresses, browser and connection signals and the site origin. The scanner Worker handles the URL, language, verification token, IP address, page content and report.",
   },
   {
-    provider: "Email provider",
-    purpose: "Transactional email (e.g. authentication, notifications)",
-    data: "Recipient email address and message content",
-    location: "To be confirmed before public launch",
-    status: "Active",
+    provider: "Google Gemini API",
+    purpose: "Generate a new public website report when the scanner is enabled",
+    data: "Requested language, a public text excerpt, headings, title, description, page signals and generated report. These may include names, roles or business contact details.",
   },
   {
-    provider: "Payment provider",
-    purpose: "Billing and payments",
-    data: "Not processed — billing is not active yet",
-    location: "To be confirmed before public launch",
-    status: "Planned",
+    provider: "OpenAI",
+    purpose: "Text generation, analysis and images in the workspace",
+    data: "Prompts, selected business or website information and other inputs for the requested feature.",
   },
   {
-    provider: "Milo first-party analytics",
-    purpose: "Anonymous website analytics (page views, events, AI-related signals)",
-    data: "Anonymous visitor/session IDs and events — no full IP addresses",
-    location: "Processed within Milo infrastructure",
-    status: "Internal",
+    provider: "OpenRouter",
+    purpose: "Alternative workspace model routing, when configured",
+    data: "Prompts and relevant project information for the selected model.",
+  },
+  {
+    provider: "Stripe",
+    purpose: "Checkout, subscriptions and billing where available",
+    data: "Billing and tax details, payment information entered with Stripe, subscription records and payment status.",
+  },
+  {
+    provider: "Resend",
+    purpose: "Outreach email where enabled",
+    data: "Sender and recipient addresses, email content and delivery information.",
   },
 ];
-
-function StatusBadge({ status }: { status: Row["status"] }) {
-  const cls =
-    status === "Active"
-      ? "bg-emerald-500/15 border-emerald-500/40 text-emerald-600"
-      : status === "Planned"
-        ? "bg-amber-500/10 border-amber-500/30 text-amber-600"
-        : "bg-muted border-border text-muted-foreground";
-  return (
-    <span
-      className={`text-[10px] uppercase tracking-[0.14em] px-2 py-0.5 rounded-full border ${cls}`}
-    >
-      {status}
-    </span>
-  );
-}
 
 function SubprocessorsPage() {
   return (
     <LegalPage
       title="Subprocessors"
-      intro="Milo Growth uses the third-party providers below to operate the service. Exact legal entity names, hosting regions and transfer mechanisms are still being confirmed and are marked accordingly."
+      lastUpdated="28 December 2026"
+      intro="The providers that handle your data depend on the features you use. Checking pasted homepage text happens in your browser. Scanning a public website uses additional services."
     >
       <div className="rounded-lg border border-border bg-card overflow-x-auto">
-        <table className="w-full text-sm min-w-[760px]">
+        <table className="w-full text-sm min-w-[560px]">
+          <caption className="sr-only">Milo providers, purposes and data processed</caption>
           <thead className="bg-secondary/60 text-xs uppercase tracking-[0.14em] text-muted-foreground">
             <tr>
-              <th className="text-left px-4 py-3 font-medium">Provider</th>
-              <th className="text-left px-4 py-3 font-medium">Purpose</th>
-              <th className="text-left px-4 py-3 font-medium">Data processed</th>
-              <th className="text-left px-4 py-3 font-medium">Location / transfer</th>
-              <th className="text-left px-4 py-3 font-medium w-24">Status</th>
+              <th scope="col" className="text-left px-4 py-3 font-medium">
+                Provider
+              </th>
+              <th scope="col" className="text-left px-4 py-3 font-medium">
+                Purpose
+              </th>
+              <th scope="col" className="text-left px-4 py-3 font-medium">
+                Data processed
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-border align-top">
             {ROWS.map((r) => (
               <tr key={r.provider} className="hover:bg-secondary/40">
-                <td className="px-4 py-3 font-medium">{r.provider}</td>
+                <th scope="row" className="text-left px-4 py-3 font-medium">
+                  {r.provider}
+                </th>
                 <td className="px-4 py-3 text-foreground/85">{r.purpose}</td>
                 <td className="px-4 py-3 text-muted-foreground">{r.data}</td>
-                <td className="px-4 py-3 text-muted-foreground">{r.location}</td>
-                <td className="px-4 py-3">
-                  <StatusBadge status={r.status} />
-                </td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
-
-      <p className="text-xs text-muted-foreground">
-        Exact legal entity names, registered addresses and data-transfer mechanisms are to be
-        confirmed before public launch. We will update this page as the subprocessor list is
-        finalised.
+      <LegalSection heading="Who handles the scanner and its web pages">
+        <p>
+          The companies below may process data outside the European Economic Area (EEA). Their
+          contracting addresses and the locations where they process data can differ. Where a
+          European Commission adequacy decision covers a transfer, it can be used for that transfer.
+          The EU Standard Contractual Clauses (SCCs) provide safeguards for transfers that need
+          them.
+        </p>
+        <ul className="list-disc space-y-3 pl-5">
+          <li>
+            <strong>Lovable Labs Incorporated (United States)</strong> hosts the web app. Its{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://lovable.dev/data-processing-agreement"
+            >
+              data processing agreement
+            </a>{" "}
+            covers users of published apps and incorporates SCCs for transfers outside the EEA
+            without an adequacy decision.
+          </li>
+          <li>
+            <strong>Supabase Pte. Ltd. (Singapore)</strong> hosts the scanner database in Stockholm.
+            Section 12 of its{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://supabase.com/legal/customer-resources/data-processing-addendum"
+            >
+              data processing addendum
+            </a>{" "}
+            incorporates SCCs for applicable international transfers.
+          </li>
+          <li>
+            <strong>Cloudflare, Inc. (United States)</strong> processes requests on our behalf. Its{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://www.cloudflare.com/cloudflare-customer-dpa/"
+            >
+              data processing addendum
+            </a>{" "}
+            covers eligible transfers under the EU–US Data Privacy Framework and provides SCCs for
+            restricted transfers. Cloudflare also acts as a separate controller when it uses signals
+            to improve bot detection. See the{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://www.cloudflare.com/turnstile-privacy-policy/"
+            >
+              Turnstile privacy notice
+            </a>
+            .
+          </li>
+          <li>
+            <strong>Google Cloud EMEA Limited (Ireland)</strong> provides the paid Gemini API.
+            Google and its providers may process prompts and responses in countries where they have
+            facilities. Google’s{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://business.safety.google/processorterms/"
+            >
+              data processing addendum
+            </a>{" "}
+            provides for a recognised transfer mechanism or, where unavailable, applicable SCCs.
+          </li>
+        </ul>
+        <p>
+          For details about a provider, its processing locations or a copy of the applicable
+          safeguards, contact{" "}
+          <a
+            className="underline underline-offset-4"
+            href={`mailto:${LEGAL_IDENTITY.supportEmail}`}
+          >
+            {LEGAL_IDENTITY.supportEmail}
+          </a>
+          .
+        </p>
+      </LegalSection>
+      <p>
+        See the{" "}
+        <Link to="/privacy" className="underline underline-offset-4">
+          Privacy Policy
+        </Link>{" "}
+        for scanner retention and your rights, and the{" "}
+        <Link to="/cookies" className="underline underline-offset-4">
+          Cookie &amp; Analytics Policy
+        </Link>{" "}
+        for Milo’s own analytics and browser storage.
       </p>
     </LegalPage>
   );

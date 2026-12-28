@@ -25,6 +25,17 @@ describe("public audit architecture boundary", () => {
     expect(config).toContain('"PUBLIC_AUDIT_STAGING_TURNSTILE_SITE_KEY": ""');
   });
 
+  it("uses the compatibility date verified in private staging for both builds", () => {
+    const path = "workers/public-audit/wrangler.jsonc";
+    const { config, error } = parseConfigFileTextToJson(path, readFileSync(path, "utf-8"));
+    expect(error).toBeUndefined();
+    expect(config.compatibility_date).toBe("2026-06-16");
+    expect(config.env.staging.compatibility_date ?? config.compatibility_date).toBe("2026-06-16");
+    for (const scope of [config, config.env.staging]) {
+      expect(scope.compatibility_flags ?? []).toStrictEqual([]);
+    }
+  });
+
   it("limits production to the two audit paths and prevents staging from inheriting them", () => {
     const path = "workers/public-audit/wrangler.jsonc";
     const { config, error } = parseConfigFileTextToJson(path, readFileSync(path, "utf-8"));
@@ -39,6 +50,8 @@ describe("public audit architecture boundary", () => {
     expect(staging.route).toBeUndefined();
     expect(staging.routes).toStrictEqual([]);
     for (const scope of [config, staging]) {
+      expect(scope.observability.logs.invocation_logs).toBe(false);
+      expect(scope.observability.traces.enabled).toBe(false);
       expect(scope.custom_domains).toBeUndefined();
       expect(scope.workers_dev).toBe(false);
       expect(scope.preview_urls).toBe(false);

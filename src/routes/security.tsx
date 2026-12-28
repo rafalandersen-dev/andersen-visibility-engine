@@ -20,7 +20,8 @@ function SecurityPage() {
   return (
     <LegalPage
       title="Security"
-      intro="An overview of the security practices behind Milo Growth. We aim to be transparent about what we do today and what is still maturing."
+      lastUpdated="28 December 2026"
+      intro="How Milo protects workspace data, handles public scan requests and responds to security reports."
     >
       <LegalSection heading="Security overview">
         <p>
@@ -32,22 +33,31 @@ function SecurityPage() {
 
       <LegalSection heading="Authentication">
         <p>
-          Access to the app requires authentication. Sign-in is handled by our managed auth
-          provider, and requests to your data are scoped to your authenticated session.
+          Access to a workspace requires sign-in through our managed authentication provider.
+          Visitors can use the public website checks without signing in.
         </p>
       </LegalSection>
 
       <LegalSection heading="Workspace and project access">
         <p>
-          Data is organised by workspace and project, and is only accessible to the account it
-          belongs to. Users see only the projects within their own workspace.
+          Workspace and project permissions determine which projects a signed-in user can access.
         </p>
       </LegalSection>
 
       <LegalSection heading="Access control (row-level security)">
         <p>
-          Data access is enforced server-side using row-level security so that queries are
-          restricted to the authenticated user's own records.
+          Server-side row-level security policies restrict which workspace records a signed-in user
+          can read or change.
+        </p>
+      </LegalSection>
+
+      <LegalSection heading="Public website scans">
+        <p>
+          The scanner checks requests with Cloudflare Turnstile, limits attempts and keeps reports
+          in a separate database. Visitors cannot query that database directly. Anyone who passes
+          the checks and requests the same public page in the same language may receive the same
+          report for up to 24 hours. Only submit public business pages you have permission to scan.
+          Keep private and sensitive information out of scans.
         </p>
       </LegalSection>
 
@@ -68,27 +78,37 @@ function SecurityPage() {
 
       <LegalSection heading="Analytics privacy">
         <p>
-          Milo Analytics is privacy-conscious: it uses anonymous visitor/session IDs, does not store
-          full IP addresses, and does not capture names or emails through analytics events. See the
+          Milo Analytics uses pseudonymous visitor and session identifiers. Page addresses and
+          referrers can contain personal details. See the{" "}
           <Link to="/cookies" className="underline underline-offset-4">
-            {" "}
             Cookie &amp; Analytics Policy
           </Link>
           .
         </p>
       </LegalSection>
 
-      <LegalSection heading="Backups">
+      <LegalSection heading="Scanner backups and recovery">
         <p>
-          [Backup and recovery details to be confirmed.] Database infrastructure is provided by our
-          managed backend provider.
+          The scanner’s{" "}
+          <a className="underline underline-offset-4" href="https://supabase.com/pricing">
+            Supabase plan
+          </a>{" "}
+          does not include automatic database backups. We can rebuild the empty database structure
+          from versioned scripts. Those scripts cannot recover scan reports, request records or
+          usage totals. Save a copy of any findings you need to keep.
         </p>
       </LegalSection>
 
       <LegalSection heading="Monitoring and error handling">
         <p>
-          [Monitoring details to be expanded.] The application includes server-side and client-side
-          error reporting to help us detect and resolve issues.
+          The scanner records the outcome and duration of each request with a shortened client
+          identifier when available. Its event messages exclude raw IP addresses, page content and
+          verification tokens. We can check cleanup runs and overdue records in the database. See
+          the{" "}
+          <Link to="/privacy" className="underline underline-offset-4">
+            Privacy Policy
+          </Link>{" "}
+          for retention periods.
         </p>
       </LegalSection>
 
@@ -107,16 +127,17 @@ function SecurityPage() {
 
       <LegalSection heading="Incident response">
         <p>
-          [Incident response process to be formalised.] We aim to investigate reported issues
-          promptly and notify affected users where appropriate.
+          We assess reports to identify affected systems and data, limit the impact and address the
+          cause. If a personal data breach occurs, we notify affected customers, individuals and
+          authorities as required by our role and applicable law.
         </p>
       </LegalSection>
 
       <LegalSection heading="Responsible disclosure">
         <p>
-          [Responsible disclosure policy to be formalised.] We welcome good-faith reports from
-          security researchers and ask that you give us a reasonable opportunity to address issues
-          before public disclosure.
+          Send the affected page, time and a brief description to our security contact. Leave out
+          credentials, personal data and private content. Please give us a reasonable opportunity to
+          address the issue before public disclosure.
         </p>
       </LegalSection>
 

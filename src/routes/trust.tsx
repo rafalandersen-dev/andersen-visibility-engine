@@ -23,15 +23,20 @@ function TrustPage() {
   return (
     <LegalPage
       title="EU Trust Centre"
-      intro="Milo is built in Europe, for European small businesses. This page explains — in plain language — how we approach data protection, AI transparency and honest reporting. Where something is still maturing during the beta, we say so."
+      lastUpdated="28 December 2026"
+      intro="How Milo handles public website checks, workspace data, AI-assisted content and publishing decisions."
     >
-      <LegalSection heading="GDPR first">
+      <LegalSection heading="Website checks and workspace data">
         <p>
-          Milo is operated by {LEGAL_IDENTITY.operator} and designed around GDPR principles: your
-          workspace data belongs to you, it is used to provide the service — not to train models or
-          to be sold — and access is enforced server-side with row-level security so queries are
-          restricted to your own records. See our <Link to="/privacy">Privacy Policy</Link> and{" "}
-          <Link to="/subprocessors">subprocessors list</Link> for the specifics.
+          {LEGAL_IDENTITY.operator} operates Milo. You can check pasted homepage text in your
+          browser. Where URL scanning is enabled, Cloudflare verifies requests and Google Gemini may
+          analyse public page text. Visitors scanning the same page in the same language can receive
+          a cached report for up to 24 hours. Save a suggested action to your workspace only if you
+          want to keep it there.
+        </p>
+        <p>
+          See the <Link to="/privacy">Privacy Policy</Link> for data retention and your rights, and
+          the <Link to="/subprocessors">provider list</Link> for the services involved.
         </p>
       </LegalSection>
 

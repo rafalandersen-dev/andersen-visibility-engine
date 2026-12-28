@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 import { createWorker, LIMITS, type Env } from "./index";
+import {
+  PUBLIC_AUDIT_CATEGORY_KEYS,
+  PUBLIC_AUDIT_FALLBACK_EXPLANATION,
+} from "../../../src/lib/public-audit";
 import type { SafeFetchResult } from "./safe-fetch";
 
 const env: Env = {
@@ -27,7 +31,21 @@ const cachedAudit = {
   disclaimer: "Readiness only",
 };
 
+const valid = {
+  categories: Object.fromEntries(
+    PUBLIC_AUDIT_CATEGORY_KEYS.map((key) => [
+      key,
+      { score: 88, explanation: "Explanation for " + key, suggestions: [] },
+    ]),
+  ),
+  summary: "The service is clearly described.",
+  topIssues: [],
+  quickWins: [],
+  recommendedActions: [],
+};
 type SetupOptions = {
+  provider?: (init?: RequestInit) => Promise<Response>;
+  now?: () => Date;
   turnstile?:
     | { success?: boolean; action?: string; hostname?: string }
     | (() => { success?: boolean; action?: string; hostname?: string });
@@ -65,11 +83,17 @@ function setup(options: SetupOptions = {}) {
       const name = decodeURIComponent(url.split("/").pop() ?? "");
       const params = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
       calls.push({ name, params });
-      return Response.json(rpc(name, params));
+      const data = rpc(name, params);
+      if (name === "complete_public_audit_cache" && data == null)
+        return new Response(null, { status: 204 });
+      return Response.json(data);
     }
     if (url.includes("generativelanguage.googleapis.com")) {
+      if (options.provider) return options.provider(init);
       return Response.json({
-        candidates: [{ content: { parts: [{ text: "{}" }] } }],
+        candidates: [
+          { finishReason: "STOP", content: { parts: [{ text: JSON.stringify(valid) }] } },
+        ],
       });
     }
     throw new Error(`Unexpected fetch: ${url}`);
@@ -89,7 +113,7 @@ function setup(options: SetupOptions = {}) {
   const worker = createWorker({
     fetchImpl,
     safeFetchImpl,
-    now: () => new Date("2026-07-28T12:00:00.000Z"),
+    now: options.now ?? (() => new Date("2026-07-28T12:00:00.000Z")),
     randomId: () => "fixed",
     log: (event) => logs.push(event),
   });
@@ -145,6 +169,8 @@ describe("Worker request boundary", () => {
   });
 
   it.each([
+    ["HTTP transport", request(undefined, {}, "POST", "http://audit.test/api/public-audit")],
+    ["different port", request(undefined, {}, "POST", "https://audit.test:8443/api/public-audit")],
     ["wrong method", request({}, {}, "GET")],
     ["wrong path", request(undefined, {}, "POST", "https://audit.test/api/other")],
     ["wrong origin", request(undefined, { origin: "https://evil.test" })],
@@ -167,6 +193,32 @@ describe("Worker request boundary", () => {
         .status,
     ).toBe(400);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "https://name:password@example.com",
+    "ftp://example.com",
+    "http://127.0.0.1/",
+    "http://example.com:8383/",
+  ])("refuses an unsafe submitted address before normalization (%s)", async (url) => {
+    const { worker, fetchImpl } = setup();
+    expect((await worker.fetch(request({ url, botProof: "proof" }), env)).status).toBe(400);
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it("rejects a proof from a different allowlisted hostname", async () => {
+    const { worker, safeFetchImpl } = setup({
+      turnstile: { success: true, hostname: "www.audit.test", action: "public_audit" },
+    });
+    expect(
+      (
+        await worker.fetch(request(), {
+          ...env,
+          PUBLIC_AUDIT_ALLOWED_HOSTS: "audit.test,www.audit.test",
+        })
+      ).status,
+    ).toBe(403);
+    expect(safeFetchImpl).not.toHaveBeenCalled();
   });
 
   it("requires a valid Turnstile action and hostname before site fetch", async () => {
@@ -478,6 +530,125 @@ describe("limits, cache and spend ordering", () => {
         .mocked(fetchImpl)
         .mock.calls.some(([url]) => String(url).includes("generativelanguage.googleapis.com")),
     ).toBe(false);
+  });
+});
+
+describe("generated report integrity", () => {
+  function providerResponse(value: unknown, finishReason = "STOP") {
+    return Response.json({
+      candidates: [{ finishReason, content: { parts: [{ text: JSON.stringify(value) }] } }],
+    });
+  }
+  it("requires the eight nested categories and a real summary, then computes the score", async () => {
+    const { worker, logs, fetchImpl, calls } = setup();
+    const response = await worker.fetch(request(), env);
+    expect(await response.json()).toMatchObject({
+      overall: 88,
+      summary: valid.summary,
+      categories: valid.categories,
+    });
+    expect(logs[0].result).toBe("generated");
+    const requests = vi.mocked(fetchImpl).mock.calls;
+    for (const [, init] of requests) {
+      expect(init?.redirect).toBe("manual");
+      expect(init?.signal).toBeDefined();
+    }
+    const ai = requests.find(([url]) => String(url).includes("generativelanguage.googleapis.com"));
+    const schema = JSON.parse(String(ai?.[1]?.body)).generationConfig.responseJsonSchema;
+    expect(schema.required).toContain("categories");
+    expect(schema.properties.categories.required).toEqual(PUBLIC_AUDIT_CATEGORY_KEYS);
+    expect(calls.at(-1)?.name).toBe("complete_public_audit_cache");
+  });
+
+  const withItem = (diff: Record<string, unknown>) => ({
+    ...valid,
+    categories: {
+      ...valid.categories,
+      entityClarity: { ...valid.categories.entityClarity, ...diff },
+    },
+  });
+  it.each([
+    ["empty", {}],
+    ["flat", { ...valid.categories, summary: valid.summary }],
+    [
+      "missing category",
+      { ...valid, categories: { ...valid.categories, technicalBasics: undefined } },
+    ],
+    ["missing summary", { ...valid, summary: " " }],
+    ["numeric string", withItem({ score: "90" })],
+    ["high score", withItem({ score: 101 })],
+    ["low score", withItem({ score: -1 })],
+    ["missing explanation", withItem({ explanation: " " })],
+    ["placeholder", withItem({ explanation: PUBLIC_AUDIT_FALLBACK_EXPLANATION })],
+    ["invalid suggestions", withItem({ suggestions: [{}] })],
+    ["invalid signals", { ...valid, extractedSignals: { detectedLocations: [null] } }],
+    ["truncated", valid],
+  ] as const)("uses the deterministic result for %s data", async (kind, raw) => {
+    const { worker, logs, calls } = setup({
+      provider: async () => providerResponse(raw, kind === "truncated" ? "MAX_TOKENS" : "STOP"),
+    });
+    const response = await worker.fetch(request(), env);
+    expect(response.status).toBe(200);
+    const report = (await response.json()) as { summary: string; overall: number };
+    expect(report.summary).toContain("approximate");
+    expect(report.overall).not.toBe(50);
+    expect(logs[0].result).toBe("fallback");
+    expect(calls.at(-1)?.params.p_result).toEqual(report);
+  });
+
+  it("refuses a credentialed provider redirect without following it", async () => {
+    const { worker, logs, fetchImpl } = setup({
+      provider: async () =>
+        new Response(null, { status: 307, headers: { location: "https://other.example/" } }),
+    });
+    expect((await worker.fetch(request(), env)).status).toBe(200);
+    expect(logs[0].result).toBe("fallback");
+    expect(
+      vi
+        .mocked(fetchImpl)
+        .mock.calls.some(([url]) => String(url).startsWith("https://other.example/")),
+    ).toBe(false);
+  });
+
+  it.each(["headers", "body"])("bounds a stalled provider response (%s)", async (phase) => {
+    vi.useFakeTimers();
+    try {
+      let started!: () => void;
+      const ready = new Promise<void>((resolve) => {
+        started = resolve;
+      });
+      let signal: AbortSignal | null | undefined;
+      const { worker, logs } = setup({
+        provider: async (init) => {
+          signal = init?.signal;
+          const hang = () => new Promise<never>(() => started());
+          return phase === "headers" ? hang() : ({ ok: true, json: hang } as unknown as Response);
+        },
+      });
+      const result = worker.fetch(request(), env);
+      await ready;
+      await vi.advanceTimersByTimeAsync(20_001);
+      expect(signal?.aborted).toBe(true);
+      expect((await result).status).toBe(200);
+      expect(logs[0].result).toBe("fallback");
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("keeps the AI claim and its completion on the same lease after UTC midnight", async () => {
+    let n = 0;
+    const { worker, calls } = setup({
+      now: () => new Date(n++ ? "2026-07-29T00:00:02Z" : "2026-07-28T23:59:59Z"),
+    });
+    await worker.fetch(request(), env);
+    const claim = calls.find((c) => c.name === "claim_public_audit_ai");
+    expect(calls.find((c) => c.name === "claim_public_audit_fetch")?.params.p_day).toBe(
+      "2026-07-29",
+    );
+    expect(claim?.params.p_day).toBe("2026-07-29");
+    expect(calls.at(-1)?.params.p_now).toEqual(claim?.params.p_now);
   });
 });
 

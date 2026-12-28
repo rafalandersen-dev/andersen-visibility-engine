@@ -21,7 +21,7 @@ function TermsPage() {
   return (
     <LegalPage
       title="Terms of Service"
-      lastUpdated="12 September 2026"
+      lastUpdated="28 December 2026"
       intro="These terms govern your use of Milo Growth. By creating an account, starting a free preview or purchasing a plan you agree to them."
     >
       <LegalSection heading="Service description">
@@ -30,6 +30,30 @@ function TermsPage() {
           helps users plan, create, publish and measure website growth, SEO and AI-search readiness
           for small businesses. Milo helps you plan, create, publish and measure website growth, but
           does not guarantee rankings, traffic, revenue, AI citations or search engine placement.
+        </p>
+      </LegalSection>
+
+      <LegalSection heading="Public website scans">
+        <p>
+          Use the URL scanner only for business purposes if you are at least 18 and in a{" "}
+          <a
+            href="https://ai.google.dev/gemini-api/docs/available-regions"
+            className="underline underline-offset-4"
+          >
+            supported region
+          </a>
+          . Only submit public pages you have permission to scan. Keep private links, sensitive
+          information and information about children out of the scanner.
+        </p>
+        <p>
+          Before you scan, share our{" "}
+          <Link to="/privacy" className="underline underline-offset-4">
+            Privacy Policy
+          </Link>{" "}
+          with anyone whose personal information appears on the page. Google may process page text
+          and retain it with the response for 55 days for safety and legal purposes. Anyone scanning
+          the same page in the same language may receive the report for up to 24 hours. If you
+          cannot meet these conditions, use the browser-based copy checker instead.
         </p>
       </LegalSection>
 
@@ -100,9 +124,8 @@ function TermsPage() {
           based on your location and VAT status.
         </p>
         <p>
-          Public paid checkout remains on hold while Stripe setup and billing validation are
-          completed. Stripe is the planned payment provider. The seller, payment-provider,
-          applicable tax and invoice details will be shown before you pay.
+          Where paid checkout is available, Stripe processes payments for Milo Growth. The seller,
+          payment-provider, applicable tax and invoice details will be shown before you pay.
         </p>
         <p>
           We may change prices with at least 30 days' notice by email; changes apply from your next

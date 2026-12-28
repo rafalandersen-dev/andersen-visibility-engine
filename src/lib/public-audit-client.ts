@@ -74,6 +74,11 @@ function isAudit(value: unknown): value is PublicAiVisibilityAudit {
   );
 }
 
+const endpointUnavailable = () =>
+  new PublicAuditUnavailableError(
+    "The free audit service is currently unavailable. You can return later or continue to project setup.",
+  );
+
 export async function runPublicAudit(
   input: PublicAuditHttpInput,
   fetchImpl: typeof fetch = fetch,
@@ -81,16 +86,30 @@ export async function runPublicAudit(
   const configuredUrl = import.meta.env.VITE_PUBLIC_AUDIT_API_URL as string | undefined;
   const configuredPath = configuredUrl?.trim();
   const endpoint =
-    configuredPath?.startsWith("/") && !configuredPath.startsWith("//")
+    configuredPath && /^\/[a-z\d][a-z\d/_-]*$/i.test(configuredPath)
       ? configuredPath
       : "/api/public-audit";
-  const response = await fetchImpl(endpoint, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify(input),
-    credentials: "omit",
-  });
-  const payload: unknown = await response.json().catch(() => undefined);
+  const controller = new AbortController();
+  const deadline = setTimeout(() => controller.abort(), 60_000);
+  let response: Response;
+  let payload: unknown;
+  try {
+    response = await fetchImpl(endpoint, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify(input),
+      credentials: "omit",
+      mode: "same-origin",
+      redirect: "error",
+      signal: controller.signal,
+    });
+    payload = await response.json().catch(() => undefined);
+    if (controller.signal.aborted) throw endpointUnavailable();
+  } catch {
+    throw endpointUnavailable();
+  } finally {
+    clearTimeout(deadline);
+  }
   const errorEnvelope =
     payload && typeof payload === "object" && "error" in payload ? payload.error : undefined;
   const publicMessage =
@@ -104,17 +123,104 @@ export async function runPublicAudit(
   if (!response.ok) {
     // These statuses without a usable envelope do not establish a root cause.
     const notWired = [404, 501, 502, 503].includes(response.status) && !publicMessage;
-    if (notWired) {
-      throw new PublicAuditUnavailableError(
-        "The free audit service is currently unavailable. You can return later or continue to project setup.",
-      );
-    }
+    if (notWired) throw endpointUnavailable();
     const message =
       publicMessage ?? "The audit is temporarily unavailable. Please try again later.";
     throw new Error(message);
   }
   if (!isAudit(payload)) {
-    throw new Error("The audit returned an invalid response. Please try again later.");
+    throw new PublicAuditUnavailableError(
+      "The audit returned an invalid response. Please try again later.",
+    );
   }
   return payload;
+}
+
+declare global {
+  interface Window {
+    turnstile?: {
+      render: (
+        element: HTMLElement,
+        options: {
+          sitekey: string;
+          action: string;
+          theme: "auto";
+          callback: (token: string) => void;
+          "expired-callback": () => void;
+          "timeout-callback": () => void;
+          "error-callback": () => void;
+        },
+      ) => string;
+      remove: (widgetId: string) => void;
+    };
+  }
+}
+
+/** A failed widget offers a manual retry. Late callbacks must never reactivate a stale proof. */
+export function mountAuditCheck(
+  element: HTMLElement,
+  siteKey: string,
+  onToken: (token: string | null) => void,
+) {
+  let active = true;
+  let widgetId: string | undefined;
+  let script: HTMLScriptElement | null = null;
+  const fail = () => {
+    if (!active) return;
+    active = false;
+    clearTimeout(timer);
+    if (!window.turnstile) script?.remove();
+    onToken(null);
+  };
+  let timer = setTimeout(fail, 15_000);
+  const render = () => {
+    if (!active) return;
+    clearTimeout(timer);
+    if (!window.turnstile) return fail();
+    timer = setTimeout(fail, 120_000);
+    try {
+      widgetId = window.turnstile.render(element, {
+        sitekey: siteKey,
+        action: "public_audit",
+        theme: "auto",
+        callback: (token) => {
+          if (!active) return;
+          clearTimeout(timer);
+          if (!token) return fail();
+          onToken(token);
+        },
+        "expired-callback": fail,
+        "error-callback": fail,
+        "timeout-callback": fail,
+      });
+    } catch {
+      fail();
+    }
+  };
+
+  if (window.turnstile) {
+    render();
+  } else {
+    const scriptId = "milo-turnstile-script";
+    script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    const existing = Boolean(script);
+    if (!script) {
+      script = document.createElement("script");
+      script.id = scriptId;
+      script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+      script.async = true;
+      script.defer = true;
+    }
+    script.addEventListener("load", render, { once: true });
+    script.addEventListener("error", fail, { once: true });
+    if (!existing) document.head.appendChild(script);
+  }
+
+  return () => {
+    active = false;
+    clearTimeout(timer);
+    script?.removeEventListener("load", render);
+    script?.removeEventListener("error", fail);
+    if (widgetId && window.turnstile) window.turnstile.remove(widgetId);
+  };
 }

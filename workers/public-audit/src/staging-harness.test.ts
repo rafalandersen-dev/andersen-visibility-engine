@@ -64,6 +64,9 @@ describe("staging harness boundary", () => {
     expect(nonce).toMatch(/^[a-f0-9]{32}$/);
     expect(response?.headers.get("content-security-policy")).toContain(`'nonce-${nonce}'`);
     expect(body).toContain(env.PUBLIC_AUDIT_STAGING_TURNSTILE_SITE_KEY);
+    expect(body).toContain('id="bot-status"');
+    expect(body).toContain('botStatus.textContent = "Bot check complete."');
+    expect(body).not.toContain('setStatus("Bot check complete.")');
     expect(body).toContain('action: "public_audit"');
     expect(body).toContain('fetch("/api/public-audit"');
     expect(body).toContain('credentials: "same-origin"');

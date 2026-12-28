@@ -1,7 +1,8 @@
 # Public Audit Minimal Staging Harness
 
-**Status:** code-only candidate; disabled by default; environment mutation
-remains NO-GO under issue #43.
+**Status as of 27 December 2026** — The private test finished and the hostname
+was detached. The harness stays disabled by default. See the [release review](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md)
+for test scope, cleanup and remaining production requirements.
 
 ## Purpose
 
@@ -75,19 +76,18 @@ npm run build:staging
 The staging dry-run must show no routes, private-network bindings or secret
 values. A dry-run does not authorise a deploy.
 
-## Later mutation package — still unapproved
+## Any future private test
 
-After the Product Lead approves one exact package, the assigned operator must:
+For a separately approved test, the assigned operator must complete these steps.
 
-1. confirm a disposable Supabase project and recovery point;
-2. apply the two reviewed migrations to that project only;
-3. create a staging-only Turnstile widget and secrets;
-4. create a dedicated paid Gemini project/key with quota and budget controls;
-5. configure the exact public names above without recording their values;
-6. deploy the exact reviewed merge SHA without a public preview URL;
-7. place `staging.milogrowth.com` behind Cloudflare Access;
-8. execute the issue #43 abuse, privacy, provider-failure and rollback suite;
-9. delete synthetic data and disable the custom domain after the test window.
+1. Verify the isolated staging project, recovery point and migration history.
+2. Apply only missing migrations from the [three-file runbook](PUBLIC-AUDIT-DEPLOY-RUNBOOK.md).
+3. Confirm the business-only Access policy before attaching the staging host.
+4. Use new staging-only credentials and a hostname-restricted Turnstile widget. Check the existing staging project's prepaid balance, disabled auto-reload and budget.
+5. Verify the reviewed bundle, the `2026-06-16` compatibility date and disabled preview URLs. Configure the staging values without logging them.
+6. Verify that signed-out requests cannot reach either the harness or the API.
+7. Run the approved checks within the agreed provider-call limit. Verify the server-side result class, cache and provider count separately.
+8. Detach the hostname first. Confirm the page and API are unreachable. Clear the Worker settings and revoke temporary credentials, widget and synthetic data within the approved cleanup scope.
 
 Any requirement for production data, production credentials, a public preview,
 an unapproved recurring charge or a different code tree is an immediate

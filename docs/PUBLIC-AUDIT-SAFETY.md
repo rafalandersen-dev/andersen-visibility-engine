@@ -1,8 +1,8 @@
 # Public Audit Worker Safety Contract
 
-**Status:** Worker implementation merged through issue #39. Production and
-staging remain NO-GO until separately approved under issue #43, which
-supersedes the closed issue #37 for staging.
+**Status as of 27 December 2026** — Private verification completed and staging
+disabled. The public scanner remains on hold under issue #43. See the
+[release review](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md).
 
 ## Boundary
 
@@ -110,26 +110,35 @@ Provider contract evidence checked on 2026-07-28:
 - paid-tier pricing and the no-product-improvement data-use row are documented
   at <https://ai.google.dev/gemini-api/docs/pricing>.
 
-These sources prove the external provider boundary only. A real
-staging-scoped paid credential, provider response and billing ceiling still
-require separate environment approval and verification.
+The private test used one paid-tier generation from the prepaid staging
+project. Production requires separate credentials and spending controls.
+A reserved daily claim does not prove a provider charge.
 
 ## Database
 
 The Worker reuses the additive, service-role-only migrations:
 
-1. `20260727220000_public_audit_safety.sql`;
-2. `20260727223000_public_audit_fetch_budget.sql`.
+1. `20260727220000_public_audit_safety.sql`
+2. `20260727223000_public_audit_fetch_budget.sql`
+3. `workers/public-audit/migrations/20261227204000_public_audit_lease.sql`
+4. `workers/public-audit/migrations/20261228001500_public_audit_retention.sql`
 
-They remain unapplied to staging and production. Fresh PGlite verification must
-pass before any environment approval.
+The third migration prevents
+a late response from replacing a newer cache entry. The existing production
+app database showed zero scanner tables and functions. Use an approved
+isolated production database with a verified restore point. Cache expiry
+limits reads. Migration four bounds ready reports to 24 hours and creates an owner-only
+maintenance function. Activate and verify the hourly cleanup separately
+using the [runbook](PUBLIC-AUDIT-DEPLOY-RUNBOOK.md). Each successful sweep
+skips locked rows, removes expired reports and leases, clears rate events
+aged at least one hour and retains 30 UTC dates of aggregate counters.
 
 ## Release gate
 
 Implementation and tests do not authorize deployment. Before production:
 
 1. establish an isolated staging hostname and data plane;
-2. apply and verify both migrations there;
+2. verify all four migrations in order, recovery and a successful scheduled run;
 3. create scoped Worker secrets and Turnstile configuration;
 4. deploy only the exact reviewed SHA with public preview URLs disabled;
 5. repeat abuse, privacy, concurrency, provider-failure and rollback tests;

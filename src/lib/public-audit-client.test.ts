@@ -1,7 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PublicAuditUnavailableError, runPublicAudit } from "./public-audit-client";
+import {
+  mountAuditCheck,
+  PublicAuditUnavailableError,
+  runPublicAudit,
+} from "./public-audit-client";
 
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
 
 function validAudit() {
   return {
@@ -58,6 +66,9 @@ describe("public audit HTTP client", () => {
       expect.objectContaining({
         method: "POST",
         credentials: "omit",
+        mode: "same-origin",
+        redirect: "error",
+        signal: expect.any(AbortSignal),
       }),
     );
   });
@@ -75,19 +86,51 @@ describe("public audit HTTP client", () => {
     ).rejects.toThrow("Try again later.");
   });
 
-  it("does not allow build configuration to turn the audit into a cross-origin request", async () => {
-    vi.stubEnv("VITE_PUBLIC_AUDIT_API_URL", "https://evil.test/collect");
-    const audit = validAudit();
-    const fetchImpl = vi.fn(async () => Response.json(audit));
-    await runPublicAudit({ url: "example.com", botProof: "proof" }, fetchImpl);
-    expect(fetchImpl).toHaveBeenCalledWith(
-      "/api/public-audit",
-      expect.objectContaining({ credentials: "omit" }),
-    );
-  });
+  it.each(["https://outside.test/", "//outside.test/", "/\\outside.test/", "/\t/outside.test/"])(
+    "ignores unsafe endpoint configuration %j",
+    async (path) => {
+      vi.stubEnv("VITE_PUBLIC_AUDIT_API_URL", path);
+      const audit = validAudit();
+      const fetchImpl = vi.fn(async () => Response.json(audit));
+      await runPublicAudit({ url: "example.com", botProof: "proof" }, fetchImpl);
+      expect(fetchImpl).toHaveBeenCalledWith(
+        "/api/public-audit",
+        expect.objectContaining({ credentials: "omit" }),
+      );
+    },
+  );
 });
 
 describe("endpoint without a usable error response", () => {
+  it("offers a local fallback for network errors without echoing browser diagnostics", async () => {
+    const fetchImpl = vi.fn(async () => {
+      throw new TypeError("fetch failed");
+    });
+    await expect(
+      runPublicAudit({ url: "example.com", botProof: "proof" }, fetchImpl),
+    ).rejects.toBeInstanceOf(PublicAuditUnavailableError);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each(["headers", "body"])("aborts stalled %s without resubmitting the URL", async (step) => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const stalled = new Promise<Response>((_, reject) => {
+        init!.signal!.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+      });
+      if (step === "headers") return stalled;
+      const response = Response.json({});
+      response.json = () => stalled;
+      return response;
+    });
+    const check = expect(
+      runPublicAudit({ url: "example.com", botProof: "proof" }, fetchImpl),
+    ).rejects.toBeInstanceOf(PublicAuditUnavailableError);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await check;
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it("flags a bare 404 as unavailable without an immediate retry", async () => {
     const fetchImpl = vi.fn(async () => new Response("<!doctype html>", { status: 404 }));
     await expect(
@@ -186,4 +229,80 @@ describe("success response contract", () => {
       ).resolves.toEqual(JSON.parse(JSON.stringify(payload)));
     },
   );
+});
+
+describe("public audit bot check", () => {
+  const element = {} as HTMLElement;
+  function setup() {
+    vi.useFakeTimers();
+    const onToken = vi.fn();
+    const render = vi.fn<NonNullable<Window["turnstile"]>["render"]>(() => "widget");
+    const api = { render, remove: vi.fn() };
+    const script = Object.assign(new EventTarget(), { remove: vi.fn() });
+    const appendChild = vi.fn();
+    vi.stubGlobal("document", {
+      getElementById: () => null,
+      createElement: () => script,
+      head: { appendChild },
+    });
+    vi.stubGlobal("window", {});
+    return { onToken, api, script, appendChild };
+  }
+
+  it.each(["error", "timeout", "missing API"])(
+    "releases a failed script on %s and accepts a fresh retry",
+    (event) => {
+      const { onToken, api, script, appendChild } = setup();
+      const stop = mountAuditCheck(element, "site", onToken);
+      expect(appendChild).toHaveBeenCalledWith(script);
+      if (event === "timeout") vi.advanceTimersByTime(15_000);
+      else script.dispatchEvent(new Event(event === "error" ? "error" : "load"));
+      expect(script.remove).toHaveBeenCalledOnce();
+      expect(onToken).toHaveBeenCalledWith(null);
+      stop();
+      const retry = mountAuditCheck(element, "site", onToken);
+      window.turnstile = api;
+      script.dispatchEvent(new Event("load"));
+      expect(appendChild).toHaveBeenCalledTimes(2);
+      expect(api.render).toHaveBeenCalledOnce();
+      const options = api.render.mock.calls[0][1];
+      expect(options.action).toBe("public_audit");
+      options.callback("proof");
+      vi.runAllTimers();
+      expect(onToken.mock.calls).toEqual([[null], ["proof"]]);
+      retry();
+      expect(api.remove).toHaveBeenCalledWith("widget");
+      options.callback("late");
+      expect(onToken).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it.each(["error-callback", "timeout-callback", "expired-callback"] as const)(
+    "clears the proof on %s and ignores late success",
+    (event) => {
+      const { onToken, api } = setup();
+      window.turnstile = api;
+      const stop = mountAuditCheck(element, "site", onToken);
+      const options = api.render.mock.calls[0][1];
+      options.callback("first");
+      options[event]();
+      options.callback("stale");
+      expect(onToken.mock.calls).toEqual([["first"], [null]]);
+      stop();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it.each(["stalled", "throwing"])("handles a %s widget", (kind) => {
+    const { onToken, api } = setup();
+    window.turnstile = api;
+    if (kind === "throwing")
+      api.render.mockImplementation(() => {
+        throw new Error("failed");
+      });
+    const stop = mountAuditCheck(element, "site", onToken);
+    vi.advanceTimersByTime(120_000);
+    expect(onToken.mock.calls).toEqual([[null]]);
+    stop();
+  });
 });
