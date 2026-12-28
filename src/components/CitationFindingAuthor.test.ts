@@ -521,7 +521,7 @@ describe("finding author surface", () => {
       type: "review",
       ownerId: owner,
       nowIso: "2026-09-26T10:00:00.000Z",
-      answerCapturedAt: "2026-09-10T09:00:00Z",
+      answer: { capturedAt: "2026-09-10T09:00:00Z", status: "complete", citationsComplete: true },
     });
     if (conflictRecord === null) return s;
     s = authoringReducer(s, { type: "saveStarted" });
@@ -537,7 +537,7 @@ describe("finding author surface", () => {
       },
     });
   };
-  const withAnswer = () => {
+  const withAnswer = (status = "complete", citationsComplete = true) => {
     h.queries = {
       "citation-protocol": ok({ panels: [lockedPanel], brandRuns: [], answers: [] }),
       "answer-evidence": ok({
@@ -555,10 +555,10 @@ describe("finding author surface", () => {
               method: "manual",
               modelVersion: null,
               capturedAt: "2026-09-10T09:00:00Z",
-              status: "complete",
+              status,
               rawAnswer: "x",
               citations: [],
-              citationsComplete: true,
+              citationsComplete,
               failure: null,
               reportedCostUsd: null,
               sourceUrl: null,
@@ -579,6 +579,28 @@ describe("finding author surface", () => {
       "citation-findings": ok({ findings: [] }),
     };
   };
+  it.each([
+    ["failed", true],
+    ["truncated", true],
+    ["complete", false],
+  ] as const)(
+    "prevents an overclaim on %s and makes an older complete review stale",
+    (status, citationsComplete) => {
+      withAnswer(status, citationsComplete);
+      const state = reviewedState(null);
+      const render = (initialState: AuthoringState) =>
+        renderToStaticMarkup(createElement(CitationFindingAuthor, { ...props, initialState }));
+      const html = render(authoringReducer(state, { type: "back" }));
+      const control = (label: string) =>
+        html.match(new RegExp("(<input[^>]*>)\\s*citationAuthoring.author." + label))?.[1];
+      expect(control("citationsComplete")).toContain("disabled");
+      expect(control("citationsComplete")).not.toContain("checked");
+      expect(control("answerComplete")).toContain(status === "complete" ? "checked" : "disabled");
+      const stale = render(state);
+      expect(stale).toContain("data-binding-stale");
+      expect(stale).toMatch(/<button[^>]*disabled[^>]*>citationAuthoring\.author\.save/);
+    },
+  );
   it("leaves identity unclear and blocks acceptance until the owner confirms the business", () => {
     withAnswer();
     const edit = authoringReducer(reviewedState(null), { type: "back" });

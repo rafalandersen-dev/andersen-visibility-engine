@@ -30,6 +30,7 @@ import {
   authoringIdentity,
   authoringReducer,
   canContinueOnHead,
+  captureLimits,
   draftFromRecord,
   emptyAccuracy,
   emptySupport,
@@ -214,8 +215,9 @@ export function CitationFindingAuthor({
     : undefined;
   // Null while the evidence read is pending/failed or the answer is gone: review is refused and a frozen payload
   // no longer matches (`bindingCurrent` false) — the capture instant is never invented.
-  const answerCapturedAt = answerRow?.input.capturedAt ?? null;
-  const bindingCurrent = reviewedBindingCurrent(view, answerCapturedAt);
+  const answer = answerRow?.input ?? null;
+  const limits = captureLimits(answer);
+  const bindingCurrent = reviewedBindingCurrent(view, answer);
   const fresh = {
     answers,
     sources,
@@ -322,7 +324,7 @@ export function CitationFindingAuthor({
     // Same readiness predicate as the Review button (which includes the live session), plus an explicit
     // live-session re-check so a retained handler can never dispatch Review under a retired session.
     if (!draft || busy || !nativeReady || !sessionCurrent()) return;
-    dispatch({ type: "review", ownerId, nowIso: new Date().toISOString(), answerCapturedAt });
+    dispatch({ type: "review", ownerId, nowIso: new Date().toISOString(), answer });
   }
   async function save() {
     // Exactly the FROZEN reviewed payload is sent (never rebuilt at click time); the token is the inspected head.
@@ -776,7 +778,8 @@ export function CitationFindingAuthor({
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={draft.answerComplete}
+                        checked={draft.answerComplete && limits.answerComplete}
+                        disabled={!limits.answerComplete}
                         onChange={(e) => upd({ answerComplete: e.target.checked })}
                       />
                       {t("citationAuthoring.author.answerComplete")}
@@ -784,7 +787,8 @@ export function CitationFindingAuthor({
                     <label className="flex items-center gap-2">
                       <input
                         type="checkbox"
-                        checked={draft.citationsComplete}
+                        checked={draft.citationsComplete && limits.citationsComplete}
+                        disabled={!limits.citationsComplete}
                         onChange={(e) => upd({ citationsComplete: e.target.checked })}
                       />
                       {t("citationAuthoring.author.citationsComplete")}
