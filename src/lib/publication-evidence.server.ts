@@ -48,6 +48,8 @@ export async function withPublicationEvidence<T>(args: {
   asset: ContentAsset;
   project: Project;
   paths: string[];
+  /** From a server-side scheduler claim only. The admission trigger checks it under lock. */
+  scheduledClaim?: { queueId: string; workspaceRevision: number };
   publish: () => Promise<T>;
   /** Server-derived initiator of this publication (candidate 20260928120000): the authenticated interactive
    * session, or the scheduler acting under the owner's authority. Recorded best-effort right after the
@@ -68,6 +70,20 @@ export async function withPublicationEvidence<T>(args: {
     id = crypto.randomUUID();
   let admitted: unknown;
   try {
+    const claim = args.scheduledClaim;
+    const dispatch =
+      claim === undefined
+        ? snapshot
+        : {
+            ...snapshot,
+            scheduledQueueId: z.string().uuid().parse(claim.queueId),
+            scheduledWorkspaceRevision: z
+              .number()
+              .int()
+              .min(0)
+              .max(Number.MAX_SAFE_INTEGER)
+              .parse(claim.workspaceRevision),
+          };
     admitted = await call(
       "begin_publication_evidence",
       {
@@ -76,14 +92,17 @@ export async function withPublicationEvidence<T>(args: {
         p_asset: args.asset.id,
         p_id: id,
         p_hash: snapshot.version.hash,
-        p_snapshot: snapshot,
+        p_snapshot: dispatch,
       },
       args.rpc,
     );
   } catch {
-    throw new PublishNotPossibleError(
+    const error = new PublishNotPossibleError(
       "Publication evidence could not be saved. No publication was started.",
     );
+    throw args.scheduledClaim !== undefined
+      ? Object.assign(error, { publicationHold: true })
+      : error;
   }
   if (admitted !== true)
     throw Object.assign(

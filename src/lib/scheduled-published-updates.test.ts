@@ -107,8 +107,13 @@ const seed = (asset: ContentAsset, project: Record<string, unknown> = {}) => {
   };
 };
 const stored = () => (h.store.data.content as ContentAsset[])[0];
-const fire = (queueId: string | undefined = QUEUE) =>
-  publishAssetServerSide(owner, "a", { queueId, projectId: "p" });
+const fire = (queueId: string | undefined = QUEUE, approvedUpdate = true) =>
+  publishAssetServerSide(owner, "a", {
+    queueId,
+    projectId: "p",
+    approvedVersionHash: HASH,
+    approvedUpdate,
+  });
 
 beforeEach(() => {
   vi.resetAllMocks();
@@ -145,7 +150,12 @@ describe("scheduled published update at fire time", () => {
     seed(armed());
     (h.store.data.projects as { id: string }[]).push({ id: "other" });
     await expect(
-      publishAssetServerSide(owner, "a", { queueId: QUEUE, projectId: "other" }),
+      publishAssetServerSide(owner, "a", {
+        queueId: QUEUE,
+        projectId: "other",
+        approvedVersionHash: HASH,
+        approvedUpdate: true,
+      }),
     ).rejects.toMatchObject({ permanent: true, message: expect.stringContaining("project") });
     await expect(
       recordScheduledPublishFailure(owner, "a", "Wrong project", true, false, "other"),
@@ -177,20 +187,26 @@ describe("scheduled published update at fire time", () => {
   it("does not send again for a replay of the spent queue row", async () => {
     seed(armed());
     await fire();
-    await fire();
+    await expect(fire()).rejects.toMatchObject({ publicationHold: true });
     expect(h.wp).toHaveBeenCalledOnce();
   });
 
   it("leaves a first-publication row for an article published manually before the slot a no-op", async () => {
     seed(live); // no update intent: the row was armed before the manual publish
-    await expect(fire()).resolves.toMatchObject({ liveUrl: live.liveUrl });
+    const before = structuredClone(h.store);
+    await expect(fire(QUEUE, false)).resolves.toEqual({ liveUrl: live.liveUrl, alreadyLive: true });
+    expect(h.store).toEqual(before);
     expect(h.wp).not.toHaveBeenCalled();
     expect(h.approved).not.toHaveBeenCalled();
   });
 
   it("ignores an intent that belongs to a different queue row", async () => {
     seed(armed());
-    await fire("00000000-0000-4000-8000-0000000000bb");
+    const before = structuredClone(h.store);
+    await expect(fire("00000000-0000-4000-8000-0000000000bb")).rejects.toMatchObject({
+      publicationHold: true,
+    });
+    expect(h.store).toEqual(before);
     expect(h.wp).not.toHaveBeenCalled();
   });
 
@@ -234,6 +250,19 @@ describe("scheduled published update at fire time", () => {
       await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
       expect(stored().scheduledPublishAt).toBe(live.scheduledPublishAt);
       expect(stored().scheduledPublishedUpdate?.queueId).toBe(QUEUE);
+      expect(h.wp).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["review", "mode", "checklist"])(
+    "retains the booked edit when a %s check blocks dispatch",
+    async (reason) => {
+      seed(armed(), reason === "mode" ? { publishMode: "draftOnly" } : {});
+      if (reason === "review") stored().status = "In Review";
+      if (reason === "checklist") h.blockers.mockReturnValue([{ label: "Resolve the link" }]);
+      const before = structuredClone(h.store);
+      await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+      expect(h.store).toEqual(before);
       expect(h.wp).not.toHaveBeenCalled();
     },
   );
@@ -392,7 +421,7 @@ describe("scheduled published update at fire time", () => {
       slug: "friskvard",
       externalId: "ext-1",
     });
-    await fire(); // replay of the spent row
+    await expect(fire()).rejects.toMatchObject({ publicationHold: true }); // replay of the spent row
     expect(h.liveSend).toHaveBeenCalledOnce();
   });
 

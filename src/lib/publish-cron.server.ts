@@ -29,6 +29,9 @@ interface ScheduledRow {
   user_id: string;
   project_id: string;
   asset_id: string;
+  approved_version_hash?: string | null;
+  approved_dispatch?: { isUpdate: boolean } | null;
+  claimed_at?: string | null;
   attempts: number;
   preflight_attempts?: number;
   preflight_started_at?: string | null;
@@ -41,6 +44,7 @@ function preflightRetryAt(attempt: number): string {
 export interface RunSummary {
   claimed: number;
   published: number;
+  alreadyLive: number;
   retrying: number;
   failed: number;
   reaped: number;
@@ -60,7 +64,15 @@ type AdminClient = {
   ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
   from: (table: string) => {
     update: (row: Record<string, unknown>) => {
-      eq: (col: string, val: string) => PromiseLike<{ error: { message: string } | null }>;
+      eq: (
+        col: string,
+        val: string,
+      ) => PromiseLike<{ error: { message: string } | null; data?: unknown }>;
+      match: (fields: Record<string, string>) => {
+        select: (
+          columns: string,
+        ) => PromiseLike<{ error: { message: string } | null; data: unknown }>;
+      };
     };
   };
 };
@@ -75,20 +87,25 @@ async function setRow(
   admin: AdminClient,
   id: string,
   patch: Record<string, unknown>,
+  claim?: ScheduledRow,
 ): Promise<boolean> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const { error } = await Promise.race([
-      admin
-        .from("scheduled_publishes")
-        .update({ ...patch, updated_at: new Date().toISOString() })
-        .eq("id", id),
+    // Never resurrect a stale reviewed/skipped claim after a reap or replacement.
+    if (claim && !claim.claimed_at) return false;
+    const update = admin
+      .from("scheduled_publishes")
+      .update({ ...patch, updated_at: new Date().toISOString() });
+    const { error, data } = await Promise.race([
+      claim
+        ? update.match({ id, status: "publishing", claimed_at: claim.claimed_at! }).select("id")
+        : update.eq("id", id),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("queue_recording_timeout")), 10_000);
       }),
     ]);
     if (error) throw new Error(error.message);
-    return true;
+    return !claim || (Array.isArray(data) && data.length === 1 && data[0]?.id === id);
   } catch {
     console.error("[publish-cron] queue outcome could not be recorded", { id });
     return false;
@@ -141,6 +158,7 @@ export async function runScheduledPublishes(
   const summary: RunSummary = {
     claimed: rows.length,
     published: 0,
+    alreadyLive: 0,
     retrying: 0,
     failed: 0,
     reaped,
@@ -154,7 +172,22 @@ export async function runScheduledPublishes(
           actor: { actorId: row.user_id, initiator: "scheduler" },
           projectId: row.project_id,
           queueId: row.id,
+          approvedVersionHash: row.approved_version_hash ?? null,
+          approvedUpdate: row.approved_dispatch?.isUpdate ?? null,
         });
+        if ("alreadyLive" in result) {
+          if (
+            await setRow(
+              admin,
+              row.id,
+              { status: "cancelled", retry_after: null, last_error: null },
+              row,
+            )
+          )
+            summary.alreadyLive++;
+          else summary.recordingFailed++;
+          return;
+        }
         const recorded = await setRow(admin, row.id, {
           status: "published",
           published_at: result.publishedAt,
@@ -187,10 +220,15 @@ export async function runScheduledPublishes(
           typeof e === "object" &&
           (e as { publicationHold?: unknown }).publicationHold === true
         ) {
-          const recorded = await setRow(admin, row.id, {
-            status: "review_required",
-            retry_after: null,
-          });
+          const recorded = await setRow(
+            admin,
+            row.id,
+            {
+              status: "review_required",
+              retry_after: null,
+            },
+            row,
+          );
           if (recorded) summary.failed += 1;
           else summary.recordingFailed += 1;
           return;

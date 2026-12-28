@@ -1,0 +1,551 @@
+/**
+ * Isolated regression proof. Real approval, scheduling, claim, evidence and dispatch code.
+ * The only connector is a spy. No account, external database, secrets or network are used.
+ */
+import { PGlite } from "@electric-sql/pglite";
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { publicationVersion } from "./publication-version";
+import { setPublicationApproval } from "./publication-approval.server";
+import { scheduleApprovedPublication } from "./schedule-approval.server";
+import { armSchedulerPublication } from "./scheduler-approval.server";
+import { publishAssetServerSide } from "./publish.server";
+import { runScheduledPublishes } from "./publish-cron.server";
+import type { ContentAsset, Project } from "./types";
+
+const h = vi.hoisted(() => ({
+  rpc: vi.fn(),
+  read: vi.fn(),
+  send: vi.fn(),
+  beforeAdmission: vi.fn(),
+  from: vi.fn(),
+}));
+vi.mock("@/integrations/supabase/client.server", () => ({
+  supabaseAdmin: { rpc: h.rpc, from: h.from },
+}));
+vi.mock("./workspace.server", () => ({
+  readWorkspaceRow: h.read,
+  mutateWorkspace: async (_id: string, fn: (ws: unknown) => { result: unknown }) =>
+    fn((await h.read()).data).result,
+}));
+vi.mock("./source-publication.server", () => ({ assertAssetSourcesCurrent: async () => {} }));
+vi.mock("./publish-secret.server", () => ({
+  resolveWordPressAppPassword: async () => "synthetic",
+}));
+vi.mock("./wordpress.functions", () => ({ publishWordPressLiveDirect: h.send }));
+vi.mock("./shopify.functions", () => ({}));
+vi.mock("./publish.functions", () => ({}));
+
+const owner = "10000000-0000-4000-8000-000000000001";
+const target = { ownerId: owner, projectId: "p", assetId: "a" };
+const publishAt = "2099-09-15T07:00:00Z";
+const sql = (name: string) => readFileSync("supabase/migrations/" + name + ".sql", "utf8");
+const stage = readFileSync("scripts/scheduled-version/stage.sql", "utf8");
+const rollback = readFileSync("scripts/scheduled-version/rollback.sql", "utf8");
+let db: PGlite;
+beforeAll(async () => {
+  db = new PGlite();
+  await db.exec(`
+    CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role;
+    CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY, deleted_at timestamptz, banned_until timestamptz);
+    CREATE TABLE workspace_meta(user_id uuid PRIMARY KEY, rev bigint DEFAULT 1);
+    CREATE TABLE workspace_entities(user_id uuid,collection text,entity_id text,data jsonb DEFAULT '{}'::jsonb,PRIMARY KEY(user_id,collection,entity_id));
+    CREATE TABLE ai_generation_usage_receipts(id uuid PRIMARY KEY,user_id uuid,native_attempt_id uuid);
+    CREATE TABLE ai_generation_results(receipt_id uuid PRIMARY KEY,user_id uuid,payload jsonb,discarded_at timestamptz);
+    CREATE TABLE project_team_members(owner_id uuid,project_id text,actor_id uuid,active boolean,expires_at timestamptz,revision bigint,role text);
+  `);
+  await db.query("INSERT INTO auth.users(id) VALUES($1)", [owner]);
+  await db.query("INSERT INTO workspace_meta(user_id) VALUES($1)", [owner]);
+  const queue = sql("20260719120000_scheduled_publishes");
+  await db.exec(
+    queue.slice(queue.indexOf("-- 1. The queue."), queue.indexOf("-- 3. Cron shared secret")),
+  );
+  for (const migration of [
+    "20260907190000_auto_scheduler_leases",
+    "20260909200000_project_knowledge",
+    "20260910150000_weekly_preparation",
+    "20260910170000_publication_approval",
+    "20260910180000_weekly_executor",
+    "20260910200000_publication_evidence",
+    "20260911060000_project_team_approval_policy",
+    "20260911105000_scheduled_publish_fairness",
+    "20261228160000_publication_send_holds",
+  ])
+    await db.exec(sql(migration));
+  await db.exec(stage);
+}, 30000);
+afterAll(async () => {
+  await db?.close();
+});
+beforeEach(async () => {
+  await db.exec(
+    "RESET ROLE; TRUNCATE workspace_entities,scheduled_publishes,auto_scheduler_leases CASCADE; UPDATE workspace_meta SET rev=1;",
+  );
+  h.beforeAdmission.mockReset();
+  h.read.mockImplementation(async () => {
+    const { rows } = await db.query<{ collection: string; data: unknown }>(
+      "SELECT collection,data FROM workspace_entities WHERE user_id=$1",
+      [owner],
+    );
+    const rev = (
+      await db.query<{ rev: number }>("SELECT rev::int FROM workspace_meta WHERE user_id=$1", [
+        owner,
+      ])
+    ).rows[0].rev;
+    return { rev, data: Object.fromEntries(rows.map((row) => [row.collection, [row.data]])) };
+  });
+  h.from.mockImplementation((table: string) => {
+    expect(table).toBe("scheduled_publishes");
+    return {
+      update: (patch: { status: string; retry_after: null }) => ({
+        match: (fields: { id: string; status: string; claimed_at: string }) => ({
+          select: async () => {
+            expect(fields.status).toBe("publishing");
+            const result = await db.query(
+              "UPDATE scheduled_publishes SET status=$1,retry_after=$2 WHERE id=$3 AND status=$4 AND claimed_at=$5 RETURNING id",
+              [patch.status, patch.retry_after, fields.id, fields.status, fields.claimed_at],
+            );
+            return { error: null, data: result.rows };
+          },
+        }),
+      }),
+    };
+  });
+  h.rpc.mockImplementation((name: string, args: Record<string, unknown>) => {
+    if (name === "reap_stale_scheduled_publishes") return { data: [], error: null };
+    if (name === "record_cron_heartbeat") return { data: true, error: null };
+    if (name === "claim_scheduled_publishes") {
+      return db
+        .query(
+          "SELECT c.*, c.claimed_at::text AS claimed_at FROM claim_scheduled_publishes($1,$2) c",
+          [args.batch_size, args.max_attempts],
+        )
+        .then((result) => ({ data: result.rows, error: null }));
+    }
+    const params = Object.keys(args);
+    if (!/^[a-z_]+$/.test(name) || !params.every((p) => /^p_[a-z_]+$/.test(p)))
+      throw Error("unexpected RPC");
+    const result = (async () => {
+      if (name === "begin_publication_evidence") await h.beforeAdmission();
+      return db.transaction(async (tx) => {
+        await tx.exec("SET LOCAL ROLE service_role");
+        const named = params.map((key, i) => key + "=>$" + (i + 1)).join(",");
+        return (await tx.query("SELECT " + name + "(" + named + ") AS data", Object.values(args)))
+          .rows[0];
+      });
+    })();
+    return Object.assign(result, { abortSignal: () => result });
+  });
+  h.send.mockReset().mockResolvedValue({
+    success: true,
+    postId: 77,
+    postType: "post",
+    liveUrl: "https://site.example/first",
+  });
+});
+
+async function prepare(
+  engine: "manual" | "monthly" | "weekly",
+  edit: "unchanged" | "changed" | "reapproved",
+  live = false,
+  manualReview = false,
+) {
+  const project = {
+    id: "p",
+    name: "Site",
+    publishMode: "manualLive",
+    connectorType: "wordpress",
+    websiteUrl: "https://site.example",
+    wordpress: {
+      siteUrl: "https://site.example",
+      username: "fixture",
+      applicationPasswordSet: true,
+      defaultPostType: "post",
+    },
+    autoScheduler: {
+      enabled: manualReview || engine !== "manual",
+      mode: engine === "manual" ? "approve_first" : "auto_publish",
+    },
+  } as Project;
+  const asset = {
+    id: "a",
+    projectId: "p",
+    slug: "first",
+    title: "First",
+    markdown: "Original text",
+    ...(live
+      ? {
+          livePublishStatus: "published",
+          liveUrl: "https://site.example/first",
+          wordpressPostId: 77,
+          publishPlatform: "wordpress",
+        }
+      : {}),
+    status: "Approved",
+    ...(engine !== "manual" ? { autoSchedulerPlannedAt: publishAt } : {}),
+  } as ContentAsset;
+  await db.query(
+    "INSERT INTO workspace_entities VALUES ($1,'projects','p',$2),($1,'content','a',$3)",
+    [owner, project, asset],
+  );
+  const v1 = await publicationVersion(asset, project);
+  if (engine === "manual") {
+    await setPublicationApproval(target, { expectedVersion: v1, approved: true });
+    const queued = await scheduleApprovedPublication(owner, "p", "a", publishAt);
+    expect(Boolean(queued.updateIntent)).toBe(live);
+  } else {
+    if (engine === "weekly")
+      await db.query("SELECT set_project_scheduler_control($1,'p',0,'weekly',$2)", [
+        owner,
+        { preparationWeekday: 5, preparationTime: "16:00", reviewLeadHours: 48 },
+      ]);
+    const token = (
+      await db.query<{ lease: string }>("SELECT claim_auto_scheduler_lease($1,'p',$2) AS lease", [
+        owner,
+        engine === "weekly" ? "week:2099-09-14" : "2099-09",
+      ])
+    ).rows[0].lease;
+    await armSchedulerPublication(owner, asset, project, [asset], token, publishAt);
+  }
+  const queued = (
+    await db.query<{ id: string }>("SELECT id FROM scheduled_publishes WHERE status='pending'")
+  ).rows[0];
+  const saved = {
+    ...asset,
+    scheduledPublishAt: publishAt,
+    scheduledPublishStatus: "pending" as const,
+    markdown: edit === "unchanged" ? asset.markdown : "Replacement text",
+  };
+  await db.query("UPDATE workspace_entities SET data=$1 WHERE collection='content'", [saved]);
+  await db.exec("UPDATE workspace_meta SET rev=rev+1");
+  const v2 = await publicationVersion(saved, project);
+  expect(v1.hash === v2.hash).toBe(edit === "unchanged");
+  if (edit === "reapproved")
+    await setPublicationApproval(target, { expectedVersion: v2, approved: true });
+  return { queued, v1, v2 };
+}
+
+type Claim = {
+  approved_dispatch: { isUpdate: boolean };
+  id: string;
+  approved_version_hash: string | null;
+  publish_at: Date;
+};
+async function claim(at = publishAt) {
+  // Advance PGlite’s JS clock only. The actual slot and all approval dates stay intact.
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at) + 60000);
+  try {
+    const { rows } = await db.query<Claim>(
+      "SELECT id,approved_version_hash,approved_dispatch,publish_at FROM claim_scheduled_publishes(1,3)",
+    );
+    expect(rows).toHaveLength(1);
+    expect(+rows[0].publish_at).toBe(Date.parse(at));
+    return rows[0];
+  } finally {
+    clock.mockRestore();
+  }
+}
+const fire = (row: Claim) =>
+  publishAssetServerSide(owner, "a", {
+    queueId: row.id,
+    projectId: "p",
+    approvedVersionHash: row.approved_version_hash,
+    approvedUpdate: row.approved_dispatch?.isUpdate ?? null,
+  });
+const receipt = async () =>
+  (
+    await db.query(
+      "SELECT snapshot->>'scheduledQueueId' AS id,version_hash,outcome FROM publication_evidence",
+    )
+  ).rows;
+const hold = { permanent: true, publicationHold: true };
+
+it.each(["manual", "monthly", "weekly"] as const)(
+  "preserves an unchanged %s slot and records its queue ID",
+  async (engine) => {
+    const { queued, v1 } = await prepare(engine, "unchanged");
+    const row = await claim();
+    expect(row).toMatchObject({ id: queued.id, approved_version_hash: v1.hash });
+    await fire(row);
+    expect(h.send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ contentMarkdown: "Original text" }),
+    );
+    expect(await receipt()).toEqual([
+      { id: queued.id, version_hash: v1.hash, outcome: "published" },
+    ]);
+  },
+);
+it("refuses a changed first send without new approval", async () => {
+  await prepare("manual", "changed");
+  await expect(fire(await claim())).rejects.toMatchObject(hold);
+  expect(h.send).not.toHaveBeenCalled();
+});
+it.each(["manual", "monthly", "weekly"] as const)(
+  "refuses a replacement approval from the original %s slot",
+  async (engine) => {
+    const { queued, v1, v2 } = await prepare(engine, "reapproved");
+    const row = await claim();
+    expect(row).toMatchObject({ id: queued.id, approved_version_hash: v1.hash });
+    await expect(fire(row)).rejects.toMatchObject(hold);
+    // Even a new grant's hash substituted into the application claim fails at SQL admission.
+    await expect(fire({ ...row, approved_version_hash: v2.hash })).rejects.toMatchObject(hold);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(await receipt()).toEqual([]);
+  },
+);
+it("the actual runner parks a changed grant for review without losing the booked slot or replacement text", async () => {
+  const { queued, v1 } = await prepare("manual", "reapproved");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(publishAt) + 60000);
+  try {
+    expect(await runScheduledPublishes(1)).toMatchObject({
+      claimed: 1,
+      failed: 1,
+      published: 0,
+      retrying: 0,
+      recordingFailed: 0,
+    });
+  } finally {
+    clock.mockRestore();
+  }
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await receipt()).toEqual([]);
+  const rows = (await db.query<{ publish_at: Date }>("SELECT * FROM scheduled_publishes")).rows;
+  expect(rows).toMatchObject([
+    { id: queued.id, status: "review_required", approved_version_hash: v1.hash },
+  ]);
+  expect(+rows[0].publish_at).toBe(Date.parse(publishAt));
+  expect((await h.read()).data.content[0]).toMatchObject({
+    scheduledPublishStatus: "review_required",
+    markdown: "Replacement text",
+  });
+});
+it.each(["body edit", "unrelated write"])(
+  "rechecks the dispatch revision under lock after a %s",
+  async (change) => {
+    await prepare("manual", "unchanged");
+    const row = await claim();
+    h.beforeAdmission.mockImplementationOnce(async () => {
+      await db.transaction(async (tx) => {
+        await tx.exec("UPDATE workspace_meta SET rev=rev+1");
+        if (change === "body edit")
+          await tx.exec(
+            "UPDATE workspace_entities SET data=data||jsonb_build_object('markdown','New body') WHERE collection='content'",
+          );
+      });
+    });
+    await expect(fire(row)).rejects.toMatchObject(hold);
+    expect(h.beforeAdmission).toHaveBeenCalledOnce();
+    expect(h.send).not.toHaveBeenCalled();
+    expect(await receipt()).toEqual([]);
+    expect((await db.query("SELECT approved FROM publication_approvals")).rows).toEqual([
+      { approved: true },
+    ]);
+    expect((await db.query("SELECT * FROM publication_send_holds")).rows).toEqual([]);
+  },
+);
+it("keeps a booked live update for review if the separate mirror write is lost", async () => {
+  await prepare("manual", "unchanged", true);
+  const row = await claim();
+  expect(row.approved_dispatch.isUpdate).toBe(true);
+  await expect(fire(row)).rejects.toMatchObject(hold);
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await receipt()).toEqual([]);
+});
+it("rejects a changed live status at admission even with a matching client mirror", async () => {
+  await prepare("manual", "unchanged", true);
+  const later = "2099-09-16T08:00:00Z";
+  const booking = await scheduleApprovedPublication(owner, "p", "a", later);
+  await db.query("UPDATE workspace_entities SET data=data||$1::jsonb WHERE collection='content'", [
+    { livePublishStatus: "failed", scheduledPublishedUpdate: booking.updateIntent },
+  ]);
+  await db.exec("UPDATE workspace_meta SET rev=rev+1");
+  await expect(fire(await claim(later))).rejects.toMatchObject(hold);
+  expect(h.beforeAdmission).toHaveBeenCalledOnce();
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await receipt()).toEqual([]);
+});
+it("accepts a trusted existing live update with an exact matching mirror", async () => {
+  await prepare("manual", "unchanged", true);
+  const later = "2099-09-16T08:00:00Z";
+  const booking = await scheduleApprovedPublication(owner, "p", "a", later);
+  await db.query("UPDATE workspace_entities SET data=data||$1::jsonb WHERE collection='content'", [
+    { scheduledPublishAt: later, scheduledPublishedUpdate: booking.updateIntent },
+  ]);
+  await db.exec("UPDATE workspace_meta SET rev=rev+1");
+  await fire(await claim(later));
+  expect(h.send).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ postId: 77 }));
+});
+it("does not treat a repeated approval of the same version as an edit", async () => {
+  const { v1 } = await prepare("manual", "unchanged");
+  await setPublicationApproval(target, { expectedVersion: v1, approved: true });
+  await fire(await claim());
+  expect(h.send).toHaveBeenCalledOnce();
+});
+it("admits a deliberate reschedule under a new ID and approval", async () => {
+  const { queued, v1, v2 } = await prepare("manual", "reapproved");
+  const later = "2099-09-16T08:00:00Z";
+  const fresh = await scheduleApprovedPublication(owner, "p", "a", later);
+  expect(fresh.id).not.toBe(queued.id);
+  expect(
+    (
+      await db.query(
+        "SELECT id,status,approved_version_hash FROM scheduled_publishes ORDER BY publish_at",
+      )
+    ).rows,
+  ).toEqual([
+    { id: queued.id, status: "cancelled", approved_version_hash: v1.hash },
+    { id: fresh.id, status: "pending", approved_version_hash: v2.hash },
+  ]);
+  const row = await claim(later);
+  await expect(fire({ ...row, id: queued.id })).rejects.toMatchObject(hold);
+  expect(await receipt()).toEqual([]);
+  await fire(row);
+  expect(h.send).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ contentMarkdown: "Replacement text" }),
+  );
+  expect(await receipt()).toEqual([{ id: fresh.id, version_hash: v2.hash, outcome: "published" }]);
+});
+it("never guesses missing bindings, and the same row can survive a proven retry", async () => {
+  const { queued, v1 } = await prepare("manual", "unchanged");
+  const row = await claim();
+  await expect(fire({ ...row, approved_version_hash: null })).rejects.toMatchObject(hold);
+  await expect(fire({ ...row, approved_version_hash: "invalid" })).rejects.toMatchObject(hold);
+  await expect(fire({ ...row, id: crypto.randomUUID() })).rejects.toMatchObject(hold);
+  await expect(fire({ ...row, id: "invalid" })).rejects.toMatchObject(hold);
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await receipt()).toEqual([]);
+  await db.exec("UPDATE scheduled_publishes SET status='pending' WHERE status='publishing'");
+  const retry = await claim();
+  expect(retry).toMatchObject({ id: queued.id, approved_version_hash: v1.hash });
+  await fire(retry);
+  expect(h.send).toHaveBeenCalledOnce();
+});
+it("protects the row identity, original slot and digest, and rolls back an aborted replacement", async () => {
+  const { queued, v1 } = await prepare("manual", "unchanged");
+  for (const change of [
+    "id=gen_random_uuid()",
+    "user_id=gen_random_uuid()",
+    "project_id='other'",
+    "asset_id='other'",
+    "publish_at=now()",
+    "approved_version_hash=NULL",
+    "approved_dispatch=NULL",
+  ]) {
+    await expect(db.exec("UPDATE scheduled_publishes SET " + change)).rejects.toThrow(
+      "scheduled_version_immutable",
+    );
+  }
+  await expect(
+    db.transaction(async (tx) => {
+      await tx.query(
+        "SELECT schedule_approved_publication($1,'p','a',2,$2,'2099-09-16T08:00:00Z')",
+        [owner, v1.hash],
+      );
+      throw Error("rollback test");
+    }),
+  ).rejects.toThrow("rollback test");
+  expect(
+    (await db.query("SELECT id,status,approved_version_hash FROM scheduled_publishes")).rows,
+  ).toEqual([{ id: queued.id, status: "pending", approved_version_hash: v1.hash }]);
+});
+async function refusesWhileActive(script: string) {
+  await expect(db.exec(script)).rejects.toThrow("scheduled_version_drain_active_queue");
+  await db.exec("ROLLBACK");
+}
+it("refuses rollback while pending or in flight, then keeps terminal rows and immutable evidence", async () => {
+  const { queued, v1 } = await prepare("manual", "unchanged");
+  await refusesWhileActive(rollback);
+  const row = await claim();
+  await refusesWhileActive(rollback);
+  await fire(row);
+  await db.exec("UPDATE scheduled_publishes SET status='published'");
+  await db.exec(rollback);
+  expect(await receipt()).toEqual([{ id: queued.id, version_hash: v1.hash, outcome: "published" }]);
+  expect((await db.query("SELECT id,status FROM scheduled_publishes")).rows).toEqual([
+    { id: queued.id, status: "published" },
+  ]);
+  await db.exec(stage);
+});
+it("preserves existing manual bookings, refuses activation during claims and never backfills old holds", async () => {
+  await db.exec(rollback);
+  const { queued } = await prepare("manual", "unchanged");
+  await refusesWhileActive(stage);
+  expect((await db.query("SELECT id,status FROM scheduled_publishes")).rows).toEqual([
+    { id: queued.id, status: "pending" },
+  ]);
+  await db.exec("UPDATE scheduled_publishes SET status='publishing'");
+  await refusesWhileActive(stage);
+  await db.exec("UPDATE scheduled_publishes SET status='review_required'");
+  await db.exec(stage);
+  expect(
+    (await db.query("SELECT id,status,approved_version_hash FROM scheduled_publishes")).rows,
+  ).toEqual([{ id: queued.id, status: "review_required", approved_version_hash: null }]);
+  const fresh = await scheduleApprovedPublication(owner, "p", "a", publishAt);
+  expect(fresh.id).not.toBe(queued.id);
+  await fire(await claim());
+  expect(h.send).toHaveBeenCalledOnce();
+});
+
+// Exercise both isolated SQL layers through the same scheduler, immutable
+// evidence helper and fake connector. Do not copy mode from an asset mirror.
+it.each([
+  ["manual", "manual", false],
+  ["manual", "review", false],
+  ["monthly", "autopilot", false],
+  ["weekly", "autopilot", false],
+  ["monthly", "autopilot", true],
+  ["weekly", "autopilot", true],
+] as const)(
+  "books through %s in %s with temporary withdrawal %s",
+  async (engine, savedPreparation, withdraw) => {
+    const origin = (name: string) =>
+      readFileSync("scripts/scheduled-origin/" + name + ".sql", "utf8");
+    await db.exec("TRUNCATE project_scheduler_control CASCADE");
+    await db.exec(origin("stage"));
+    try {
+      const { queued } = await prepare(engine, "unchanged", false, savedPreparation === "review");
+      // Current mode and original admission are separate facts. Retain the
+      // withdrawal even if the owner turns automation on again before dispatch.
+      if (withdraw || engine === "manual") {
+        await db.exec(`UPDATE workspace_entities SET data=jsonb_set(data,'{autoScheduler}', '{"enabled":true,"mode":"approve_first"}') WHERE collection='projects';
+     UPDATE workspace_entities SET data=jsonb_set(data,'{autoScheduler}', '{"enabled":true,"mode":"auto_publish"}') WHERE collection='projects';
+     UPDATE workspace_meta SET rev=rev+2`);
+      }
+      const row = await claim();
+      if (withdraw) {
+        await expect(fire(row)).rejects.toMatchObject(hold);
+        expect(h.send).not.toHaveBeenCalled();
+        expect(await receipt()).toEqual([]);
+        expect(
+          (await db.query("SELECT count(*)::int AS n FROM publication_send_holds")).rows,
+        ).toEqual([{ n: 0 }]);
+      } else {
+        await fire(row);
+        expect(h.send).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ contentMarkdown: "Original text" }),
+        );
+        expect(
+          (
+            await db.query(
+              "SELECT snapshot->'scheduledOrigin' AS facts,snapshot->>'scheduledQueueId' AS id,outcome FROM publication_evidence",
+            )
+          ).rows,
+        ).toEqual([
+          {
+            id: queued.id,
+            outcome: "published",
+            facts: {
+              admission:
+                engine === "manual" ? "schedule_approved_publication" : "arm_scheduler_publication",
+              savedPreparation,
+            },
+          },
+        ]);
+      }
+    } finally {
+      // Discard test bookings only. A real queue must drain before rollback.
+      await db.exec("TRUNCATE scheduled_publishes CASCADE");
+      await db.exec(origin("rollback"));
+    }
+  },
+);
