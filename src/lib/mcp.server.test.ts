@@ -43,6 +43,7 @@ import {
   buildMcpAuditEvent,
   resolveUser,
   type McpHooks,
+  type McpGrant,
 } from "./mcp.server";
 import { WorkspaceConflictError } from "./workspace.server";
 import {
@@ -236,6 +237,257 @@ describe("handleMcpMessage", () => {
     const projects = JSON.parse(r.result.content[0].text) as { id: string; businessName: string }[];
     expect(projects).toHaveLength(1);
     expect(projects[0].id).toBe("p1");
+  });
+});
+
+describe("project-bound MCP grants", () => {
+  const grant: McpGrant = {
+    userId: "owner",
+    clientId: "client",
+    projectId: "P_1",
+    projectGrantId: "11111111-1111-4111-8111-111111111111",
+    scopes: [...Object.values(TOOL_SCOPES), "milo.content.publish"],
+    writeEnabled: true,
+  };
+  let readProjectGrant: McpHooks["readProjectGrant"];
+  const call = (name: string, args: Record<string, unknown> = {}, caller = grant) =>
+    handleMcpMessage(
+      caller,
+      { id: 1, method: "tools/call", params: { name, arguments: args } },
+      { readProjectGrant },
+    );
+  const denied = { error: { code: -32002 } };
+  const data = (id: string) => ({
+    id,
+    businessName: id,
+    gscLite: { imports: [{ selectedSiteUrl: id, rows: [] }] },
+  });
+  const projects = [data("other"), data("P_1")];
+  function workspace(available = projects) {
+    const collections = [
+      "services",
+      "opportunities",
+      "audits",
+      "authorityOpportunities",
+      "content",
+    ];
+    const entities = [
+      ...available.map((project) => ({ collection: "projects", data: project })),
+      ...collections.flatMap((collection) =>
+        ["other", "P_1"].map((projectId) => ({
+          collection,
+          data: {
+            projectId,
+            id: projectId + "-item",
+            name: projectId,
+            title: projectId,
+            summary: projectId,
+            findings: [],
+            markdown: projectId + "-body",
+          },
+        })),
+      ),
+    ];
+    const read = vi.fn(async () => ({
+      data: { meta: { rev: 1, active_project_id: "other" }, entities },
+      error: null,
+    }));
+    h.rpc = read;
+    const scoped = vi.fn(async () => ({
+      projects: available,
+      ...Object.fromEntries(
+        collections.map((key) => [
+          key,
+          entities.filter((row) => row.collection === key).map((row) => row.data),
+        ]),
+      ),
+    }));
+    readProjectGrant = scoped as unknown as McpHooks["readProjectGrant"];
+    return scoped;
+  }
+
+  it("limits every read to the exact project, even without project arguments or with another active project", async () => {
+    const read = workspace();
+    const expected = {
+      list_projects: [{ id: "P_1" }],
+      get_project_brief: { id: "P_1", services: [{ name: "P_1" }] },
+      get_project_readiness: { projectId: "P_1", catalog: { total: 1 } },
+      list_opportunities: [{ id: "P_1-item" }],
+      list_content: [{ id: "P_1-item" }],
+      get_content: { markdown: "P_1-body" },
+      get_latest_audit: { summary: "P_1" },
+      get_gsc_summary: { property: "P_1" },
+      list_authority_opportunities: [{ id: "P_1-item" }],
+    };
+    expect(Object.keys(expected).sort()).toEqual(mcpToolNames().sort());
+    for (const [name, shape] of Object.entries(expected)) {
+      const args = name === "get_content" ? { contentId: "P_1-item" } : {};
+      const response = (await call(name, args)) as { result: { content: { text: string }[] } };
+      expect(JSON.parse(response.result.content[0].text)).toMatchObject(shape);
+    }
+    expect(read).toHaveBeenCalledTimes(9);
+    for (const [index, tool] of Object.keys(expected).entries()) {
+      expect(read).toHaveBeenNthCalledWith(index + 1, {
+        ownerId: "owner",
+        clientId: "client",
+        projectId: "P_1",
+        grantId: grant.projectGrantId,
+        scope: TOOL_SCOPES[tool],
+        tool,
+      });
+    }
+    expect(h.rpc).not.toHaveBeenCalled();
+    for (const contentId of ["other-item", "missing", "", null]) {
+      expect(await call("get_content", { contentId })).toMatchObject(denied);
+    }
+    expect(JSON.stringify(await call("list_projects", { projectId: "P_1" }))).toContain("P_1");
+  });
+
+  it("never substitutes a project for explicit mismatches, including list and content-by-id calls", async () => {
+    const read = workspace();
+    for (const name of mcpToolNames()) {
+      for (const projectId of ["other", "p_1", "", null, 0, ["P_1"]]) {
+        expect(await call(name, { projectId, contentId: "P_1-item" })).toMatchObject(denied);
+      }
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed bindings before reading, and missing or duplicate projects even with surviving content", async () => {
+    const read = workspace();
+    for (const projectId of ["", " ", "P_1 ", "../P_1", "x".repeat(65), 42 as unknown as string]) {
+      const caller = { ...grant, projectId };
+      expect(await call("list_projects", {}, caller)).toMatchObject(denied);
+      expect(await handleMcpMessage(caller, { id: 1, method: "tools/list" })).toMatchObject(denied);
+    }
+    expect(read).not.toHaveBeenCalled();
+    for (const available of [[], [data("other")], [...projects, data("P_1")]]) {
+      workspace(available);
+      expect(await call("list_projects")).toMatchObject(denied);
+      expect(await call("get_content", { contentId: "P_1-item" })).toMatchObject(denied);
+    }
+  });
+
+  it("a binding requires explicit read scopes and well-formed arguments before any workspace read", async () => {
+    const read = workspace();
+    for (const scopes of [
+      null,
+      undefined,
+      [],
+      "milo.projects.read",
+      ["milo.content.write"],
+      ["offline_access"],
+      ["milo.projects.read", null],
+    ]) {
+      const caller = { ...grant, scopes } as McpGrant;
+      expect(await call("list_projects", {}, caller)).toMatchObject(denied);
+      expect(await handleMcpMessage(caller, { id: 1, method: "tools/list" })).toMatchObject(denied);
+    }
+    for (const args of [null, "P_1", [], 1]) {
+      expect(await call("list_projects", args as unknown as Record<string, unknown>)).toMatchObject(
+        denied,
+      );
+    }
+    for (const contentId of [undefined, null, [], {}, 1, "", " "]) {
+      expect(await call("get_content", { contentId })).toMatchObject(denied);
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("missing or malformed workspace data cannot release a content-by-id read", async () => {
+    const asset = { id: "same", projectId: "P_1", markdown: "private" };
+    h.rpc = (fn) =>
+      Promise.resolve({ data: fn === "read_workspace_bundle" ? null : true, error: null });
+    for (const doc of [
+      ...[null, undefined, {}, [null], [{ id: ["P_1"] }]].map((projects) => ({
+        projects,
+        content: [asset],
+      })),
+      ...[
+        null,
+        undefined,
+        {},
+        [null],
+        [[asset]],
+        [asset, asset],
+        [{ ...asset, projectId: null }],
+        [{ ...asset, projectId: "other" }],
+      ].map((content) => ({ projects, content })),
+    ]) {
+      readProjectGrant = (async () => ({
+        services: [],
+        opportunities: [],
+        audits: [],
+        authorityOpportunities: [],
+        ...doc,
+      })) as unknown as McpHooks["readProjectGrant"];
+      expect(await call("get_content", { contentId: "same" })).toMatchObject(denied);
+    }
+  });
+
+  it("intersects grant scopes with reads and bars all elevated tools despite enabled flags", async () => {
+    const read = workspace();
+    const tools = async (caller: McpGrant) => {
+      const response = (await handleMcpMessage(caller, { id: 1, method: "tools/list" })) as {
+        result: { tools: { name: string }[] };
+      };
+      return response.result.tools.map((tool) => tool.name);
+    };
+    expect(await tools(grant)).toEqual(mcpToolNames());
+    const limited = { ...grant, scopes: ["milo.content.read"] };
+    expect(await tools(limited)).toEqual(["list_opportunities", "list_content", "get_content"]);
+    expect(await call("list_projects", {}, limited)).toMatchObject(denied);
+    for (const name of [
+      ...WRITE_TOOL_NAMES,
+      ...CONTENT_WRITE_TOOL_NAMES,
+      ...PENDING_TOOL_NAMES,
+      "add_content_image",
+      "publish_content",
+    ]) {
+      expect(await call(name, { projectId: "P_1" })).toMatchObject({ error: { code: -32602 } });
+    }
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("never falls back to the full workspace if a project grant is unavailable, expired or revoked", async () => {
+    const read = workspace();
+    const msg = { id: 1, method: "tools/call", params: { name: "list_projects", arguments: {} } };
+    expect(await handleMcpMessage(grant, msg)).toMatchObject(denied);
+    for (const patch of [
+      { clientId: undefined },
+      { userId: "" },
+      { projectId: undefined },
+      { projectId: null },
+      { projectGrantId: null },
+      { projectGrantId: "bad-id" },
+    ]) {
+      expect(await call("list_projects", {}, { ...grant, ...patch })).toMatchObject(denied);
+    }
+    expect(read).not.toHaveBeenCalled();
+    const once = readProjectGrant!;
+    let active = true;
+    readProjectGrant = async (req) => (active ? once(req) : null);
+    expect(JSON.stringify(await call("list_projects"))).toContain("P_1");
+    active = false;
+    expect(await call("list_projects")).toMatchObject(denied);
+    readProjectGrant = async () => {
+      throw Error("synthetic backend outage");
+    };
+    const unavailable = await call("list_projects");
+    expect(unavailable).toMatchObject(denied);
+    expect(JSON.stringify(unavailable)).not.toContain("backend outage");
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+
+  it("preserves existing unrestricted project selection and write gates for absent or null bindings", async () => {
+    workspace();
+    for (const projectId of [undefined, null]) {
+      const caller = { ...grant, projectId, projectGrantId: undefined };
+      expect(JSON.stringify(await call("list_projects", {}, caller))).toContain("other");
+      expect(
+        JSON.stringify(await handleMcpMessage(caller, { id: 1, method: "tools/list" })),
+      ).toContain("create_content_draft");
+    }
   });
 });
 
