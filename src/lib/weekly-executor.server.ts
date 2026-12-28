@@ -46,7 +46,10 @@ import {
 import { attachBestHook } from "./auto-scheduler.server";
 import { assertPublicationApproved } from "./publication-approval.server";
 import { buildActiveInternalPaths } from "./publish-targets";
-import { armSchedulerPublication } from "./scheduler-approval.server";
+import {
+  armSchedulerPublication,
+  writeSchedulerPublicationMirror,
+} from "./scheduler-approval.server";
 import type { ContentAsset, Opportunity, Project, ServiceItem } from "./types";
 
 class WeeklyOperationTimeoutError extends Error {
@@ -382,7 +385,7 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
             ),
           ),
         );
-        await bounded(
+        const queueId = await bounded(
           armSchedulerPublication(
             scope.ownerId,
             asset,
@@ -392,10 +395,15 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
             completed.publishAt,
           ),
         );
-        const { writeScheduleMirror } = await import("./publish.server");
-        await bounded(writeScheduleMirror(scope.ownerId, asset.id, completed.publishAt)).catch(
-          () => undefined,
-        );
+        await bounded(
+          writeSchedulerPublicationMirror(
+            scope.ownerId,
+            scope.projectId,
+            asset,
+            completed.publishAt,
+            queueId,
+          ),
+        ).catch(() => undefined);
         action = "queued";
         return await report();
       } catch (error) {

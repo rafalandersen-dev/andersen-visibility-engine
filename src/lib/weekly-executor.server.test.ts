@@ -36,8 +36,11 @@ vi.mock("./weekly-test-window.server", async (importOriginal) => ({
   readWeeklyTestWindow: h.testWindow,
 }));
 vi.mock("./ai-usage.server", () => ({ assertImageGenerationAllowed: h.imageAllowed }));
-vi.mock("./publish.server", () => ({ writeScheduleMirror: h.mirror }));
-vi.mock("./workspace.server", () => ({ readWorkspaceRow: h.read, updateWorkspaceRow: h.update }));
+vi.mock("./workspace.server", () => ({
+  readWorkspaceRow: h.read,
+  updateWorkspaceRow: h.update,
+  mutateWorkspace: h.mirror,
+}));
 vi.mock("./weekly-preparation.server", () => ({
   readWeeklyPreparation: h.readiness,
   readSchedulerControl: h.control,
@@ -67,13 +70,17 @@ vi.mock("./auto-scheduler-lease.server", () => ({
 vi.mock("./image-preview.server", () => ({
   readArticleImagePreview: async () => "private-preview",
 }));
-vi.mock("./scheduler-approval.server", () => ({ armSchedulerPublication: h.arm }));
+vi.mock("./scheduler-approval.server", async (original) => ({
+  ...(await original<typeof import("./scheduler-approval.server")>()),
+  armSchedulerPublication: h.arm,
+}));
 vi.mock("./publication-approval.server", () => ({ assertPublicationApproved: h.approved }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: { rpc: h.rpc, from: h.from },
 }));
 import { runWeeklyProject } from "./weekly-executor.server";
 const scope = { ownerId: "00000000-0000-4000-8000-000000000001", projectId: "p" };
+const queueId = "00000000-0000-4000-8000-000000000456";
 const now = new Date("2026-09-11T16:00:00Z");
 const prep = { preparationWeekday: 5, preparationTime: "16:00", reviewLeadHours: 48 };
 const control = { revision: 1, engine: "weekly", preparation: prep };
@@ -142,6 +149,10 @@ beforeEach(() => {
     ),
   };
   h.read.mockImplementation(async () => ({ data: structuredClone(workspace), rev }));
+  h.mirror.mockImplementation(async (_user, change) => {
+    workspace = change(structuredClone(workspace)).data;
+    return { result: null, rev: ++rev };
+  });
   h.update.mockImplementation(async (_user, next, expected) => {
     if (expected !== rev) return null;
     workspace = structuredClone(next);
@@ -293,10 +304,18 @@ describe("weekly executor integrated orchestration without live providers", () =
           publishAt: asset.autoSchedulerPlannedAt!,
           status: "pending",
         });
+        return queueId;
       });
       if (mirrorFails) h.mirror.mockRejectedValueOnce(new Error("workspace_unavailable"));
       expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "queued" });
-      expect(h.mirror).toHaveBeenCalledWith(scope.ownerId, asset.id, asset.autoSchedulerPlannedAt);
+      expect(h.mirror).toHaveBeenCalledExactlyOnceWith(scope.ownerId, expect.any(Function));
+      if (mirrorFails) expect(workspace.content[0].scheduledPublishQueueId).toBeUndefined();
+      else
+        expect(workspace.content[0]).toMatchObject({
+          scheduledPublishQueueId: queueId,
+          scheduledPublishAt: asset.autoSchedulerPlannedAt,
+          scheduledPublishStatus: "pending",
+        });
       expect(h.arm.mock.invocationCallOrder[0]).toBeLessThan(h.mirror.mock.invocationCallOrder[0]);
       expect(queue).toHaveLength(1);
       expect(h.generate).toHaveBeenCalledTimes(1);
@@ -1085,6 +1104,7 @@ describe("compact idle/queued planning read", () => {
         publishAt: asset.autoSchedulerPlannedAt!,
         status: "pending",
       });
+      return queueId;
     });
     h.read.mockClear();
     h.from.mockImplementation(() => compactBuilder(compactRows()));

@@ -164,11 +164,15 @@ export const scheduleContentPublishFn = createServerFn({ method: "POST" })
       data.assetId,
       when.toISOString(),
     );
-    // Mirror onto the asset so the editor can render "Goes live ..." without a
-    // round-trip. Declared on ContentAsset but, until now, written by nobody —
-    // every scheduling UI would have rendered blank.
+    // Use the confirmed queue row, including when a new booking reused the time.
     const { writeScheduleMirror } = await import("./publish.server");
-    await writeScheduleMirror(userId, data.assetId, when.toISOString(), inserted.updateIntent);
+    await writeScheduleMirror(
+      userId,
+      inserted.asset_id,
+      new Date(inserted.publish_at).toISOString(),
+      inserted.updateIntent,
+      inserted.id,
+    );
 
     console.info("[schedule.functions] scheduled", { projectId, publishAt: when.toISOString() });
     return toScheduledPublish(inserted as unknown as Row);
