@@ -729,6 +729,41 @@ export interface PreparedChange {
   recurringEstimateNote: string;
 }
 
+/** A preview computes the current amount without updating the subscription.
+ * Use the same items and proration date at preparation and confirmation. */
+async function currentProration(
+  ctx: CommercialContext,
+  selection: ChangeTarget["selection"],
+  prorationDate: number,
+) {
+  const preview = selectionItemForm(selection, "subscription_details");
+  preview.set("subscription", ctx.subscriptionId);
+  preview.set("customer", ctx.customerId);
+  preview.set("subscription_details[proration_behavior]", "always_invoice");
+  preview.set("subscription_details[proration_date]", String(prorationDate));
+  let raw: Json;
+  try {
+    raw = await stripeProviderCall(
+      "invoices/create_preview",
+      { mode: ctx.mode, method: "POST", body: preview },
+      ctx.config,
+      ctx.fetchImpl,
+    );
+  } catch {
+    return { ok: false, reason: "preview_unavailable" } as const;
+  }
+  const read = readProrationPreview({
+    raw,
+    mode: ctx.mode,
+    customerId: ctx.customerId,
+    subscriptionId: ctx.subscriptionId,
+    currency: ctx.state.currency,
+    prorationDate,
+  });
+  if (!read.ok) return { ok: false, reason: `preview_${read.reason}` } as const;
+  return read;
+}
+
 /**
  * Prepare a plan or seat change: resolve everything on the server, have the
  * PROVIDER calculate the proration, and persist a bound, short-lived,
@@ -806,31 +841,8 @@ export async function prepareSubscriptionChange(
     // semantics. `readProrationPreview` holds any preview that mixes renewal
     // lines into the figure, because no documented field separates "charged
     // now" from "charged at renewal" inside one `amount_due`.
-    const preview = selectionItemForm(target.selection, "subscription_details");
-    preview.set("subscription", ctx.state.subscriptionId);
-    preview.set("customer", ctx.customerId);
-    preview.set("subscription_details[proration_behavior]", "always_invoice");
-    preview.set("subscription_details[proration_date]", String(prorationDate));
-    let raw: Json;
-    try {
-      raw = await stripeProviderCall(
-        "invoices/create_preview",
-        { mode: ctx.mode, method: "POST", body: preview },
-        ctx.config,
-        ctx.fetchImpl,
-      );
-    } catch {
-      return { ok: false, reason: "preview_unavailable" };
-    }
-    const read = readProrationPreview({
-      raw,
-      mode: ctx.mode,
-      customerId: ctx.customerId,
-      subscriptionId: ctx.state.subscriptionId,
-      currency: ctx.state.currency,
-      prorationDate,
-    });
-    if (!read.ok) return { ok: false, reason: `preview_${read.reason}` };
+    const read = await currentProration(ctx, target.selection, prorationDate);
+    if (!read.ok) return read;
     amountDueMinor = read.value.amountDueMinor;
   }
   // A reduction takes effect at the paid period end with NO refund of unused
@@ -1266,6 +1278,7 @@ interface QuoteTerms {
   selectionFingerprint: string;
   effectiveAt: string | null;
   consumedBy: string | null;
+  expiresAt: number;
 }
 
 const appliedIncrease = (terms: QuoteTerms): ConfirmedChange => ({
@@ -1622,6 +1635,7 @@ export async function confirmSubscriptionChange(
     selectionFingerprint: str(quote.selection_fingerprint),
     effectiveAt: str(quote.effective_at) || null,
     consumedBy: str(quote.consumed_by) || null,
+    expiresAt: Date.parse(str(quote.expires_at)),
   };
   if (terms.direction !== "increase" && terms.direction !== "decrease")
     return { ok: false, reason: "quote_unreadable" };
@@ -1658,8 +1672,8 @@ export async function confirmSubscriptionChange(
   if (original === "uncertain") return { ok: false, reason: "operation_uncertain" };
 
   let target: ChangeTarget;
-  /** The FRESH-intent context, built lazily: only a first attempt or a resumed
-   * `prepared` operation needs today's catalogue and market. */
+  /** Fresh pricing for a prepared operation. A retry that could perform the
+   * first provider write checks the same terms in retryStillApproved. */
   let full: CommercialContext | null = null;
   const freshContext = async (): Promise<{ ok: true; ctx: CommercialContext } | Held> => {
     if (full) return { ok: true, ctx: full };
@@ -1785,6 +1799,19 @@ export async function confirmSubscriptionChange(
     if (revalidated.target.selectionDetail !== target.selectionDetail)
       return close("refused", "quote_selection_changed");
 
+    // Consumption can commit before the worker advances to dispatching. SQL
+    // accepts a second consume from the same operation without checking the
+    // current subscription. Identical target items can now describe a different
+    // charge, or even an increase in place of a reduction.
+    const stateFingerprint = digest(itemStateFingerprintInput(built.ctx.state));
+    if (
+      stateFingerprint !== terms.stateFingerprint ||
+      revalidated.target.direction !== terms.direction ||
+      built.ctx.currency !== terms.currency ||
+      (built.ctx.state.planId === terms.planId ? "seat_change" : "plan_change") !== quoteKind
+    )
+      return close("refused", "quote_refused");
+
     // The retention deadline is checked BEFORE the quote is consumed, so an
     // attempt that can no longer be dispatched does not spend the quote. A
     // `prepared` operation has provably never dispatched anything — the advance
@@ -1801,7 +1828,6 @@ export async function confirmSubscriptionChange(
     // A quote THIS operation already consumed is not consumed again: an attempt
     // that spent it and then lost its acknowledgment before advancing must
     // still be able to dispatch.
-    const stateFingerprint = digest(itemStateFingerprintInput(built.ctx.state));
     if ((terms.consumedBy ?? "").toLowerCase() !== input.operationId.toLowerCase()) {
       try {
         await call("stripe_commercial_consume_quote", {
@@ -1850,6 +1876,23 @@ export async function confirmSubscriptionChange(
       }
     }
 
+    // A consumed quote can survive a worker interruption. Neither the
+    // consumption nor unchanged items prove a discount, tax or balance has
+    // stayed the same. Re-price before the first possible subscription write.
+    if (!(ctx.clock() < terms.expiresAt)) return close("refused", "quote_refused");
+    if (terms.direction === "increase") {
+      const preview = await currentProration(built.ctx, target.selection, terms.prorationDate);
+      if (
+        !preview.ok ||
+        preview.value.amountDueMinor !== terms.amountDue ||
+        !(ctx.clock() < terms.expiresAt)
+      )
+        return close("refused", "quote_refused");
+    }
+
+    // A successful consumption (including its proved readback) belongs to this
+    // request even if the earlier quote read still showed an unspent quote.
+    terms.consumedBy = scope.p_operation;
     return terms.direction === "increase"
       ? dispatchIncrease(ctx, scope, target, terms, operation, step)
       : dispatchReduction(ctx, scope, target, terms, operation, step);
@@ -1883,6 +1926,118 @@ async function readSnapshot(
 /* Increase: record the invoice origin, then prove the exact outcome          */
 /* -------------------------------------------------------------------------- */
 
+// A committed dispatching transition can lose its database acknowledgement
+// BEFORE any provider call. An idempotency key alone cannot tell a first call
+// from a replay. Revalidate any possible first write against the approved state.
+// A hold here must never terminate an operation whose outcome is unknown.
+async function retryStillApproved(
+  ctx: RecoveryContext,
+  scope: OperationScope,
+  terms: QuoteTerms,
+  quoteId: string,
+  selectionDetail: string,
+  attachedSchedule: string | null = null,
+): Promise<boolean> {
+  if (
+    terms.consumedBy?.toLowerCase() !== scope.p_operation.toLowerCase() ||
+    ctx.snapshot.scheduleId !== attachedSchedule ||
+    ctx.snapshot.cancelAt !== null ||
+    !(ctx.clock() < terms.expiresAt)
+  )
+    return false;
+  const fresh = await commercialContext({ userId: scope.p_user, mode: ctx.mode }, {}, ctx);
+  if (!fresh.ok || fresh.ctx.currency !== terms.currency) return false;
+  // A schedule can be the effect of this very adoption. Compare all other
+  // fields with the original unscheduled quote, then verify the schedule
+  // separately against the adoption response and stored payload before writing.
+  const state = { ...fresh.ctx.state, scheduleId: null };
+  if (digest(itemStateFingerprintInput(state)) !== terms.stateFingerprint) return false;
+  const checked = await resolveChangeTarget(
+    { ...fresh.ctx, state },
+    scope.p_user,
+    quoteId,
+    terms.planId,
+    terms.seats,
+    terms.direction,
+  );
+  if (
+    !checked.ok ||
+    checked.target.direction !== terms.direction ||
+    checked.target.selectionDetail !== selectionDetail ||
+    !(ctx.clock() < terms.expiresAt)
+  )
+    return false;
+  if (terms.direction === "increase") {
+    const preview = await currentProration(
+      fresh.ctx,
+      checked.target.selection,
+      terms.prorationDate,
+    );
+    if (!preview.ok || preview.value.amountDueMinor !== terms.amountDue) return false;
+  }
+  return ctx.clock() < terms.expiresAt;
+}
+
+// An already applied update is no longer the pre-change subscription. Allow
+// the original, retained request to recover its reply only when the exact
+// items and a matching new paid update are both visible. This GET never
+// supplies the invoice ID for settlement. Only the original-key POST can.
+function visibleIncrease(
+  ctx: RecoveryContext,
+  target: ChangeTarget,
+  terms: QuoteTerms,
+  operation: OperationRow,
+): boolean {
+  const snapshot = ctx.snapshot;
+  if (
+    !snapshot.latestInvoiceId ||
+    snapshot.currency !== terms.currency ||
+    snapshot.cancelAtPeriodEnd ||
+    snapshot.cancelAt !== null ||
+    snapshot.scheduleId ||
+    // A seat addition has no existing item id. If this were the first
+    // request it could add another item, even if the current one matches.
+    (target.selection.seatPriceId && !target.selection.seatItemId) ||
+    snapshot.items.some(
+      (item) =>
+        item.currentPeriodStart > terms.prorationDate ||
+        item.currentPeriodEnd <= terms.prorationDate,
+    ) ||
+    !["active", "trialing"].includes(snapshot.status) ||
+    !appliedSelectionMatches({ snapshot, selection: target.selection }).ok
+  )
+    return false;
+  const raw = ctx.raw.latest_invoice;
+  const identity = readUpdateInvoiceIdentity({
+    raw,
+    mode: ctx.mode,
+    customerId: ctx.customerId,
+    subscriptionId: ctx.subscriptionId,
+    expectedInvoiceId: snapshot.latestInvoiceId,
+    expectedCurrency: terms.currency,
+    baselineInvoiceId: operation.baselineInvoiceId,
+  });
+  if (
+    !identity.ok ||
+    identity.value.amountRemainingMinor !== 0 ||
+    identity.value.amountPaidMinor !== terms.amountDue
+  )
+    return false;
+  const paidAt = ((raw as Json).status_transitions as Json | undefined)?.paid_at;
+  return (
+    typeof paidAt === "number" &&
+    Number.isSafeInteger(paidAt) &&
+    paidAt >= terms.prorationDate &&
+    paidAt <= Math.floor(ctx.clock() / 1000) &&
+    invoicePaymentEvidence({
+      invoice: raw,
+      mode: ctx.mode,
+      customerId: ctx.customerId,
+      subscriptionId: ctx.subscriptionId,
+    }).state === "paid"
+  );
+}
+
 async function dispatchIncrease(
   ctx: RecoveryContext,
   scope: OperationScope,
@@ -1913,6 +2068,7 @@ async function postIncrease(
   terms: QuoteTerms,
   operation: OperationRow,
   step: StepDeps,
+  recoveringPaidUpdate = false,
 ): Promise<ConfirmedChange | Held> {
   // Re-read the deadline against a FRESH clock with only synchronous work
   // since: the account verification, the mapping read, the authoritative
@@ -1922,6 +2078,8 @@ async function postIncrease(
     await step.advance("fenced", { expected: "dispatching" });
     return { ok: false, reason: "operation_fenced" };
   }
+  if (!recoveringPaidUpdate && !(ctx.clock() < terms.expiresAt))
+    return { ok: false, reason: "operation_uncertain" };
   let response: Json;
   try {
     response = await stripeProviderCall(
@@ -2082,12 +2240,19 @@ async function recoverIncrease(
       if (state === "dispatching") await step.advance("fenced", { expected: "dispatching" });
       return { ok: false, reason: "update_ack_unrecoverable" };
     }
+    const applied = visibleIncrease(ctx, target, terms, operation);
+    if (
+      terms.consumedBy?.toLowerCase() !== scope.p_operation.toLowerCase() ||
+      (!applied &&
+        !(await retryStillApproved(ctx, scope, terms, target.quoteId, target.selectionDetail)))
+    )
+      return { ok: false, reason: "operation_uncertain" };
     if (state === "fenced") {
       const reopened = await step.advance("dispatching", { expected: "fenced" });
       if (reopened === "stale") return { ok: false, reason: "operation_conflict" };
       if (reopened === "uncertain") return { ok: false, reason: "operation_uncertain" };
     }
-    return postIncrease(ctx, scope, target, terms, operation, step);
+    return postIncrease(ctx, scope, target, terms, operation, step, applied);
   }
   // `awaiting_payment` or `awaiting_apply` with NO captured invoice is an
   // inconsistent row: provenance cannot be inferred from a later subscription
@@ -2296,6 +2461,19 @@ async function recoverReduction(
       // so the slot and the projection gate stay held.
       return { ok: false, reason: "schedule_adopt_unrecoverable" };
     }
+    if (scheduleId && ctx.snapshot.scheduleId !== scheduleId)
+      return { ok: false, reason: "schedule_conflict" };
+    if (
+      !(await retryStillApproved(
+        ctx,
+        scope,
+        terms,
+        target.quoteId,
+        target.selectionDetail,
+        ctx.snapshot.scheduleId,
+      ))
+    )
+      return { ok: false, reason: "operation_uncertain" };
     return adoptAndCapture(ctx, scope, target, terms, operation, step, state, scheduleId);
   }
   // `awaiting_apply` without a payload cannot be reached through the RPCs, and
@@ -2333,6 +2511,7 @@ async function adoptAndCapture(
     await step.advance("fenced", { expected: "dispatching", schedule: recordedScheduleId });
     return { ok: false, reason: "reduction_boundary_elapsed" };
   }
+  if (!(ctx.clock() < terms.expiresAt)) return { ok: false, reason: "operation_uncertain" };
   // An existing schedule the packet did not create is a conflict for review,
   // never something to overwrite — but that judgement needs DURABLE knowledge.
   // On a FIRST dispatch `resolveChangeTarget` has already refused an attached
@@ -2377,6 +2556,8 @@ async function adoptAndCapture(
     currency: terms.currency,
   });
   if (!adoption.ok) return { ok: false, reason: `reduction_${adoption.reason}` };
+  if (ctx.snapshot.scheduleId && ctx.snapshot.scheduleId !== adoption.value.scheduleId)
+    return { ok: false, reason: "operation_uncertain" };
   if (recordedScheduleId && adoption.value.scheduleId !== recordedScheduleId)
     return { ok: false, reason: "reduction_schedule_identity" };
 
@@ -2421,7 +2602,17 @@ async function adoptAndCapture(
       return { ok: false, reason: "reduction_payload_conflict" };
     return applyStoredPhases(ctx, scope, terms, parsed.payload, durable.value.state, step, false);
   }
-  return applyStoredPhases(ctx, scope, terms, built.payload, "awaiting_apply", step, true);
+  // A retained adoption reply describes the original phase, not its current
+  // contents. Verify the current schedule first on a resumed adoption.
+  return applyStoredPhases(
+    ctx,
+    scope,
+    terms,
+    built.payload,
+    "awaiting_apply",
+    step,
+    operation.state === "prepared",
+  );
 }
 
 /**
@@ -2444,7 +2635,7 @@ async function applyStoredPhases(
   dispatchFirst: boolean,
 ): Promise<ConfirmedChange | Held> {
   if (dispatchFirst) {
-    const sent = await sendReductionPhases(ctx, payload, step);
+    const sent = await sendReductionPhases(ctx, payload, step, terms.expiresAt);
     if (sent) {
       if (sent.reason !== "schedule_update_uncertain")
         await step.advance("fenced", { schedule: payload.scheduleId, expected: durableState });
@@ -2461,12 +2652,14 @@ async function sendReductionPhases(
   ctx: RecoveryContext,
   payload: ReductionDispatchPayload,
   step: StepDeps,
+  expiresAt: number,
 ): Promise<Held | null> {
   // BOTH guards immediately before the duplicable POST, re-taken after every
   // awaited compare-and-set and read.
   if (!step.stillRetainable()) return { ok: false, reason: "operation_fenced" };
   if (payload.effectiveBoundary <= Math.floor(ctx.clock() / 1000))
     return { ok: false, reason: "reduction_boundary_elapsed" };
+  if (!(ctx.clock() < expiresAt)) return { ok: false, reason: "operation_uncertain" };
   try {
     await stripeProviderCall(
       `subscription_schedules/${encodeURIComponent(payload.scheduleId)}`,
@@ -2537,7 +2730,36 @@ async function verifyReduction(
       await step.advance("fenced", { schedule: payload.scheduleId, expected: durableState });
       return { ok: false, reason: `schedule_${matches.reason}` };
     }
-    const sent = await sendReductionPhases(ctx, payload, step);
+    // A mismatch is not permission to overwrite an edited schedule. Only the
+    // intact single adopted phase can still be awaiting our first update.
+    const single = readAdoptedScheduleProfile({
+      raw,
+      mode: ctx.mode,
+      subscriptionId: payload.subscriptionId,
+      customerId: ctx.customerId,
+      currency: terms.currency,
+    });
+    if (
+      !single.ok ||
+      single.value.scheduleId !== payload.scheduleId ||
+      single.value.paidPhaseStart !== payload.request.phases[0].start_date ||
+      single.value.paidPhaseEnd !== payload.effectiveBoundary ||
+      !reductionPayloadEqual(single.value.expectedSettings, payload.expectedSettings)
+    )
+      return { ok: false, reason: `schedule_${matches.reason}` };
+    if (
+      (ctx.snapshot.scheduleId !== null && ctx.snapshot.scheduleId !== payload.scheduleId) ||
+      !(await retryStillApproved(
+        ctx,
+        scope,
+        terms,
+        payload.quoteId,
+        payload.selectionDetail,
+        ctx.snapshot.scheduleId,
+      ))
+    )
+      return { ok: false, reason: "operation_uncertain" };
+    const sent = await sendReductionPhases(ctx, payload, step, terms.expiresAt);
     if (sent) {
       if (sent.reason !== "schedule_update_uncertain")
         await step.advance("fenced", { schedule: payload.scheduleId, expected: durableState });

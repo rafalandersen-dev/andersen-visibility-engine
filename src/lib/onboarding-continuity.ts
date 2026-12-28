@@ -62,18 +62,44 @@ export function checkoutCountryStatus(input: CheckoutCountry) {
 }
 
 export type HandoffReview =
-  ReturnType<typeof checkoutCountryStatus> | "unavailable" | "held" | "current" | "paidAlready";
+  | ReturnType<typeof checkoutCountryStatus>
+  | "unavailable"
+  | "held"
+  | "current"
+  | "paidAlready"
+  | "accessConflict";
+
+/** Stripe cannot replace these raw entitlement rows, even after their period
+ * lapses. Used by the billing summary UI and independently on the server. */
+export function checkoutGrantProtected(row: { provider?: string; status?: string | null }) {
+  return (
+    row.status === "manualBeta" ||
+    row.status === "manualComped" ||
+    (row.status === "active" && row.provider !== "stripe")
+  );
+}
 
 /** Only "ready" may offer the continue control. Checkout charges the SAVED country. */
 export function billingHandoffReview(
   input: CheckoutCountry & {
     plan: PaidPlanId;
-    summary: { planId: PlanId | null; access: "free" | "paid" | "unknown" } | null;
+    summary: {
+      planId: PlanId | null;
+      access: "free" | "paid" | "unknown";
+      provider?: string;
+      status?: string | null;
+    } | null;
     summaryLoading: boolean;
     mode: CheckoutMode;
   },
 ): HandoffReview {
   if (!input.summary) return input.summaryLoading ? "loading" : "unavailable";
+  if (
+    input.mode === "live" &&
+    input.summary.access === "free" &&
+    checkoutGrantProtected(input.summary)
+  )
+    return "accessConflict";
   if (input.summary.planId === input.plan) return "current";
   if (input.summary.access === "paid") return "paidAlready";
   if (input.summary.access !== "free") return "unavailable";

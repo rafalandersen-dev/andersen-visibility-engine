@@ -37,7 +37,7 @@ describe("starting a Stripe checkout", () => {
     expect(sentIds()).toEqual(["id-1", "id-1", "id-1"]);
   });
 
-  it.each(["session_expired", "price_unapproved"])(
+  it.each(["session_expired", "request_failed"])(
     "starts a new attempt once the server has ended the old one (%s)",
     async (reason) => {
       create.mockResolvedValue({ ok: false, reason });
@@ -46,6 +46,52 @@ describe("starting a Stripe checkout", () => {
       expect(sentIds()).toEqual(["id-1", "id-2"]);
     },
   );
+
+  it.each(["price_unapproved", "subscription_exists"])(
+    "retains the request when %s cannot settle an earlier dispatch",
+    async (reason) => {
+      create
+        .mockResolvedValueOnce({ ok: false, reason: "provider_uncertain" })
+        .mockResolvedValueOnce({ ok: false, reason })
+        .mockResolvedValue({ ok: true, checkoutUrl: "https://checkout.stripe.com/c/1" });
+      await start();
+      await start();
+      await start();
+      expect(sentIds()).toEqual(["id-1", "id-1", "id-1"]);
+    },
+  );
+
+  it("names the first session after a lost response and a different plan", async () => {
+    create
+      .mockRejectedValueOnce(new Error("lost"))
+      .mockResolvedValue({ ok: false, reason: "request_unavailable" });
+    await expect(start()).rejects.toThrow("lost");
+    await start("pro");
+    expect(create).toHaveBeenLastCalledWith(
+      expect.objectContaining({ requestId: "id-2", replacesRequestId: "id-1" }),
+    );
+    await start("growth");
+    expect(sentIds()).toEqual(["id-1", "id-2", "id-1"]);
+  });
+
+  it("keeps a newer attempt when a slower terminal reply arrives", async () => {
+    let finish!: (value: { ok: false; reason: string }) => void;
+    create
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+      )
+      .mockResolvedValueOnce({ ok: false, reason: "session_expired" })
+      .mockResolvedValue({ ok: true, checkoutUrl: "https://checkout.stripe.com/c/2" });
+    const slow = start();
+    await start();
+    await start();
+    finish({ ok: false, reason: "session_expired" });
+    await slow;
+    await start();
+    expect(sentIds()).toEqual(["id-1", "id-1", "id-2", "id-2"]);
+  });
 
   it("never shares an attempt between plans, accounts or currencies", async () => {
     create.mockResolvedValue({ ok: false, reason: "provider_uncertain" });
@@ -59,6 +105,32 @@ describe("starting a Stripe checkout", () => {
 
 describe("choosing another plan while a checkout is open", () => {
   const open = { ok: true, checkoutUrl: "https://checkout.stripe.com/c/1" };
+
+  it("resumes stored mixed-case ids and identifies older attempts by the same UUID", async () => {
+    const first = "00000000-0000-4000-8000-00000000CAFE";
+    const second = "00000000-0000-4000-8000-00000000bEEF";
+    storage.setItem("milo-stripe-checkout:u1:last", "milo-stripe-checkout:u1:pro:sek");
+    storage.setItem("milo-stripe-checkout:u1:pro:sek", first);
+    storage.setItem("milo-stripe-checkout:u1:growth:sek", second);
+    create.mockResolvedValue(open);
+    await start();
+    expect(create).toHaveBeenLastCalledWith({
+      requestId: second.toLowerCase(),
+      planId: "growth",
+      currency: "sek",
+      replacesRequestId: first.toLowerCase(),
+    });
+    expect(storage.getItem("milo-stripe-checkout:u1:pro:sek")).toBeNull();
+    expect(storage.getItem("milo-stripe-checkout:u1:growth:sek")).toBe(second.toLowerCase());
+  });
+  it("ignores an earlier pointer outside the signed-in customer", async () => {
+    storage.setItem("milo-stripe-checkout:u1:last", "milo-stripe-checkout:u2:pro:sek");
+    storage.setItem("milo-stripe-checkout:u2:pro:sek", "other");
+    create.mockResolvedValue(open);
+    await start();
+    expect(create).toHaveBeenCalledWith({ requestId: "id-1", planId: "growth", currency: "sek" });
+    expect(storage.getItem("milo-stripe-checkout:u2:pro:sek")).toBe("other");
+  });
 
   it("names the earlier attempt so the server can expire it, then forgets it", async () => {
     create.mockResolvedValue(open);

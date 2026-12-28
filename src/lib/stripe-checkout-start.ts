@@ -7,8 +7,6 @@ type CheckoutAnswer = { ok: true; checkoutUrl: string } | { ok: false; reason: s
 const ENDED = new Set([
   "session_expired",
   "checkout_completed",
-  "subscription_exists",
-  "price_unapproved",
   "request_failed",
   "request_expired",
   "request_completed",
@@ -40,24 +38,37 @@ export async function startStripeCheckout(input: {
     replacesRequestId?: string;
   }) => Promise<CheckoutAnswer>;
 }): Promise<CheckoutAnswer> {
-  const key = `milo-stripe-checkout:${input.userId}:${input.planId}:${input.currency}`;
-  const requestId = input.storage.getItem(key) ?? input.newId();
+  const prefix = `milo-stripe-checkout:${input.userId}:`;
+  const key = `${prefix}${input.planId}:${input.currency}`;
+  // Normalize both sides of a pre-upgrade replacement before validation.
+  const requestId = (input.storage.getItem(key) ?? input.newId()).toLowerCase();
   input.storage.setItem(key, requestId);
   // Where this browser's open attempt is stored, when it is not this one.
-  const lastKey = `milo-stripe-checkout:${input.userId}:last`;
+  const lastKey = prefix + "last";
   const earlierKey = input.storage.getItem(lastKey);
-  const earlier = earlierKey && earlierKey !== key ? input.storage.getItem(earlierKey) : null;
+  const earlier =
+    earlierKey?.startsWith(prefix) && earlierKey !== lastKey && earlierKey !== key
+      ? input.storage.getItem(earlierKey)
+      : null;
+  // Keep the first attempt discoverable even if Stripe opened it and the
+  // response never reached the browser. Preserve a known earlier session
+  // until the replacement succeeds.
+  if (!earlier) input.storage.setItem(lastKey, key);
   const answer = await input.create({
     requestId,
     planId: input.planId,
     currency: input.currency,
-    ...(earlier ? { replacesRequestId: earlier } : {}),
+    ...(earlier ? { replacesRequestId: earlier.toLowerCase() } : {}),
   });
   if (answer.ok) {
     // The earlier attempt was expired to open this one; its id is spent.
-    if (earlier && earlierKey) input.storage.removeItem(earlierKey);
-    input.storage.setItem(lastKey, key);
-  } else if (ENDED.has(answer.reason)) input.storage.removeItem(key);
+    if (earlier && earlierKey && input.storage.getItem(earlierKey) === earlier)
+      input.storage.removeItem(earlierKey);
+    if (input.storage.getItem(key) === requestId) input.storage.setItem(lastKey, key);
+  } else if (ENDED.has(answer.reason) && input.storage.getItem(key) === requestId) {
+    input.storage.removeItem(key);
+    if (input.storage.getItem(lastKey) === key) input.storage.removeItem(lastKey);
+  }
   return answer;
 }
 

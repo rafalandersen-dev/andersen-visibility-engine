@@ -28,6 +28,7 @@
  *    provider with a retryable failure. An unknown result is never a success.
  */
 import { createHash, randomUUID } from "node:crypto";
+import { checkStripeCheckoutAccess } from "./stripe-checkout-access.server";
 import { manualRedirectFetch } from "./provider-fetch.server";
 import {
   resolveServerMarket,
@@ -1235,7 +1236,8 @@ async function findRequestSession(
   for (const row of list.data) {
     const view = readCheckoutSession(row, mode);
     if (!view) return { ok: false, reason: "session_unreadable" };
-    if (view.clientReferenceId === requestId && view.customerId === customerId) mine.push(view);
+    if (view.clientReferenceId.toLowerCase() === requestId && view.customerId === customerId)
+      mine.push(view);
   }
   if (mine.length > 1) return { ok: false, reason: "session_ambiguous" };
   return { ok: true, session: mine[0] ?? null };
@@ -1246,9 +1248,8 @@ async function findRequestSession(
  *
  * The caller supplies only a request id, a plan and a seat count: the customer,
  * the account, the mode, the prices and the URLs are all resolved on the server.
- * Live-mode activation is held by the caller in `stripe-lifecycle.functions.ts`
- * and additionally refused here, so this path is reachable only for an
- * explicitly allowlisted sandbox owner in test mode.
+ * The authenticated handler selects the configured account and mode. A live
+ * checkout also requires a replaceable entitlement before any provider work.
  *
  * Idempotency is persistent and account/mode/request scoped: a retry resumes
  * the same request with the identical parameters and the identical Stripe
@@ -1273,10 +1274,14 @@ export async function createStripeLifecycleCheckout(
   const config = stripeLifecycleConfig(deps.env ?? process.env);
   const { mode } = selection;
   if (!config.checkoutReady(mode)) return { ok: false, reason: "not_configured" };
-  if (!UUID.test(selection.requestId) || !UUID.test(selection.userId))
+  if (
+    !UUID.test(selection.requestId) ||
+    selection.requestId !== selection.requestId.toLowerCase() ||
+    !UUID.test(selection.userId)
+  )
     return { ok: false, reason: "request_invalid" };
   const replaces = selection.replacesRequestId;
-  if (replaces !== undefined && !UUID.test(replaces))
+  if (replaces !== undefined && (!UUID.test(replaces) || replaces !== replaces.toLowerCase()))
     return { ok: false, reason: "request_invalid" };
   if (
     !Number.isInteger(selection.seatQuantity) ||
@@ -1299,7 +1304,7 @@ export async function createStripeLifecycleCheckout(
   const verify = accountVerifier(mode, config, fetchImpl);
   const successUrl = `${config.returnBase}?stripe=returned`;
   const cancelUrl = `${config.returnBase}?stripe=cancelled`;
-  const fingerprint = paramsFingerprint({
+  const parameters = {
     mode,
     planId: selection.planId,
     base: prices.base.priceId,
@@ -1307,7 +1312,10 @@ export async function createStripeLifecycleCheckout(
     seatQuantity: selection.seatQuantity,
     successUrl,
     cancelUrl,
-  });
+  };
+  // Pre-upgrade UUIDs could have had a different spelling at Stripe. Pin the
+  // literal request ID for all new attempts. Old attempts are read-only.
+  const fingerprint = paramsFingerprint({ ...parameters, requestId: selection.requestId });
 
   const scope: RequestScope = {
     p_request: selection.requestId,
@@ -1316,12 +1324,139 @@ export async function createStripeLifecycleCheckout(
     p_mode: mode,
     p_kind: "checkout",
   };
+  type Refusal = Extract<CheckoutResult, { ok: false }>;
+  if (mode === "live") {
+    const access = await checkStripeCheckoutAccess(selection.userId);
+    if (!access.ok) return access;
+  }
+
+  const checkCurrentOffer = async (): Promise<Refusal | null> => {
+    if (mode === "live") {
+      const access = await checkStripeCheckoutAccess(selection.userId);
+      if (!access.ok) return access;
+    }
+    const current = await savedBillingMarket(selection.userId, null, selection.expectedCountry);
+    if (!current.ok) return current;
+    if (current.market !== market.market || current.currency !== market.currency)
+      return { ok: false, reason: "checkout_context_changed" };
+    return null;
+  };
+  const checkPrices = async (): Promise<Refusal | null> => {
+    try {
+      await verify();
+    } catch {
+      return { ok: false, reason: "account_unverified" };
+    }
+
+    // Never send a customer to pay an amount other than the one Milo showed.
+    // Each price is read back from Stripe and held against the approved list.
+    for (const entry of [
+      prices.base,
+      ...(selection.seatQuantity > 0 && prices.seat ? [prices.seat] : []),
+    ]) {
+      const terms = await validatedPrice(
+        { mode, config, fetchImpl, market: market.market },
+        entry,
+        selection.planId,
+      );
+      if (terms.ok) continue;
+      if (terms.reason === "price_read_failed")
+        return { ok: false, reason: "provider_unavailable" };
+      console.error("[stripe-lifecycle] checkout price refused", entry.priceId, terms.reason);
+      return { ok: false, reason: "price_unapproved" };
+    }
+
+    return null;
+  };
+
+  const checkSubscriptions = async (customerId: string): Promise<Refusal | null> => {
+    // Duplicate protection. Only a CONFIDENTLY terminal subscription set allows a
+    // new checkout: `incomplete`, `past_due`, `unpaid`, `paused` and any status or
+    // object this code cannot read all block, because creating a second
+    // subscription for the same customer is not recoverable by retrying.
+    try {
+      const list = completeListData(
+        await stripeCall(
+          `subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=${LIST_LIMIT}`,
+          { mode, method: "GET" },
+          config,
+          fetchImpl,
+        ),
+      );
+      if (!list.ok) return { ok: false, reason: `subscription_${list.reason}` };
+      if (list.data.length >= LIST_LIMIT)
+        return { ok: false, reason: "subscription_list_incomplete" };
+      const nowSeconds = Math.floor(clock() / 1000);
+      let blocking = false;
+      for (const raw of list.data) {
+        const read = readSubscriptionEvidence({
+          raw,
+          mode,
+          registry: config.registries[mode],
+          customerId,
+          nowSeconds,
+        });
+        if (!read.ok) return { ok: false, reason: "subscription_state_unknown" };
+        if (blocksNewSubscription(read.value.status)) blocking = true;
+      }
+      if (blocking) return { ok: false, reason: "subscription_exists" };
+    } catch {
+      return { ok: false, reason: "provider_unavailable" };
+    }
+
+    return null;
+  };
+
+  // Before reserving a new slot, reject prices or subscriptions already
+  // known to block checkout. This scoped read never authorizes a write.
+  // The atomic claim below still checks ownership and pins the selection.
+  let existing: boolean;
+  try {
+    const prior = await call("stripe_read_checkout_request", scope);
+    if (
+      !Array.isArray(prior) ||
+      prior.length > 1 ||
+      (prior.length === 1 && !requestState(prior).status)
+    )
+      return { ok: false, reason: "request_unavailable" };
+    existing = prior.length === 1;
+    // The scoped owner read is sufficient to retire a spent browser ID
+    // even if the configured price or return URL has since changed.
+    const status = requestState(prior).status;
+    if (["completed", "expired", "failed"].includes(status))
+      return { ok: false, reason: "request_" + status };
+  } catch {
+    return { ok: false, reason: "request_unavailable" };
+  }
+  if (!existing) {
+    const refusal = await checkPrices();
+    if (refusal) return refusal;
+    let mapped: unknown;
+    try {
+      mapped = await call("stripe_owner_customer", {
+        p_user: selection.userId,
+        p_account: accountId,
+        p_mode: mode,
+      });
+    } catch {
+      return { ok: false, reason: "customer_uncertain" };
+    }
+    if (str(mapped)) {
+      const blocked = await checkSubscriptions(str(mapped));
+      if (blocked) return blocked;
+    }
+    // A profile change during these reads must not spend an earlier
+    // session or reserve a slot for a currency the customer no longer uses.
+    const changed = await checkCurrentOffer();
+    if (changed) return changed;
+  }
+
   // The customer chose another plan while their earlier checkout is still
   // open. That session is expired at Stripe FIRST, so it can no longer be paid,
   // and only the authoritative re-read that then finds it expired releases its
   // slot. Anything short of that leaves the slot held, and the claim below
   // refuses exactly as it did before.
-  if (replaces && replaces !== selection.requestId) {
+  if (!existing && replaces && replaces !== selection.requestId) {
     const earlier = { ...scope, p_request: replaces };
     const resume = async (): Promise<CheckoutResult | null> => {
       const state = requestState(await call("stripe_read_checkout_request", earlier));
@@ -1353,21 +1488,48 @@ export async function createStripeLifecycleCheckout(
     }
   }
 
+  const claim = async (digest: string) =>
+    requestState(await call("stripe_claim_checkout_request", { ...scope, p_fingerprint: digest }));
   let claimed: RequestState;
+  let legacy = false;
   try {
-    claimed = requestState(
-      await call("stripe_claim_checkout_request", { ...scope, p_fingerprint: fingerprint }),
-    );
-  } catch {
-    // Includes `stripe_checkout_open`: another non-terminal request of this
-    // kind holds the slot, so no second session may be created.
-    return { ok: false, reason: "request_unavailable" };
+    claimed = await claim(fingerprint);
+  } catch (error) {
+    // Only the exact prior digest, checked by the scoped RPC, can resume
+    // an older attempt. Never retry a failed or uncertain claim as legacy.
+    if (
+      !existing ||
+      !(error instanceof StripeLifecycleError) ||
+      error.detail !== "stripe_checkout_mismatch"
+    )
+      return { ok: false, reason: "request_unavailable" };
+    try {
+      claimed = await claim(paramsFingerprint(parameters));
+      legacy = true;
+    } catch {
+      return { ok: false, reason: "request_unavailable" };
+    }
   }
 
-  // An existing session, or an ambiguous attempt held open: recover it instead
-  // of creating anything.
-  if (claimed.status === "open" || claimed.status === "fenced")
-    return resumeCheckoutRequest(selection, config, fetchImpl, verify, scope, claimed);
+  // A known session can still expire or settle without a sellable offer.
+  // Recheck current terms before handing out a reusable payment link.
+  const recover = () =>
+    resumeCheckoutRequest(
+      selection,
+      config,
+      fetchImpl,
+      verify,
+      scope,
+      claimed,
+      async (customerId) => {
+        return (
+          (await checkPrices()) ??
+          (await checkSubscriptions(customerId)) ??
+          (await checkCurrentOffer())
+        );
+      },
+    );
+  if (claimed.status === "open" || claimed.status === "fenced") return recover();
   if (claimed.status !== "pending")
     return { ok: false, reason: `request_${claimed.status || "unknown"}` };
 
@@ -1406,34 +1568,13 @@ export async function createStripeLifecycleCheckout(
     return { ok: false, reason: fenced === true ? "request_fenced" : "request_conflict" };
   };
   if (!stillRetainable()) return fenceAttempt();
+  // A prior key might include capitals erased by the database UUID type.
+  // Adopt a matching session but never issue another POST for this attempt.
+  if (legacy) return recover();
 
-  // Everything below touches the provider, so the key's own account is
-  // confirmed first — a key pointing at another account must mutate nothing.
-  try {
-    await verify();
-  } catch {
-    return { ok: false, reason: "account_unverified" };
-  }
-
-  // Never send a customer to pay an amount other than the one Milo showed.
-  // Each price is read back from Stripe and held against the approved list.
-  for (const entry of [
-    prices.base,
-    ...(selection.seatQuantity > 0 && prices.seat ? [prices.seat] : []),
-  ]) {
-    const terms = await validatedPrice(
-      { mode, config, fetchImpl, market: market.market },
-      entry,
-      selection.planId,
-    );
-    if (terms.ok) continue;
-    if (terms.reason === "price_read_failed") return { ok: false, reason: "provider_unavailable" };
-    // A refusal before any mutation is terminal, so the slot is released.
-    await call("stripe_settle_checkout_request", { ...scope, p_status: "failed" }).catch(
-      () => undefined,
-    );
-    console.error("[stripe-lifecycle] checkout price refused", entry.priceId, terms.reason);
-    return { ok: false, reason: "price_unapproved" };
+  if (existing) {
+    const refusal = await checkPrices();
+    if (refusal) return refusal;
   }
 
   let customerId: string;
@@ -1456,46 +1597,13 @@ export async function createStripeLifecycleCheckout(
     return { ok: false, reason: "customer_uncertain" };
   }
 
-  // Duplicate protection. Only a CONFIDENTLY terminal subscription set allows a
-  // new checkout: `incomplete`, `past_due`, `unpaid`, `paused` and any status or
-  // object this code cannot read all block, because creating a second
-  // subscription for the same customer is not recoverable by retrying.
-  try {
-    const list = completeListData(
-      await stripeCall(
-        `subscriptions?customer=${encodeURIComponent(customerId)}&status=all&limit=${LIST_LIMIT}`,
-        { mode, method: "GET" },
-        config,
-        fetchImpl,
-      ),
-    );
-    if (!list.ok) return { ok: false, reason: `subscription_${list.reason}` };
-    if (list.data.length >= LIST_LIMIT)
-      return { ok: false, reason: "subscription_list_incomplete" };
-    const nowSeconds = Math.floor(clock() / 1000);
-    let blocking = false;
-    for (const raw of list.data) {
-      const read = readSubscriptionEvidence({
-        raw,
-        mode,
-        registry: config.registries[mode],
-        customerId,
-        nowSeconds,
-      });
-      if (!read.ok) return { ok: false, reason: "subscription_state_unknown" };
-      if (blocksNewSubscription(read.value.status)) blocking = true;
-    }
-    if (blocking) {
-      // A refusal BEFORE any mutation is a real terminal outcome, so the slot is
-      // released and the caller may start a different request later.
-      await call("stripe_settle_checkout_request", { ...scope, p_status: "failed" }).catch(
-        () => undefined,
-      );
-      return { ok: false, reason: "subscription_exists" };
-    }
-  } catch {
-    return { ok: false, reason: "provider_unavailable" };
-  }
+  // Recheck after the claim. Another checkout could have completed between
+  // the earlier read and our reservation. A refusal on this attempt cannot
+  // prove another worker has not already sent the very same request.
+  const blocked = await checkSubscriptions(customerId);
+  if (blocked) return blocked;
+  const changed = await checkCurrentOffer();
+  if (changed) return changed;
 
   const form = new URLSearchParams({
     mode: "subscription",
@@ -1584,6 +1692,7 @@ async function resumeCheckoutRequest(
   verify: Verify,
   scope: RequestScope,
   claimed: RequestState,
+  beforeReuse?: (customerId: string) => Promise<Extract<CheckoutResult, { ok: false }> | null>,
 ): Promise<CheckoutResult> {
   const { mode } = selection;
   const accountId = config.accountIds[mode];
@@ -1636,6 +1745,9 @@ async function resumeCheckoutRequest(
     );
     if (!found.ok) return { ok: false, reason: found.reason };
     if (!found.session) {
+      // A pre-upgrade request may still be in flight. Absence during its
+      // retry window proves nothing about that worker's eventual outcome.
+      if (claimed.status === "pending") return { ok: false, reason: "request_unresolved" };
       // A complete list proves the ambiguous attempt created nothing: this is
       // the authoritative recovery that may release the slot.
       const settled = await call("stripe_settle_checkout_request", {
@@ -1652,13 +1764,18 @@ async function resumeCheckoutRequest(
     view = found.session;
   }
 
-  if (view.customerId !== customerId || view.clientReferenceId !== selection.requestId)
+  if (
+    view.customerId !== customerId ||
+    view.clientReferenceId.toLowerCase() !== selection.requestId
+  )
     return { ok: false, reason: "session_identity_unexpected" };
 
-  if (view.status === "open")
-    return view.url
-      ? { ok: true, checkoutUrl: view.url, sessionId: view.id, reused: true }
-      : { ok: false, reason: "session_url_unexpected" };
+  if (view.status === "open") {
+    if (!view.url) return { ok: false, reason: "session_url_unexpected" };
+    const refusal = await beforeReuse?.(customerId);
+    if (refusal) return refusal;
+    return { ok: true, checkoutUrl: view.url, sessionId: view.id, reused: true };
+  }
 
   if (view.status === "expired") {
     const settled = await call("stripe_settle_checkout_request", {

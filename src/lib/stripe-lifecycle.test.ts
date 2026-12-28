@@ -42,7 +42,8 @@ import {
   type PriceRegistry,
 } from "./stripe-lifecycle";
 
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn() }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), fetch: vi.fn(), access: vi.fn() }));
+vi.mock("./stripe-checkout-access.server", () => ({ checkStripeCheckoutAccess: mocks.access }));
 vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: { rpc: mocks.rpc } }));
 
 import {
@@ -961,6 +962,7 @@ const DEFAULT_RPC: Record<string, unknown> = {
   stripe_owner_customer: "cus_1",
   stripe_commercial_billing_country: [{ country: "DE", needs_review: false }],
   stripe_upsert_customer: null,
+  stripe_read_checkout_request: [],
   stripe_claim_checkout_request: [
     { status: "pending", session_id: null, created_at: new Date(NOW_MS).toISOString() },
   ],
@@ -972,7 +974,15 @@ const DEFAULT_RPC: Record<string, unknown> = {
 };
 const rpcTable = (over: Record<string, unknown> = {}) => {
   const data: Record<string, unknown> = { ...DEFAULT_RPC, ...over };
-  mocks.rpc.mockImplementation((name: string) => {
+  mocks.rpc.mockImplementation((name: string, args: Record<string, unknown>) => {
+    if (name === "stripe_read_checkout_request" && args.p_request === REQUEST) {
+      // A pinned claim result represents an existing request. Earlier
+      // sessions referenced by a replacement have a separate scoped read.
+      const prior = over.stripe_claim_checkout_request;
+      if (prior instanceof RpcError && !over.stripe_read_checkout_request)
+        return Promise.resolve({ data: null, error: { message: prior.message } });
+      return Promise.resolve({ data: Array.isArray(prior) ? prior : [], error: null });
+    }
     const value = name in data ? data[name] : null;
     if (value instanceof RpcError)
       return Promise.resolve({ data: null, error: { message: value.message } });
@@ -996,6 +1006,7 @@ const finished = () => rpcArgs("stripe_finish_webhook_receipt");
 
 beforeEach(() => {
   vi.clearAllMocks();
+  mocks.access.mockResolvedValue({ ok: true });
   vi.spyOn(console, "error").mockImplementation(() => {});
   calls = [];
   routes = {
@@ -2195,6 +2206,117 @@ describe("caller-scoped checkout creation", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+  it("rejects alternate UUID spellings before touching any checkout", async () => {
+    for (const input of [
+      { requestId: REQUEST.toUpperCase() },
+      { replacesRequestId: REQUEST.toUpperCase() },
+    ])
+      expect(await create(input)).toEqual({ ok: false, reason: "request_invalid" });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["checkout_access_unknown", "checkout_access_conflict"])(
+    "holds a live %s before touching an earlier session",
+    async (reason) => {
+      mocks.access.mockResolvedValueOnce({ ok: false, reason });
+      expect(
+        await create({ mode: "live", replacesRequestId: "00000000-0000-4000-8000-0000000000bb" }),
+      ).toEqual({ ok: false, reason });
+      expect(mocks.access).toHaveBeenCalledWith(OWNER);
+      expect(mocks.fetch).not.toHaveBeenCalled();
+      expect(rpcNames()).toEqual(["stripe_commercial_billing_country"]);
+    },
+  );
+
+  it.each(["FR", "SE"])(
+    "holds a move to %s before claiming or expiring an earlier checkout",
+    async (nextCountry) => {
+      let country = "DE";
+      rpcTable({
+        stripe_commercial_billing_country: () => [{ country, needs_review: false }],
+        stripe_read_checkout_request: openRequest({ session_id: "cs_test_old" }),
+      });
+      routes["GET /v1/subscriptions"] = () => {
+        country = nextCountry;
+        return json(list([]));
+      };
+      expect(
+        await create({
+          expectedCountry: "DE",
+          replacesRequestId: "00000000-0000-4000-8000-0000000000bb",
+        }),
+      ).toEqual({ ok: false, reason: "checkout_context_changed" });
+      expect(rpcArgs("stripe_read_checkout_request")).toHaveLength(1);
+      expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(0);
+      expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+      expect(calls.some((c) => c.method === "POST")).toBe(false);
+    },
+  );
+
+  it("rechecks the saved country after reservation and before dispatch", async () => {
+    let country = "DE";
+    let count = 0;
+    rpcTable({ stripe_commercial_billing_country: () => [{ country, needs_review: false }] });
+    routes["GET /v1/subscriptions"] = () => {
+      if (++count === 2) country = "FR";
+      return json(list([]));
+    };
+    expect(await create({ expectedCountry: "DE" })).toEqual({
+      ok: false,
+      reason: "checkout_context_changed",
+    });
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(1);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+    expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+  });
+
+  it.each(["pending", "open"])(
+    "keeps a %s request when another worker observes unapproved terms",
+    async (status) => {
+      rpcTable({
+        stripe_claim_checkout_request: openRequest({
+          status,
+          session_id: status === "open" ? "cs_test_1" : null,
+        }),
+      });
+      routes["GET /v1/prices/price_tpro"] = () => json(testPrice({ active: false }));
+      expect(await create()).toEqual({ ok: false, reason: "price_unapproved" });
+      expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+      expect(calls.some((c) => c.method === "POST")).toBe(false);
+    },
+  );
+
+  it.each(["pending", "open"])(
+    "keeps a %s request when a subscription is observed",
+    async (status) => {
+      rpcTable({
+        stripe_claim_checkout_request: openRequest({
+          status,
+          session_id: status === "open" ? "cs_test_1" : null,
+        }),
+      });
+      routes["GET /v1/subscriptions"] = () =>
+        json(list([testSubscription({ status: "active", latest_invoice: null })]));
+      expect(await create()).toEqual({ ok: false, reason: "subscription_exists" });
+      expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+      expect(calls.some((c) => c.method === "POST")).toBe(false);
+    },
+  );
+
+  it("checks again after reserving a new slot", async () => {
+    let seen = false;
+    routes["GET /v1/subscriptions"] = () => {
+      const rows = seen ? [testSubscription({ status: "active", latest_invoice: null })] : [];
+      seen = true;
+      return json(list(rows));
+    };
+    expect(await create()).toEqual({ ok: false, reason: "subscription_exists" });
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(1);
+    expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+    expect(calls.some((c) => c.method === "POST")).toBe(false);
+  });
+
   it("holds the original offer if a second tab changes the country inside the same currency", async () => {
     rpcTable({ stripe_commercial_billing_country: [{ country: "FR", needs_review: false }] });
     expect(await create({ expectedCountry: "DE", expectedCurrency: "eur" })).toEqual({
@@ -2280,10 +2402,8 @@ describe("caller-scoped checkout creation", () => {
     // The cause goes to the server log, not to the caller.
     expect(console.error).toHaveBeenCalledWith(expect.any(String), "price_tpro", detail);
     expect(calls.some((call) => call.method === "POST")).toBe(false);
-    // Terminal before any mutation: the slot is released for another choice.
-    expect(rpcArgs("stripe_settle_checkout_request")).toEqual([
-      expect.objectContaining({ p_request: REQUEST, p_status: "failed" }),
-    ]);
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(0);
+    expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
   });
   it("checks the seat price too when seats are bought", async () => {
     routes["GET /v1/prices/price_tproseat"] = () =>
@@ -2778,11 +2898,14 @@ describe("caller-scoped checkout creation", () => {
       ok: false,
       reason: "request_unavailable",
     });
-    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(calls.every((call) => call.method === "GET")).toBe(true);
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(1);
+    expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
   });
   it.each(["completed", "expired", "failed"])("does not reopen a %s request", async (status) => {
     rpcTable({ stripe_claim_checkout_request: [{ status, session_id: "cs_test_1" }] });
     expect(await create()).toEqual({ ok: false, reason: `request_${status}` });
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(0);
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
 
@@ -2827,7 +2950,8 @@ describe("caller-scoped checkout creation", () => {
         json(list([testSubscription({ status, latest_invoice: null })]));
       expect(await create()).toEqual({ ok: false, reason: "subscription_exists" });
       expect(calls.some((call) => call.method === "POST")).toBe(false);
-      expect(rpcArgs("stripe_settle_checkout_request")[0]).toMatchObject({ p_status: "failed" });
+      expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(0);
+      expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
     },
   );
   it.each(["canceled", "incomplete_expired"])(

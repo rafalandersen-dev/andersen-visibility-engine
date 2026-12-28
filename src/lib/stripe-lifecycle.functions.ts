@@ -24,17 +24,23 @@ import { z } from "zod";
 // the client bundle keeps nothing but the validators above.
 import type { PlanId } from "./billing";
 
+// The database stores UUIDs case-insensitively. Stripe receives a literal key.
+const checkoutId = z
+  .string()
+  .uuid()
+  .refine((value) => value === value.toLowerCase());
+
 /** Sellable plans only: freePreview is never checked out. */
 export const stripeCheckoutInput = z
   .object({
-    requestId: z.string().uuid(),
+    requestId: checkoutId,
     expectedUserId: z.string().uuid(),
     expectedMode: z.enum(["test", "live"]),
     expectedCountry: z.string().regex(/^[A-Z]{2}$/),
     planId: z.enum(["starter", "growth", "pro", "agency"]),
     seatQuantity: z.number().int().min(0).max(1000).optional(),
     currency: z.string().regex(/^[a-z]{3}$/),
-    replacesRequestId: z.string().uuid().optional(),
+    replacesRequestId: checkoutId.optional(),
   })
   .strict();
 export const stripePortalInput = z.object({ requestId: z.string().uuid() }).strict();
