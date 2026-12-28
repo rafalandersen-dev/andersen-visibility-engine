@@ -21,6 +21,7 @@ import {
   canConfirmQuote,
   canOpenPaddlePortal,
   canPrepareQuote,
+  createQuoteClickGuard,
   canResumeIntent,
   canStartCancellation,
   canStartReversal,
@@ -1017,6 +1018,52 @@ describe("one operation identity, kept across every uncertain answer", () => {
     expect(canStartReversal(second)).toBe(false);
   });
 
+  it("allows only one quote per render, including a double click before the loading state", () => {
+    const start = createQuoteClickGuard();
+    const session = createSessionGuard();
+    const epoch = session.next();
+    const target = run([{ type: "selection/changed", planId: "pro", seatQuantity: 2 }], verified());
+    expect(start(target, session)).toBe(true);
+    expect(start(target, session)).toBe(false);
+    const loading = run(
+      [{ type: "quote/request", epoch, token: 1, request: PREPARE_REQUEST }],
+      target,
+    );
+    expect(start(loading, session)).toBe(false);
+    const refused = run(
+      [
+        {
+          type: "quote/resolved",
+          epoch,
+          token: 1,
+          response: { ok: false, reason: "reduction_tax_review" },
+        },
+        { type: "dialog/close" },
+      ],
+      loading,
+    );
+    expect(canStartCancellation(refused)).toBe(true);
+    expect(start(refused, session)).toBe(true);
+    expect(start(refused, session)).toBe(false);
+    expect(start(target, session)).toBe(false);
+  });
+
+  it("allows a changed target but rejects stale account, missing selection and retired session callbacks", () => {
+    const start = createQuoteClickGuard();
+    const session = createSessionGuard();
+    session.next();
+    expect(start(verified(), session)).toBe(false);
+    const first = readyToConfirm();
+    const revised = run([{ type: "selection/changed", planId: "pro", seatQuantity: 3 }], first);
+    expect(start(first, session)).toBe(true);
+    expect(start(revised, session)).toBe(true);
+    session.next();
+    expect(start(readyToConfirm(), session)).toBe(false);
+    const ended = createSessionGuard();
+    ended.next();
+    ended.stop();
+    expect(start(readyToConfirm(), ended)).toBe(false);
+  });
   it("sends one request when a deferred confirmation is clicked twice", async () => {
     const singleFlight = createSingleFlight();
     const send = vi.fn();
