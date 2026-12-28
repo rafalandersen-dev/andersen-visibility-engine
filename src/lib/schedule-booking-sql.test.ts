@@ -1,3 +1,4 @@
+import { assertPublishingBooking, assertManualQueueClear } from "./publication-queue-guard.server";
 import { confirmedSlot, savedAssetKey } from "./schedule-snapshot";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
@@ -41,6 +42,7 @@ const scope = { projectId: "project_1", assetId: "article +%,&=中文" };
 const original = { ...scope, queueId: originalId, publishAt };
 const fields = "id,user_id,project_id,asset_id,publish_at,status";
 let db: PGlite;
+let checkClaim: boolean;
 let data: WorkspaceData;
 let rev: number;
 const article = () => (data.content as ContentAsset[])[0];
@@ -61,7 +63,8 @@ const route: typeof fetch = async (input, init) => {
     return value.slice(3);
   };
   const shared = [eq("user_id"), eq("project_id"), eq("asset_id")];
-  expect(p.get("select")).toBe(fields);
+  const selected = checkClaim && init?.method === "GET" ? fields + ",claimed_at" : fields;
+  expect(p.get("select")).toBe(selected);
   let rows;
   if (init?.method === "GET") {
     expect([...p]).toHaveLength(6);
@@ -70,7 +73,7 @@ const route: typeof fetch = async (input, init) => {
     rows = (
       await db.query<{ row: unknown }>(
         `SELECT to_jsonb(q) AS row FROM (
-          SELECT ${fields} FROM scheduled_publishes
+          SELECT ${selected} FROM scheduled_publishes
           WHERE user_id=$1 AND project_id=$2 AND asset_id=$3
           AND status IN ($4,$5,$6) LIMIT $7
         ) q`,
@@ -121,6 +124,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await db.exec("TRUNCATE scheduled_publishes");
   rev = 7;
+  checkClaim = false;
   data = { content: [{ id: scope.assetId, projectId: scope.projectId, title: "Original" }] };
   beforePatchReply = undefined;
   routerErrors = [];
@@ -504,4 +508,30 @@ it("confirms only the exact pending editor booking or a verified clear", async (
   expect(confirmedSlot([], article(), null)).toBe(false);
   article().scheduledPublishStatus = "review_required";
   expect(confirmedSlot([article()], article(), response)).toBe(false);
+});
+
+it("compares the real PostgreSQL claim in microseconds and leaves manual reads unchanged", async () => {
+  const booking = { ...original, claimedAt: "2099-12-01T10:00:01.654321Z" };
+  await assertManualQueueClear(owner, scope);
+  await insert(originalId, publishAt, "publishing");
+  await expect(assertManualQueueClear(owner, scope)).rejects.toThrow("schedule_unconfirmed");
+  checkClaim = true;
+  await expect(assertPublishingBooking(owner, scope, booking)).rejects.toMatchObject({
+    publicationHold: true,
+  });
+  await db.query("UPDATE scheduled_publishes SET claimed_at=$1 WHERE id=$2", [
+    booking.claimedAt,
+    originalId,
+  ]);
+  await assertPublishingBooking(owner, scope, booking);
+  await db.query(
+    "UPDATE scheduled_publishes SET claimed_at=claimed_at+interval '1 microsecond' WHERE id=$1",
+    [originalId],
+  );
+  await expect(assertPublishingBooking(owner, scope, booking)).rejects.toMatchObject({
+    permanent: true,
+    publicationHold: true,
+  });
+  expect(patchCount()).toBe(0);
+  expect(h.update).not.toHaveBeenCalled();
 });

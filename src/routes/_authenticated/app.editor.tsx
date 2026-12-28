@@ -1,3 +1,6 @@
+import { BookingCheck } from "@/components/BookingCheck";
+import { useBookingCheck } from "@/hooks/useBookingCheck";
+import { bookingCopy } from "@/i18n/booking-check";
 import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
 import { scheduleConnectorReady } from "@/lib/calendar-schedule";
 import { scheduledUpdateRefusal } from "@/lib/scheduled-published-updates";
@@ -1264,7 +1267,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   const primaryAction = editorPrimaryAction({ ...live, status: f.status }, isDirty, approvalState);
 
   const { instant: goLiveInstant, error: timeError } = scheduleTime(goLiveLocal);
-  const { stale, refresh } = useScheduleRefresh();
+  const { stale, refresh: refreshWorkspace } = useScheduleRefresh();
   const confirmed = workspaceSaveStatus.kind === "saved";
   const editorialReady = live.status === "Approved" || live.status === "Exported";
   const versionReady =
@@ -1282,9 +1285,29 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       getWorkspaceSaveContext().epoch === epoch
     );
   }
-  function canScheduleNow() {
+  const booking = useBookingCheck(
+    live,
+    user?.id,
+    panel === "publish",
+    confirmed && !isDirty,
+    acting,
+  );
+  function cleanForm() {
     return (
       inSession() &&
+      !editorFormDirty(
+        latestFormRef.current,
+        getState().content.find((c) => c.id === asset.id),
+      )
+    );
+  }
+  function refresh() {
+    return refreshWorkspace(cleanForm);
+  }
+  function canScheduleNow() {
+    return (
+      cleanForm() &&
+      booking.controls.schedule &&
       !acting &&
       versionReady &&
       !publishBlocked &&
@@ -1331,8 +1354,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     setScheduling(true);
     try {
       const expectedAsset = await savedAssetKey(live);
-      if (!inSession() || !getState().content.includes(live) || hasUnsavedWorkspaceChanges())
+      if (!cleanForm() || !getState().content.includes(live) || hasUnsavedWorkspaceChanges())
         throw new Error("schedule_changed");
+      booking.forget();
       const booked = await scheduleContentPublishFn({
         data: {
           assetId: asset.id,
@@ -1377,9 +1401,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       toast.error(
         e instanceof Error && e.message === "publication_approval_required"
           ? t("approval.needed")
-          : e instanceof Error
-            ? e.message
-            : t("editorScreen.scheduleFailed"),
+          : bookingCopy[locale].interrupted,
       );
     } finally {
       setScheduling(false);
@@ -1402,8 +1424,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     setScheduling(true);
     try {
       const expectedAsset = await savedAssetKey(live);
-      if (!inSession() || !getState().content.includes(live) || hasUnsavedWorkspaceChanges())
+      if (!cleanForm() || !getState().content.includes(live) || hasUnsavedWorkspaceChanges())
         throw new Error("schedule_changed");
+      booking.forget();
       const booked = await scheduleContentPublishFn({
         data: {
           assetId: asset.id,
@@ -1443,9 +1466,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       toast.error(
         e instanceof Error && e.message === "publication_approval_required"
           ? t("approval.needed")
-          : e instanceof Error
-            ? e.message
-            : t("approval.failed"),
+          : bookingCopy[locale].interrupted,
       );
     } finally {
       setScheduling(false);
@@ -1455,6 +1476,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   async function cancelSchedule() {
     if (
       !inSession() ||
+      !booking.controls.cancel ||
       stale ||
       isDirty ||
       !confirmed ||
@@ -1473,6 +1495,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         return;
       }
       if (
+        !cleanForm() ||
         getState().rev !== rev ||
         !getState().content.includes(live) ||
         hasUnsavedWorkspaceChanges()
@@ -1484,6 +1507,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         )
       )
         return;
+      // Pin the identity even for a time-only legacy booking. A read after a
+      // lost reply must never assume a replacement belongs to this request.
+      booking.remember({ id: check.booking.queueId, publishAt: check.booking.publishAt });
       const res = await cancelScheduledPublishFn({ data: check.booking });
       if (!inSession()) return;
       if (!res.cancelled) {
@@ -1498,6 +1524,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       }
       setChangeTime(false);
       setGoLiveLocal("");
+      booking.forget();
       toast.success(t("editor.schedule.cancelled"));
     } catch (e) {
       if (!inSession()) return;
@@ -1506,7 +1533,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       toast.error(
         e instanceof Error && e.message === "schedule_changed"
           ? t("flow.changed")
-          : t("editorScreen.cancelScheduleFailed"),
+          : bookingCopy[locale].cancelUnknown,
       );
     } finally {
       setScheduling(false);
@@ -1530,6 +1557,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     })
   );
   const canSend =
+    booking.controls.manual &&
     !!project &&
     !acting &&
     !isDirty &&
@@ -1558,7 +1586,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         setApprovalRevision((v) => v + 1);
         toast.info(t("approval.needed"));
       } else {
-        toast.error(e instanceof Error ? e.message : t("editorScreen.sendFailed"));
+        if (e instanceof Error && e.message === "schedule_unconfirmed") {
+          setSendOpen(false);
+          toast.error(bookingCopy[locale].interrupted);
+        } else toast.error(e instanceof Error ? e.message : t("editorScreen.sendFailed"));
       }
     } finally {
       setSending(false);
@@ -1629,6 +1660,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   async function doPublishLive() {
     if (
       !versionReady ||
+      !booking.controls.manual ||
       acting ||
       !inSession() ||
       publishBlocked ||
@@ -1657,8 +1689,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       toast.success(t("editorScreen.published"));
       setLiveConfirmOpen(false);
     } catch (e) {
-      // Status stored as "failed"; keep draft state + content intact for retry.
-      toast.error(e instanceof Error ? e.message : t("editorScreen.publishFailed"));
+      if (e instanceof Error && e.message === "schedule_unconfirmed") {
+        setLiveConfirmOpen(false);
+        toast.error(bookingCopy[locale].interrupted);
+      } else toast.error(e instanceof Error ? e.message : t("editorScreen.publishFailed"));
     } finally {
       setPublishingLive(false);
     }
@@ -1683,14 +1717,16 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               {t(`editorScreen.assetType.${f.assetType}`)}
             </span>
           ) : null}
-          <StageChip
-            stage={editorStage}
-            detail={
-              live.scheduledPublishAt
-                ? formatDateTimeLocal(live.scheduledPublishAt, locale)
-                : undefined
-            }
-          />
+          {(panel !== "publish" || !live.scheduledPublishAt || booking.controls.cancel) && (
+            <StageChip
+              stage={editorStage}
+              detail={
+                live.scheduledPublishAt
+                  ? formatDateTimeLocal(live.scheduledPublishAt, locale)
+                  : undefined
+              }
+            />
+          )}
           {isDirty && <span className="text-xs text-amber-800">{t("editorScreen.unsaved")}</span>}
         </div>
         <h2>{f.title}</h2>
@@ -1922,6 +1958,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         tabIndex={-1}
         className="scroll-mt-4 px-5 py-3 border-b border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
+        {panel === "publish" && <BookingCheck booking={booking} locale={locale} busy={acting} />}
         {publishBlocked && (
           <button className="flow-link" onClick={() => openPanel("review")}>
             {t("editor.schedule.blockedCta")} · {publishBlockers.length}
@@ -1953,7 +1990,14 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 size="sm"
                 variant="outline"
                 onClick={openSend}
-                disabled={publishBlocked || acting || isDirty || !confirmed || stale}
+                disabled={
+                  !booking.controls.manual ||
+                  publishBlocked ||
+                  acting ||
+                  isDirty ||
+                  !confirmed ||
+                  stale
+                }
               >
                 <Send className="h-3.5 w-3.5" />
                 {live.publishStatus === "sent"
@@ -2013,7 +2057,13 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 <Button
                   size="sm"
                   onClick={() => setLiveConfirmOpen(true)}
-                  disabled={!liveConfigured || acting || publishBlocked || !versionReady}
+                  disabled={
+                    !booking.controls.manual ||
+                    !liveConfigured ||
+                    acting ||
+                    publishBlocked ||
+                    !versionReady
+                  }
                 >
                   {publishingLive ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2072,7 +2122,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
           could fail and the only way to find out was to query the database.
           Shown regardless of connector, since the runner covers all of them.
         */}
-        {live.scheduledPublishStatus === "review_required" ? (
+        {booking.controls.cancel && live.scheduledPublishStatus === "review_required" ? (
           <div
             className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-3 space-y-2"
             role="status"
@@ -2094,6 +2144,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                   acting ||
                   publishBlocked ||
                   !canSchedule ||
+                  !booking.controls.schedule ||
                   !live.scheduledPublishAt ||
                   !(Date.parse(live.scheduledPublishAt) >= Date.now() + SCHEDULE_TICK_MS)
                 }
@@ -2124,7 +2175,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             </div>
             <p className="mt-0.5 text-xs text-destructive/90">{live.scheduledPublishError}</p>
           </div>
-        ) : live.scheduledPublishStatus === "pending" && live.scheduledPublishAt ? (
+        ) : booking.controls.cancel &&
+          live.scheduledPublishStatus === "pending" &&
+          live.scheduledPublishAt ? (
           <div
             className={
               "mt-3 rounded-md border px-3 py-2 " +
@@ -2163,6 +2216,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
           </div>
         ) : null}
         {canSchedule &&
+          booking.controls.schedule &&
           (live.scheduledPublishStatus === "pending" ||
             live.scheduledPublishStatus === "review_required") && (
             <button
@@ -2214,7 +2268,13 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               <Button
                 size="sm"
                 onClick={armSchedule}
-                disabled={!goLiveValid || acting || publishBlocked || !versionReady}
+                disabled={
+                  !booking.controls.schedule ||
+                  !goLiveValid ||
+                  acting ||
+                  publishBlocked ||
+                  !versionReady
+                }
               >
                 {scheduling ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -2371,7 +2431,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 e.preventDefault();
                 doPublishLive();
               }}
-              disabled={acting || !versionReady || publishBlocked}
+              disabled={!booking.controls.manual || acting || !versionReady || publishBlocked}
             >
               {publishingLive ? t("editor.liveModal.publishing") : t("editor.liveModal.publish")}
             </AlertDialogAction>

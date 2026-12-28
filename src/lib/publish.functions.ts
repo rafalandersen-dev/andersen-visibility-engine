@@ -301,6 +301,8 @@ export const publishContentFn = createServerFn({ method: "POST" })
     const { assertPublicationApproved } = await import("./publication-approval.server");
     await assertPublicationApproved(context.userId, asset, project, paths);
     await assertAssetSourcesCurrent(context.userId as string, asset);
+    const { assertManualQueueClear } = await import("./publication-queue-guard.server");
+    await assertManualQueueClear(context.userId, data);
     // Re-derive the body server-side — never forward client-supplied markdown.
     return publishDraftDirect({ ...draftPayloadFor(asset, project, paths), endpoint, secret });
   });
@@ -414,6 +416,8 @@ export const publishLiveFn = createServerFn({ method: "POST" })
     const { assertPublicationApproved } = await import("./publication-approval.server");
     await assertPublicationApproved(context.userId, asset, project, paths);
     await assertAssetSourcesCurrent(context.userId as string, asset);
+    const { assertManualQueueClear } = await import("./publication-queue-guard.server");
+    await assertManualQueueClear(context.userId, data);
     // ALWAYS refresh the draft before flipping live. The live instruction
     // carries NO content — the site's draft endpoint is the only thing that
     // transmits the body, and it upserts idempotently by assetId. Skipping this
@@ -436,6 +440,7 @@ export const publishLiveFn = createServerFn({ method: "POST" })
         });
         const { recheckCustomDraft } = await import("./custom-draft-recheck.server");
         await recheckCustomDraft(context.userId, asset, project, paths, draft.externalId);
+        await assertManualQueueClear(context.userId, data);
         return publishLiveDirect({
           projectId: project.id,
           assetId: asset.id,

@@ -71,6 +71,20 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("reloadWorkspaceForUser", () => {
+  it("preserves editor typing that starts during a queue read-back", async () => {
+    seedServer(18, [action("pa1", "pending")]);
+    await hydrateForUser("user1");
+    const start = getState();
+    seedServer(19, [action("pa1", "applied")]);
+    let clean = true;
+    const read = reloadWorkspaceForUser("user1", () => clean);
+    clean = false;
+    await expect(read).resolves.toBe("unsaved");
+    expect(getState()).toBe(start);
+    expect(getState().rev).toBe(18);
+    await expect(reloadWorkspaceForUser("user1", () => true)).resolves.toBe("applied");
+    expect(getState().rev).toBe(19);
+  });
   it("reloads new pendingActions/opportunity/rev even though the user is already hydrated", async () => {
     // Hydrate with a PENDING action (the pre-resolve UI state).
     seedServer(18, [action("pa1", "pending")], "");
