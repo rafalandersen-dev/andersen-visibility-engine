@@ -79,16 +79,23 @@ const finding = (
   opts: FindingOpts = {},
 ) => {
   const rec = opts.family === "recommendation_accuracy";
+  // A selected source passage can be inspected without claiming a complete answer.
+  // Leave the separate historical native-only fixtures in their original shape.
+  const sourceOnly = opts.evidence?.every((entry) => entry.kind === "source") === true;
   return {
     findingId,
     family: opts.family ?? ("citation_source" as const),
     evidence: opts.evidence ?? [{ kind: "answer" as const, id: ANSWER }],
     entityMatch: "confirmed" as const,
-    capture: { answerComplete: true, citationsComplete: true },
-    observation: opts.observation ?? "The answer cites a competitor but not this business.",
+    capture: { answerComplete: !sourceOnly, citationsComplete: !sourceOnly },
+    observation:
+      opts.observation ??
+      (sourceOnly
+        ? "The cited source documents the service."
+        : "The answer cites a competitor but not this business."),
     hypothesis: null,
-    competitorCited: rec ? null : true,
-    ownCited: rec ? null : false,
+    competitorCited: rec || sourceOnly ? null : true,
+    ownCited: rec || sourceOnly ? null : false,
     recommendation: null,
     support: opts.support ?? [],
     accuracy: opts.accuracy ?? [],
