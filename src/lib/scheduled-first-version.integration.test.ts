@@ -8,8 +8,15 @@ import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { publicationVersion } from "./publication-version";
 import { setPublicationApproval } from "./publication-approval.server";
 import { scheduleApprovedPublication } from "./schedule-approval.server";
-import { armSchedulerPublication } from "./scheduler-approval.server";
-import { publishAssetServerSide, writeScheduleMirror } from "./publish.server";
+import {
+  armSchedulerPublication,
+  writeSchedulerPublicationMirror,
+} from "./scheduler-approval.server";
+import {
+  publishAssetServerSide,
+  writeScheduleMirror,
+  recordScheduledPublishFailure,
+} from "./publish.server";
 import { runScheduledPublishes } from "./publish-cron.server";
 import type { ContentAsset, Project } from "./types";
 
@@ -266,6 +273,8 @@ async function prepare(
     [owner, project, asset],
   );
   const v1 = await publicationVersion(asset, project);
+  let automaticId: string | undefined;
+  let originalMirror: ContentAsset | undefined;
   if (engine === "manual") {
     await setPublicationApproval(target, { expectedVersion: v1, approved: true });
     const queued = await scheduleApprovedPublication(owner, "p", "a", publishAt);
@@ -282,16 +291,42 @@ async function prepare(
         engine === "weekly" ? "week:2099-09-14" : "2099-09",
       ])
     ).rows[0].lease;
-    await armSchedulerPublication(owner, asset, project, [asset], token, publishAt);
+    if (usingTransition) {
+      automaticId = await armSchedulerPublication(owner, asset, project, [asset], token, publishAt);
+      await writeSchedulerPublicationMirror(owner, project.id, asset, publishAt, automaticId);
+      originalMirror = (await h.read()).data.content[0];
+      expect(originalMirror).toMatchObject({
+        scheduledPublishAt: publishAt,
+        scheduledPublishQueueId: automaticId,
+        scheduledPublishStatus: "pending",
+      });
+      h.mutate.mockClear();
+    } else {
+      // The pre-activation database only has the legacy boolean endpoint.
+      // Simulate that older caller explicitly. Never infer a returned ID.
+      const legacy = await h.rpc("arm_scheduler_publication", {
+        p_user: owner,
+        p_project: project.id,
+        p_asset: asset.id,
+        p_expected: (await h.read()).rev,
+        p_hash: v1.hash,
+        p_publish: publishAt,
+        p_token: token,
+      });
+      expect(legacy.data).toBe(true);
+    }
   }
   const queued = (
     await db.query<{ id: string }>("SELECT id FROM scheduled_publishes WHERE status='pending'")
   ).rows[0];
+  if (engine !== "manual" && usingTransition) expect(automaticId).toBe(queued.id);
   const saved = {
-    ...asset,
-    scheduledPublishAt: publishAt,
-    scheduledPublishQueueId: engine === "manual" ? queued.id : undefined,
-    scheduledPublishStatus: "pending" as const,
+    ...(originalMirror ?? {
+      ...asset,
+      scheduledPublishAt: publishAt,
+      scheduledPublishQueueId: engine === "manual" ? queued.id : undefined,
+      scheduledPublishStatus: "pending" as const,
+    }),
     markdown: edit === "unchanged" ? asset.markdown : "Replacement text",
   };
   await db.query("UPDATE workspace_entities SET data=$1 WHERE collection='content'", [saved]);
@@ -1267,6 +1302,59 @@ it.each([
       }
       expect(h.send).not.toHaveBeenCalled();
       expect(await receipt()).toEqual([]);
+    });
+  },
+);
+
+it.each(["monthly", "weekly"] as const)(
+  "protects a %s booking when the owner takes over the same instant",
+  async (engine) => {
+    await withBoundBookings(async () => {
+      const { queued, v1 } = await prepare(engine, "unchanged");
+      expect((await h.read()).data.content[0].scheduledPublishQueueId).toBe(queued.id);
+      const next = await rebook(publishAt);
+      expect(next.id).not.toBe(queued.id);
+      await recordScheduledPublishFailure(owner, "a", "obsolete", true, false, "p", {
+        queueId: queued.id,
+        publishAt,
+      });
+      const saved = (await h.read()).data.content[0];
+      expect(saved).toMatchObject({
+        scheduledPublishQueueId: next.id,
+        scheduledPublishAt: publishAt,
+        scheduledPublishStatus: "pending",
+      });
+      expect(saved.scheduledPublishError).toBeUndefined();
+      expect(
+        (await db.query("SELECT id,status FROM scheduled_publishes ORDER BY status")).rows,
+      ).toEqual([
+        { id: queued.id, status: "cancelled" },
+        { id: next.id, status: "pending" },
+      ]);
+      expect(await runDue()).toMatchObject({ claimed: 1, published: 1, recordingFailed: 0 });
+      expect(h.send).toHaveBeenCalledOnce();
+      expect(await receipt()).toEqual([
+        { id: next.id, version_hash: v1.hash, outcome: "published" },
+      ]);
+      expect((await h.read()).data.content[0].scheduledPublishQueueId).toBeUndefined();
+    });
+  },
+);
+it.each(["monthly", "weekly"] as const)(
+  "keeps the original %s booking identity through the worker and receipt",
+  async (engine) => {
+    await withBoundBookings(async () => {
+      const { queued, v1 } = await prepare(engine, "unchanged");
+      expect((await h.read()).data.content[0].scheduledPublishQueueId).toBe(queued.id);
+      expect(await runDue()).toMatchObject({ claimed: 1, published: 1, recordingFailed: 0 });
+      expect(await runDue(150000)).toMatchObject({ claimed: 0 });
+      expect(h.send).toHaveBeenCalledOnce();
+      expect(await receipt()).toEqual([
+        { id: queued.id, version_hash: v1.hash, outcome: "published" },
+      ]);
+      const published = (await h.read()).data.content[0];
+      expect(published.livePublishStatus).toBe("published");
+      expect(published.scheduledPublishQueueId).toBeUndefined();
     });
   },
 );

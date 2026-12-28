@@ -44,7 +44,8 @@ const service = async <T = unknown>(query: string, args: unknown[] = []) =>
     await tx.exec("SET LOCAL ROLE service_role");
     return (await tx.query<{ result: T }>(query, args)).rows[0].result;
   });
-const rows = async (q: string, args: unknown[] = []) => (await db.query(q, args)).rows;
+const rows = async (q: string, args: unknown[] = []) =>
+  (await db.query<Record<string, unknown>>(q, args)).rows;
 const receipt = () => rows("SELECT snapshot->'scheduledOrigin' AS facts FROM publication_evidence");
 const setConfig = async (cfg: unknown, id = "p") => {
   await db.query(
@@ -77,14 +78,17 @@ const book = async (date = at) => {
     )
   ).id;
 };
-const arm = async (period = "2099-09") => {
+const arm = async (period = "2099-09", identified = false) => {
   const lease = await service<string>("SELECT claim_auto_scheduler_lease($1,'p',$2) AS result", [
     owner,
     period,
   ]);
   try {
-    return await service<boolean>(
-      "SELECT arm_scheduler_publication($1,'p','a',$2,$3,$4,$5) AS result",
+    return await service<boolean | string | null>(
+      identified
+        ? `SELECT arm_identified_scheduler_publication(p_user=>$1,p_project=>'p',p_asset=>'a',
+           p_expected=>$2,p_hash=>$3,p_publish=>$4,p_token=>$5) AS result`
+        : "SELECT arm_scheduler_publication($1,'p','a',$2,$3,$4,$5) AS result",
       [owner, await revision(), hash, at, lease],
     );
   } finally {
@@ -288,6 +292,45 @@ it("captures only new automatic admissions, never a refused duplicate", async ()
     { facts: { admission: explicit, savedPreparation: "autopilot" } },
   ]);
 });
+it("returns only a fresh automatic ID even when a cancelled booking shares its exact slot", async () => {
+  await db.exec(capture);
+  await db.exec(activate);
+  const old = await arm("2099-09", true);
+  expect(old).toMatch(/^[a-f0-9-]{36}$/);
+  expect(await arm("2099-09", true)).toBeNull();
+  expect(await arm()).toBe(false);
+  await db.query("UPDATE scheduled_publishes SET status='cancelled' WHERE id=$1", [old]);
+  const fresh = await arm("2099-09", true);
+  expect(fresh).toMatch(/^[a-f0-9-]{36}$/);
+  expect(fresh).not.toBe(old);
+  expect(
+    await rows(
+      `SELECT q.id,q.status FROM scheduled_publishes q
+    JOIN slot_transition.binding b ON b.queue_id=q.id
+    WHERE b.user_id=$1 AND b.project_id='p' AND b.asset_id='a' AND b.publish_at=$2
+      AND b.source=$3 AND b.version_hash=$4 ORDER BY q.status`,
+      [owner, at, automatic, hash],
+    ),
+  ).toEqual([
+    { id: old, status: "cancelled" },
+    { id: fresh, status: "pending" },
+  ]);
+  await blocked(rollback, "transition_active_rollback");
+  expect((await take()).id).toBe(fresh);
+});
+it("rolls back both approval and automatic insertion on a mismatched binding", async () => {
+  await db.exec(capture);
+  await db.exec(activate);
+  // Only the disposable fixture owner can simulate a corrupted capture.
+  await db.exec(`CREATE FUNCTION damage_binding() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN NEW.version_hash:=repeat('0',64); RETURN NEW; END; $$;
+    CREATE TRIGGER damage_binding BEFORE INSERT ON slot_transition.binding
+      FOR EACH ROW EXECUTE FUNCTION damage_binding();`);
+  await expect(arm("2099-09", true)).rejects.toThrow("transition_scheduler_identity_changed");
+  expect(await queue()).toEqual([]);
+  expect(await bindings()).toEqual([]);
+  expect(await rows("SELECT * FROM publication_approvals")).toEqual([]);
+});
 it("refuses a stale automatic claim even after a pause and resume", async () => {
   await db.exec(capture);
   await db.exec(activate);
@@ -418,6 +461,9 @@ it("preserves only service execution for scheduling and the bound worker, includ
     rows(
       `SELECT role,has_function_privilege(role,'public.schedule_approved_publication(uuid,text,text,bigint,text,timestamptz)','execute') AS manual,has_function_privilege(role,'public.arm_scheduler_publication(uuid,text,text,bigint,text,timestamptz,uuid)','execute') AS automatic FROM unnest(ARRAY['anon','authenticated','service_role']) role`,
     );
+  const identified =
+    "public.arm_identified_scheduler_publication(uuid,text,text,bigint,text,timestamptz,uuid)";
+  const absent = () => rows("SELECT to_regprocedure($1) IS NULL AS absent", [identified]);
   const start = await permissions();
   expect(start.map((r) => [r.manual, r.automatic])).toEqual([
     [false, false],
@@ -425,8 +471,28 @@ it("preserves only service execution for scheduling and the bound worker, includ
     [true, true],
   ]);
   await db.exec(capture);
+  expect(await absent()).toEqual([{ absent: true }]);
   expect(await permissions()).toEqual(start);
   await db.exec(activate);
+  expect(
+    await rows(
+      `SELECT prosecdef AS definer, proconfig AS config, prorettype::regtype::text AS result,
+      has_function_privilege('anon',oid,'execute') AS anon,
+      has_function_privilege('authenticated',oid,'execute') AS authenticated,
+      has_function_privilege('service_role',oid,'execute') AS service
+    FROM pg_proc WHERE oid=to_regprocedure($1)`,
+      [identified],
+    ),
+  ).toEqual([
+    {
+      definer: true,
+      config: ['search_path=""'],
+      result: "uuid",
+      anon: false,
+      authenticated: false,
+      service: true,
+    },
+  ]);
   expect(
     await rows(
       "SELECT has_function_privilege(role,'public.claim_bound_scheduled_publishes(integer,integer)','execute') AS allowed FROM unnest(ARRAY['anon','authenticated','service_role']) role",
@@ -440,6 +506,8 @@ it("preserves only service execution for scheduling and the bound worker, includ
   expect(await permissions()).toEqual(start);
   await db.exec(rollback);
   expect(await permissions()).toEqual(start);
+  expect(await absent()).toEqual([{ absent: true }]);
+  expect(await arm()).toBe(true);
 });
 
 it.each(["content", "projects"])(

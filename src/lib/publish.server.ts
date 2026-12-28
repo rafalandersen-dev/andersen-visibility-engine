@@ -517,7 +517,7 @@ export async function writeScheduleMirror(
   await mutateWorkspace(userId, (data) => ({
     data: applyAssetPatch(data, assetId, {
       scheduledPublishAt: publishAt,
-      // Automatic bookings return only a boolean. Never inherit a prior ID.
+      // Keep the acknowledgement for this booking. Never inherit a prior ID.
       scheduledPublishQueueId: queueId,
       // Explicit undefined: a first-publication row must not inherit an old intent.
       scheduledPublishedUpdate: updateIntent,

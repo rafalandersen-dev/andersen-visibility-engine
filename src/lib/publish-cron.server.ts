@@ -204,12 +204,14 @@ export async function runScheduledPublishes(
     batch_size: Math.max(1, Math.min(20, Number.isFinite(batchSize) ? Math.floor(batchSize) : 20)),
     max_attempts: MAX_PUBLISH_ATTEMPTS,
   });
-  if (error) {
-    console.error("[publish-cron] claim failed", error.message);
+  // A missing response cannot certify an empty queue. The RPC might have
+  // committed a claim before the response was lost. Never retry that claim here.
+  if (error || !Array.isArray(data)) {
+    console.error("[publish-cron] claim failed", error?.message ?? "invalid response");
     throw new Error("claim_failed");
   }
 
-  const rows = Array.isArray(data) ? (data as ScheduledRow[]) : [];
+  const rows = data as ScheduledRow[];
   const summary: RunSummary = {
     claimed: rows.length,
     published: 0,

@@ -34,6 +34,32 @@ END; $$;
 CREATE OR REPLACE FUNCTION slot_transition.enforcing() RETURNS boolean
 LANGUAGE sql STABLE SET search_path='' AS $$ SELECT true $$;
 
+-- The existing boolean admission holds the workspace lock and inserts a
+-- unique active asset only on true. Resolve its binding before either commits.
+CREATE FUNCTION public.arm_identified_scheduler_publication(p_user uuid,p_project text,p_asset text,p_expected bigint,p_hash text,p_publish timestamptz,p_token uuid)
+RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+DECLARE admitted boolean; fresh_id uuid;
+BEGIN
+ admitted:=public.arm_scheduler_publication(p_user,p_project,p_asset,p_expected,p_hash,p_publish,p_token);
+ IF admitted IS FALSE THEN RETURN NULL; END IF;
+ BEGIN
+  SELECT q.id INTO STRICT fresh_id
+  FROM public.scheduled_publishes q JOIN slot_transition.binding b ON b.queue_id=q.id
+  WHERE admitted IS TRUE AND q.status='pending'
+    AND (q.user_id,q.project_id,q.asset_id,q.publish_at)=(p_user,p_project,p_asset,p_publish)
+    AND (b.user_id,b.project_id,b.asset_id,b.publish_at)=(q.user_id,q.project_id,q.asset_id,q.publish_at)
+    AND b.source='arm_scheduler_publication' AND b.saved_mode='autopilot' AND b.version_hash=p_hash
+    AND NOT EXISTS(SELECT 1 FROM slot_transition.withdrawn w WHERE w.queue_id=q.id)
+  FOR UPDATE OF q,b;
+ EXCEPTION WHEN no_data_found OR too_many_rows THEN
+  RAISE EXCEPTION 'transition_scheduler_identity_changed';
+ END;
+ RETURN fresh_id;
+END; $$;
+REVOKE ALL ON FUNCTION public.arm_identified_scheduler_publication(uuid,text,text,bigint,text,timestamptz,uuid)
+ FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.arm_identified_scheduler_publication(uuid,text,text,bigint,text,timestamptz,uuid) TO service_role;
+
 -- Keep the existing fair-claim algorithm and its original ABI private.
 -- A stale public worker cannot claim a job once the new caller takes over.
 ALTER FUNCTION public.claim_scheduled_publishes(integer,integer) SET SCHEMA slot_transition;

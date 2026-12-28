@@ -22,10 +22,12 @@ const mocks = vi.hoisted(() => ({
   queue: vi.fn(),
 }));
 vi.mock("./weekly-preparation.server", () => ({ readSchedulerControl: mocks.control }));
-vi.mock("./scheduler-approval.server", () => ({
+vi.mock("./scheduler-approval.server", async (original) => ({
+  ...(await original<typeof import("./scheduler-approval.server")>()),
   armSchedulerPublication: async () => {
     const result = await mocks.insert();
     if (result.error) throw new Error("queue_failed");
+    return result.data;
   },
 }));
 vi.mock("./auto-scheduler-lease.server", () => ({
@@ -65,6 +67,7 @@ vi.mock("@/integrations/supabase/client.server", () => ({
 }));
 
 const now = new Date("2026-09-25T06:00:00Z");
+const queueId = "00000000-0000-4000-8000-000000000123";
 let workspace: WorkspaceData;
 beforeEach(() => {
   vi.clearAllMocks();
@@ -76,7 +79,7 @@ beforeEach(() => {
   mocks.acquire.mockResolvedValue("00000000-0000-4000-8000-000000000010");
   mocks.assertLease.mockResolvedValue(undefined);
   mocks.releaseLease.mockResolvedValue(undefined);
-  mocks.insert.mockResolvedValue({ data: null, error: null });
+  mocks.insert.mockResolvedValue({ data: queueId, error: null });
   mocks.heartbeat.mockResolvedValue({ data: null, error: null });
   mocks.discover.mockResolvedValue({ opportunities: [] });
   workspace = {
@@ -307,13 +310,18 @@ describe("autopilot budget failures", () => {
     let storedBeforeQueue: ContentAsset[] = [];
     mocks.insert.mockImplementationOnce(async () => {
       storedBeforeQueue = structuredClone(workspace.content as ContentAsset[]);
-      return { data: null, error: null };
+      return { data: queueId, error: null };
     });
     const result = await runMonthlyAutoScheduler(now);
     expect(result.projects[0]).toMatchObject({ generated: 1, armed: 1, held: 0 });
     expect(storedBeforeQueue).toHaveLength(1);
     expect(storedBeforeQueue[0].scheduledPublishAt).toBeUndefined();
-    expect((workspace.content as ContentAsset[])[0].scheduledPublishStatus).toBe("pending");
+    expect(storedBeforeQueue[0].scheduledPublishQueueId).toBeUndefined();
+    expect((workspace.content as ContentAsset[])[0]).toMatchObject({
+      scheduledPublishStatus: "pending",
+      scheduledPublishQueueId: queueId,
+      scheduledPublishAt: storedBeforeQueue[0].autoSchedulerPlannedAt,
+    });
     expect(mocks.mutate.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.insert.mock.invocationCallOrder[0],
     );
@@ -373,6 +381,7 @@ describe("autopilot budget failures", () => {
     expect(result.projects[0]).toMatchObject({ generated: 1, armed: 0, held: 1 });
     expect(workspace.content).toHaveLength(1);
     expect((workspace.content as ContentAsset[])[0].scheduledPublishAt).toBeUndefined();
+    expect((workspace.content as ContentAsset[])[0].scheduledPublishQueueId).toBeUndefined();
   });
 
   it.each([

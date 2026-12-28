@@ -14,6 +14,7 @@ BEGIN
   DROP FUNCTION slot_transition.guard_insert();
   DROP TRIGGER transition_queue ON public.scheduled_publishes;
   DROP FUNCTION slot_transition.guard_receipt(),slot_transition.guard_queue();
+  DROP FUNCTION public.arm_identified_scheduler_publication(uuid,text,text,bigint,text,timestamptz,uuid);
   DROP FUNCTION public.claim_bound_scheduled_publishes(integer,integer);
   ALTER FUNCTION slot_transition.claim_scheduled_publishes(integer,integer) SET SCHEMA public;
   GRANT EXECUTE ON FUNCTION public.claim_scheduled_publishes(integer,integer) TO service_role;

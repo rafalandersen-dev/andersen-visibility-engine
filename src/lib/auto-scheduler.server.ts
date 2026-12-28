@@ -41,7 +41,6 @@ import { GenerationResultUnavailableError } from "./generation-result.server";
 import { generateContentCore, generateOpportunitiesCore } from "./ai.functions";
 import { readWorkspaceRow, mutateWorkspace, type WorkspaceData } from "./workspace.server";
 import { buildActiveInternalPaths } from "./publish-targets";
-import { CLEARED_SCHEDULE_FIELDS } from "./publish-outcome";
 import { publishBlockers } from "./checklist";
 import { approveHook, newHookFromProposal, validateHook } from "./hook";
 import { isSitemapInventoryFresh } from "./sitemap";
@@ -621,8 +620,9 @@ async function runForProject(
       // Only a draft inserted by this mutation can inherit its auto approval.
       if (!p.armable || !persisted.result.newAssetIds.includes(p.asset.id)) continue;
       try {
-        const { armSchedulerPublication } = await import("./scheduler-approval.server");
-        await armSchedulerPublication(
+        const { armSchedulerPublication, writeSchedulerPublicationMirror } =
+          await import("./scheduler-approval.server");
+        const queueId = await armSchedulerPublication(
           userId,
           p.asset,
           liveProject,
@@ -630,32 +630,20 @@ async function runForProject(
           lease,
           p.slot.publishAt,
         );
+        report.armed++;
+        // The queue is authoritative. A failed display write must not rebook it.
+        await writeSchedulerPublicationMirror(
+          userId,
+          projectId,
+          p.asset,
+          p.slot.publishAt,
+          queueId,
+        ).catch(() => undefined);
       } catch {
-        report.notes.push(`"${p.asset.title}": queue insert failed — left as a ready draft.`);
-        continue;
+        report.notes.push(
+          `"${p.asset.title}" could not be confirmed. Check the queue before rescheduling.`,
+        );
       }
-      report.armed++;
-      await mutateWorkspace(userId, (data) => {
-        const wsContent = Array.isArray(data.content) ? (data.content as ContentAsset[]) : [];
-        return {
-          data: {
-            ...data,
-            content: wsContent.map((a) =>
-              a.id === p.asset.id
-                ? {
-                    ...a,
-                    // This booking returns no queue ID or live-update intent.
-                    ...CLEARED_SCHEDULE_FIELDS,
-                    scheduledPublishAt: p.slot.publishAt,
-                    scheduledPublishStatus: "pending" as const,
-                    scheduledPublishError: undefined,
-                  }
-                : a,
-            ),
-          },
-          result: null,
-        };
-      }).catch(() => undefined); // mirror is UI-only; the queue row is the truth
     }
   }
   for (const [i, opportunity] of candidates.entries()) {

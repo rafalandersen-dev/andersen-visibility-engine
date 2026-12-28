@@ -636,3 +636,17 @@ describe("interrupted booking notifications", () => {
     );
   });
 });
+
+it.each([null, {}, "missing"])(
+  "does not report a healthy empty queue for an unconfirmed claim response %j",
+  async (response) => {
+    mocked.rpc.mockImplementation(async (name) => ({
+      data: name === "claim_bound_scheduled_publishes" ? response : [],
+      error: null,
+    }));
+    await expect(runScheduledPublishes()).rejects.toThrow("claim_failed");
+    expect(mocked.rpc).toHaveBeenCalledTimes(2);
+    expect(mocked.publish).not.toHaveBeenCalled();
+    expect(mocked.update).not.toHaveBeenCalled();
+  },
+);
