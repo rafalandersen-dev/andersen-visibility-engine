@@ -509,6 +509,12 @@ it("keeps a cancellation on the approved callback, with no code and no second de
   expect(dest.searchParams.has("code")).toBe(false);
   expect(dest.searchParams.get("state")).toBe(state);
   await root();
+  expect(
+    await scalar(
+      "SELECT state IS NULL AND return_digest=sha256(convert_to($1,'UTF8')) FROM pilot_oauth.oauth_authorization_requests WHERE consumed_at IS NOT NULL",
+      [state],
+    ),
+  ).toBe(true);
   expect(await scalar("SELECT count(*)::int FROM pilot_oauth.oauth_authorization_codes")).toBe(0);
 });
 it("withholds the redirect when audit delivery fails, without replaying the transaction", async () => {
@@ -654,4 +660,181 @@ it("requires the same confirmed address at configuration, discovery and use", as
     expect(await scalar("SELECT public.pilot_project_resolve($1)", [hash])).toBeNull();
     expect((await start()).status).toBe(400);
   }
+});
+
+const cleanup = (limit: number | null) =>
+  scalar("SELECT pilot_bound.expire_unclaimed($1)", [limit]);
+const requests = "pilot_oauth.oauth_authorization_requests";
+const redeemRefresh = (refresh: string) =>
+  send(
+    new Request(PROJECT_TOKEN_URL, {
+      method: "POST",
+      body: new URLSearchParams({ ...base, grant_type: "refresh_token", refresh_token: refresh }),
+    }),
+  );
+
+it("validates the cleanup cap and limits cleanup to the fixture administrator", async () => {
+  await root();
+  expect(
+    await scalar(`SELECT count(*)::int FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
+    AND has_function_privilege(oid,'pilot_bound.expire_unclaimed(integer)','EXECUTE')`),
+  ).toBe(0);
+  for (const cap of [null, 0, -1, 101, 2147483647]) {
+    await db.exec("SAVEPOINT invalid");
+    await expect(cleanup(cap)).rejects.toMatchObject({ code: "22023" });
+    await db.exec("ROLLBACK TO invalid;RELEASE invalid");
+  }
+  expect(await cleanup(100)).toBe(0);
+});
+
+it("removes the oldest unclaimed rows first, supports rollback and preserves each exclusion", async () => {
+  expect(await configure()).toBe(true);
+  const recent = await requestId();
+  const expired: string[] = [];
+  for (let i = 0; i < 3; i++) expired.push(await requestId());
+  const used = await requestId();
+  const held = await requestId();
+  const chosen = await review();
+  const reviewed = await review();
+  await root();
+  for (const [i, id] of [...expired, used, held, chosen.req, reviewed.req].entries())
+    await db.query(
+      `UPDATE ${requests} SET created_at=now()-interval '2 hours',
+         expires_at=now()-interval '1 hour'+$2::int*interval '1 minute' WHERE id=$1`,
+      [id, i],
+    );
+  await db.query(`UPDATE ${requests} SET consumed_at=now()-interval '61 minutes' WHERE id=$1`, [
+    used,
+  ]);
+  await db.query(`UPDATE ${requests} SET review_owner=$1 WHERE id=$2`, [owner, held]);
+  // Simulate incomplete historical rows, exercising each independent check.
+  await db.query(`UPDATE ${requests} SET review_owner=NULL WHERE id IN ($1,$2)`, [
+    chosen.req,
+    reviewed.req,
+  ]);
+  await db.query("DELETE FROM pilot_bound.review WHERE request_id=$1", [chosen.req]);
+  await db.query("UPDATE pilot_life.choice SET request_id=gen_random_uuid() WHERE request_id=$1", [
+    reviewed.req,
+  ]);
+  const ids = async () =>
+    (await db.query<{ id: string }>(`SELECT id FROM ${requests} ORDER BY id`)).rows.map(
+      (r) => r.id,
+    );
+  const protectedIds = [recent, used, held, chosen.req, reviewed.req];
+  const snapshot = await ids();
+  expect(snapshot).toEqual([...protectedIds, ...expired].sort());
+  await db.exec("SAVEPOINT rehearsal");
+  expect(await cleanup(1)).toBe(1);
+  expect(await ids()).toEqual(snapshot.filter((id) => id !== expired[0]));
+  await db.exec("ROLLBACK TO rehearsal;RELEASE rehearsal");
+  expect(await ids()).toEqual(snapshot);
+  expect(await cleanup(2)).toBe(2);
+  expect(await ids()).toEqual([...protectedIds, expired[2]].sort());
+  expect(await cleanup(100)).toBe(1);
+  expect(await cleanup(100)).toBe(0);
+  expect(await ids()).toEqual(protectedIds.sort());
+});
+
+it("erases the raw state on approval, keeping refresh rotation and replay detection after cleanup", async () => {
+  expect(await configure()).toBe(true);
+  const { access, refresh } = await issue();
+  const unused = await requestId();
+  await root();
+  const evidence = async () =>
+    await scalar(
+      `SELECT count(*)::int FROM ${requests} r JOIN pilot_bound.review b ON b.request_id=r.id
+    WHERE r.consumed_at IS NOT NULL AND r.state IS NULL AND r.return_digest=b.state_digest
+    AND r.return_digest=sha256(convert_to($1,'UTF8'))`,
+      [state],
+    );
+  expect(await evidence()).toBe(1);
+  await db.query(
+    `UPDATE ${requests} SET created_at=now()-interval '1 hour',expires_at=now()-interval '50 minutes' WHERE id=$1`,
+    [unused],
+  );
+  expect(await cleanup(10)).toBe(1);
+  expect(await evidence()).toBe(1);
+  await serve();
+  expect((await read(access)).status).toBe(200);
+  const next = await redeemRefresh(refresh);
+  expect(next.status).toBe(200);
+  const token = (await next.json()).access_token;
+  expect((await read(token)).status).toBe(200);
+  await root();
+  expect(await cleanup(10)).toBe(0);
+  await serve();
+  expect((await redeemRefresh(refresh)).status).toBe(400);
+  expect((await read(token)).status).toBe(401);
+});
+
+it("withholds the callback when state changes before approval, and blocks damaged receipts after exchange", async () => {
+  expect(await configure()).toBe(true);
+  const command = await review();
+  await root();
+  await db.query(`UPDATE ${requests} SET state='replacement' WHERE id=$1`, [command.req]);
+  await serve();
+  const noReturn = vi.fn(async () => {});
+  expect(await action("finish", command, noReturn)).toBeNull();
+  expect(noReturn).not.toHaveBeenCalled();
+  const { access } = await issue();
+  const hash = await projectAccessHash(access);
+  for (const patch of [
+    "state='replacement'",
+    "return_digest=NULL",
+    "return_digest=sha256('wrong'::bytea)",
+  ]) {
+    await root();
+    await db.exec("SAVEPOINT damaged");
+    await db.exec(`UPDATE ${requests} SET ${patch} WHERE consumed_at IS NOT NULL`);
+    await serve();
+    expect(await scalar("SELECT public.pilot_project_resolve($1)", [hash])).toBeNull();
+    await root();
+    await db.exec("ROLLBACK TO damaged;RELEASE damaged");
+  }
+  await serve();
+  expect((await read(access)).status).toBe(200);
+});
+it("redacts only timed-out undecided reviews and preserves the grant and the next pending decision", async () => {
+  expect(await configure()).toBe(true);
+  const { access } = await issue();
+  const expired = await review();
+  const fresh = await review();
+  await root();
+  expect(
+    await scalar(`SELECT count(*)::int FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
+    AND has_function_privilege(oid,'pilot_bound.redact_abandoned(integer)','EXECUTE')`),
+  ).toBe(0);
+  const sweep = () => scalar("SELECT pilot_bound.redact_abandoned(10)");
+  expect(await sweep()).toBe(0);
+  const then = "now()-interval '10 minutes'";
+  await db.query(
+    `UPDATE ${requests} SET created_at=now()-interval '20 minutes',expires_at=${then} WHERE id=$1`,
+    [expired.req],
+  );
+  await db.query(
+    `UPDATE pilot_bound.review SET request_created=now()-interval '20 minutes',request_expires=${then},review_until=${then} WHERE request_id=$1`,
+    [expired.req],
+  );
+  expect(await sweep()).toBe(0);
+  await db.query(`UPDATE pilot_life.choice SET handle_until=${then} WHERE request_id=$1`, [
+    expired.req,
+  ]);
+  expect(await cleanup(100)).toBe(0);
+  expect(await sweep()).toBe(1);
+  expect(await sweep()).toBe(0);
+  expect(
+    await scalar(
+      `SELECT state IS NULL AND return_digest=sha256(convert_to($2,'UTF8')) AND consumed_at IS NULL FROM ${requests} WHERE id=$1`,
+      [expired.req, state],
+    ),
+  ).toBe(true);
+  expect(await scalar(`SELECT state FROM ${requests} WHERE id=$1`, [fresh.req])).toBe(state);
+  expect(await scalar("SELECT count(*)::int FROM pilot_bound.review")).toBe(3);
+  await serve();
+  const delivery = vi.fn(async () => {});
+  expect(await action("finish", expired, delivery)).toBeNull();
+  expect(delivery).not.toHaveBeenCalled();
+  expect(await action("finish", fresh, delivery)).toEqual(fresh);
+  expect(delivery).toHaveBeenCalledTimes(1);
+  expect((await read(access)).status).toBe(200);
 });

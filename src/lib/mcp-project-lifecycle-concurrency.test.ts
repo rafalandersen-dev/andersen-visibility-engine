@@ -1057,8 +1057,8 @@ it.skipIf(!bin)(
         COMMIT;`),
       ).toBe("t\n15\n0\n0\n1\n0\n1\nt");
 
-      // One fresh database and one install-to-teardown session. Both owners
-      // have the project. Both apps and callbacks qualify in the public registry.
+      // Keep installation and teardown in one session, including the temporary
+      // receipt. A second administrator connection only runs the cleanup check.
       sql("CREATE DATABASE private_fixture TEMPLATE template0;");
       database = "private_fixture";
       const outsider = randomUUID(),
@@ -1083,8 +1083,14 @@ it.skipIf(!bin)(
           THEN receipt := NULL;
         END;
         IF receipt IS NOT NULL THEN RAISE EXCEPTION 'unexpected trial receipt'; END IF;`;
-      expect(
-        sql(`
+      const held = randomUUID(),
+        available = randomUUID(),
+        fresh = randomUUID();
+      const privateScript = join(dir, "trial.sql"),
+        locked = join(dir, "trial.locked");
+      writeFileSync(
+        privateScript,
+        `
         SELECT current_database(),inet_server_addr() IS NULL; SHOW data_directory;
         ${fixture(owner, false, false)}
         ALTER TABLE auth.users ADD COLUMN email text, ADD COLUMN email_confirmed_at timestamptz;
@@ -1144,6 +1150,30 @@ it.skipIf(!bin)(
           (SELECT count(*) FROM pilot_oauth.oauth_consents),
           (SELECT count(*) FROM pilot_oauth.oauth_tokens),
           (SELECT count(*) FROM pilot_bound.issued);
+        SELECT count(*) FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
+          AND NOT has_function_privilege(oid,'pilot_bound.expire_unclaimed(integer)','EXECUTE');
+        INSERT INTO pilot_oauth.oauth_authorization_requests
+          (id,client_id,redirect_uri,scope,code_challenge,resource,created_at,expires_at)
+          SELECT id,'${source}','${redirect}','milo.projects.read','${challenge}','${PROJECT_RESOURCE}',
+            now()-interval '15 minutes',now()+offset_minutes*interval '1 minute'
+          FROM (VALUES ('${held}'::uuid,-2),('${available}'::uuid,-1),('${fresh}'::uuid,5)) s(id,offset_minutes);
+        BEGIN ISOLATION LEVEL READ COMMITTED;
+        SELECT id FROM pilot_oauth.oauth_authorization_requests WHERE id='${held}' FOR UPDATE
+        \\g ${locked}
+        DO $wait$
+        DECLARE deadline timestamptz := clock_timestamp()+interval '8 seconds';
+        BEGIN
+          WHILE EXISTS (SELECT FROM pilot_oauth.oauth_authorization_requests WHERE id='${available}') LOOP
+            IF clock_timestamp()>=deadline THEN RAISE EXCEPTION 'Cleanup did not commit while locked'; END IF;
+            PERFORM pg_sleep(0.02);
+          END LOOP;
+        END; $wait$;
+        COMMIT;
+        SELECT pilot_bound.expire_unclaimed(1);
+        SELECT pilot_bound.expire_unclaimed(100);
+        SELECT count(*),count(*) FILTER (WHERE id='${fresh}'),
+          count(*) FILTER (WHERE review_owner='${owner}' AND consumed_at IS NOT NULL)
+          FROM pilot_oauth.oauth_authorization_requests;
         UPDATE auth.users SET email='changed@studio.example' WHERE id='${owner}';
         BEGIN;
         ${service}
@@ -1152,8 +1182,41 @@ it.skipIf(!bin)(
         ${privateRollback()}
         SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname ~ '^pilot_project_';
         SELECT count(*) FROM pg_namespace WHERE nspname IN ('pilot_oauth','pilot_disconnect','pilot_life','pilot_bound');
-        SELECT a.registry=b.registry,a.tokens=b.tokens FROM saved_legacy a CROSS JOIN (${legacy}) b;`),
-      ).toBe(`private_fixture|t\n${data}\n3\nf\n0\nt\nt|f\nt\n1|1|1|1|1|1|1|1|1\nf|t\n0\n0\nt|t`);
+        SELECT a.registry=b.registry,a.tokens=b.tokens FROM saved_legacy a CROSS JOIN (${legacy}) b;`,
+      );
+      const installer = promisify(execFile)(
+        join(bin, "psql"),
+        [...client(), "-f", privateScript],
+        options,
+      );
+      const sweep = (async () => {
+        const deadline = Date.now() + 9000;
+        while (!existsSync(locked) || !readFileSync(locked, "utf8").trim()) {
+          if (Date.now() > deadline) throw Error("No private request lock observed");
+          await delay(20);
+        }
+        expect(readFileSync(locked, "utf8").trim()).toBe(held);
+        // Confirm actual contention before the sweep. The first request is the
+        // oldest eligible one, so a one-row batch must skip it to make progress.
+        return sql(`BEGIN ISOLATION LEVEL READ COMMITTED;
+          SET LOCAL lock_timeout=1500;
+          DO $probe$ BEGIN
+            PERFORM 1 FROM pilot_oauth.oauth_authorization_requests WHERE id='${held}' FOR UPDATE NOWAIT;
+            RAISE EXCEPTION 'Expected the oldest request to be locked';
+          EXCEPTION WHEN lock_not_available THEN NULL;
+          END; $probe$;
+          SELECT pilot_bound.expire_unclaimed(1);
+          SELECT count(*),count(*) FILTER (WHERE id='${held}'),count(*) FILTER (WHERE id='${available}')
+            FROM pilot_oauth.oauth_authorization_requests;
+          COMMIT;`);
+      })();
+      const [installed, swept] = await Promise.allSettled([installer, sweep]);
+      if (installed.status === "rejected") throw installed.reason;
+      if (swept.status === "rejected") throw swept.reason;
+      expect(swept.value).toBe("1\n3|1|0");
+      expect(installed.value.stdout.trim()).toBe(
+        `private_fixture|t\n${data}\n3\nf\n0\nt\nt|f\nt\n1|1|1|1|1|1|1|1|1\n3\n1\n0\n2|1|1\nf|t\n0\n0\nt|t`,
+      );
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {
