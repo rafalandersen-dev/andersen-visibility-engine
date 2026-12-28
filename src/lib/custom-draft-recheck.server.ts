@@ -21,8 +21,16 @@ export async function recheckCustomDraft(
   asset: ContentAsset,
   project: Project,
   paths: string[],
+  receivedId: string,
 ) {
   try {
+    if (
+      asset.livePublishStatus === "published" &&
+      asset.publishExternalId &&
+      receivedId &&
+      receivedId !== asset.publishExternalId
+    )
+      throw customDraftHeld();
     const row = await readWorkspaceRow(ownerId);
     if (!row) throw customDraftHeld();
     const saved = findAssetAndProject(row.data, asset.id);

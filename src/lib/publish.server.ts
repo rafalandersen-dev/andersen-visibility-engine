@@ -196,7 +196,13 @@ async function runConnectorPublishTransport(
     });
     externalId = draft.externalId || externalId;
     const { customDraftHeld, recheckCustomDraft } = await import("./custom-draft-recheck.server");
-    const checked = await recheckCustomDraft(userId, asset, project, knownInternalPaths);
+    const checked = await recheckCustomDraft(
+      userId,
+      asset,
+      project,
+      knownInternalPaths,
+      draft.externalId,
+    );
 
     // Persist the draft the moment it exists, BEFORE the live call. These are two
     // separate side effects on the customer's site; if the live step then fails,

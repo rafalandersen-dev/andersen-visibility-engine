@@ -83,6 +83,19 @@ describe("shared preparation-capacity alerts", () => {
       })[0].missing,
     ).toBe(slots.length - 1);
   });
+  it("reserves either repeated minute once for a held queue entry in its own project", () => {
+    const fold = {
+      ...project,
+      autoScheduler: { ...project.autoScheduler!, weekdays: [7], publishTime: "02:30" },
+    };
+    for (const hour of ["00", "01"]) {
+      const scheduled = [
+        { projectId: "p", status: "review_required", publishAt: `2026-10-25T${hour}:30:54.001Z` },
+      ] as ScheduledPublish[];
+      const projects = [fold, { ...fold, id: "other" }];
+      expect(scan({ projects, scheduled }).map((row) => row.missing)).toEqual([3, 4]);
+    }
+  });
   it("never borrows another project's drafts or queue slots", () => {
     const assets = slots.map((s) => ({
       projectId: "other",

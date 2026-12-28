@@ -70,6 +70,45 @@ describe("truthful weekly readiness", () => {
     ).toMatchObject({ state: "missing", title: null });
   });
 });
+describe("repeated local minute", () => {
+  const early = "2026-10-25T00:30:00Z";
+  const late = "2026-10-25T02:30:57.999+01:00";
+  const input = {
+    ...base,
+    weekStart: "2026-10-19",
+    now: new Date("2026-10-16T14:00:00Z"),
+    schedule: { ...base.schedule, weekdays: [7], publishTime: "02:30" },
+    assets: [{ ...asset, autoSchedulerPlannedAt: early }],
+  };
+  it.each([
+    ["pending", "queued"],
+    ["publishing", "publishing"],
+    ["published", "published"],
+    ["review_required", "held"],
+    ["cancelled", "cancelled"],
+    ["failed", "held"],
+  ] as const)("prefers a %s row in the later hour over an earlier mirror", (status, state) => {
+    const result = weeklyReadiness({
+      ...input,
+      queue: [{ assetId: "replacement", publishAt: late, status }],
+    });
+    expect(result.readiness[0]).toMatchObject({ state, assetId: "replacement", title: null });
+    expect(result.missing).toEqual([]);
+  });
+  it("reports competing bookings and preserves a later draft in its own project", () => {
+    const queue = [early, late].map((publishAt, i) => ({
+      publishAt,
+      assetId: "asset" + i,
+      status: "pending" as const,
+    }));
+    expect(weeklyReadiness({ ...input, queue }).readiness[0].state).toBe("conflict");
+    const assets = [{ ...asset, autoSchedulerPlannedAt: late }];
+    expect(weeklyReadiness({ ...input, assets }).readiness[0].state).toBe("drafted");
+    expect(weeklyReadiness({ ...input, assets, projectId: "q" }).readiness[0].state).toBe(
+      "missing",
+    );
+  });
+});
 describe("queue precedence over historical rows and stale mirrors", () => {
   const second = "2026-09-17T07:00:00Z";
   const old = {

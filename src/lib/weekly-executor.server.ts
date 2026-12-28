@@ -1,6 +1,7 @@
 import { assertImageGenerationAllowed } from "./ai-usage.server";
 import { dispatchWeeklyBatch } from "./weekly-dispatch";
 import { z } from "zod";
+import { weeklyStageHold } from "./weekly-readiness";
 import { localWeekStart } from "./weekly-preparation";
 import {
   readWeeklyPreparation as readWeeklyPreparationRaw,
@@ -259,8 +260,8 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     );
     if (
       !slot ||
-      ["queued", "publishing", "published", "cancelled"].includes(slot.state) ||
-      s.state === "cancelled" ||
+      ["queued", "publishing", "published", "cancelled", "held", "conflict"].includes(slot.state) ||
+      weeklyStageHold(slot, currentStages) ||
       Date.parse(s.publishAt) <= now.getTime()
     )
       return false;
@@ -396,6 +397,8 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
         !asset ||
         asset.status !== "Approved" ||
         scheduled?.state !== "drafted" ||
+        scheduled.assetId !== asset.id ||
+        weeklyStageHold(scheduled, stages) ||
         Date.parse(completed.publishAt) <= now.getTime()
       )
         continue;
@@ -440,8 +443,8 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
       );
       const row = readiness.readiness.find((r) => r.slotId === s.slotId)!;
       if (
-        owned.some((stage) => stage.state === "cancelled") ||
-        ["queued", "publishing", "published", "cancelled", "conflict"].includes(row.state)
+        weeklyStageHold(s, stages) ||
+        ["queued", "publishing", "published", "cancelled", "held", "conflict"].includes(row.state)
       )
         return false;
       if (Date.parse(s.publishAt) <= now.getTime()) return false;

@@ -366,6 +366,57 @@ describe("weekly executor integrated orchestration without live providers", () =
     });
     expect(h.generate).toHaveBeenCalledTimes(2);
   });
+  it.each(["pending", "review_required", "later-stage"] as const)(
+    "never dispatches existing early work over a later %s reservation",
+    async (reservation) => {
+      Object.assign(workspace.projects[0].autoScheduler!, {
+        weekdays: [7],
+        publishTime: "02:30",
+        mode: "auto_publish",
+      });
+      const publishAt = "2026-10-25T00:30:00.000Z";
+      const later = "2026-10-25T01:30:31.000Z";
+      workspace.content = [
+        {
+          id: "a",
+          projectId: "p",
+          title: "Approved",
+          status: "Approved",
+          autoSchedulerPlannedAt: publishAt,
+        } as ContentAsset,
+      ];
+      const saved = {
+        publishAt,
+        stage: "content",
+        state: "retained",
+        requestId: crypto.randomUUID(),
+        outputId: "a",
+        result: null,
+        inputHash: "a".repeat(64),
+        outputChanged: false,
+        deliveredAt: "2026-10-16T14:00:00Z",
+        period: "week:2026-10-19",
+      };
+      stages.push(saved);
+      if (reservation === "later-stage") {
+        stages.push({
+          ...saved,
+          stage: "research",
+          publishAt: later,
+          state: "unknown",
+          deliveredAt: null,
+        });
+      } else {
+        queue.push({ assetId: "b", publishAt: later, status: reservation });
+      }
+      const result = await runWeeklyProject(scope, new Date("2026-10-16T16:00:00Z"));
+      expect(result.period).toBe(saved.period);
+      expect(result.action).toBe(reservation === "pending" ? "queued" : "review-required");
+      expect(h.runStage).not.toHaveBeenCalled();
+      expect(h.approved).not.toHaveBeenCalled();
+      expect(h.arm).not.toHaveBeenCalled();
+    },
+  );
   it("treats cancelled history plus a current pending row as queued and never re-arms or regenerates", async () => {
     for (let i = 0; i < 6; i++) await runWeeklyProject(scope, now);
     workspace.projects[0].autoScheduler!.mode = "auto_publish";

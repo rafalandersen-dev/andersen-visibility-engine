@@ -131,6 +131,16 @@ describe("manual custom live publishing derives every target from approved serve
       expect(h.fetch).toHaveBeenCalledOnce();
     },
   );
+  it.each(["wrong-object", ["bad-id"], "   ", 13])(
+    "holds a changed or malformed draft identity before updating a live object (%j)",
+    async (externalId) => {
+      const row = await h.read();
+      row.data.content[0].livePublishStatus = "published";
+      h.fetch.mockResolvedValueOnce(Response.json({ ok: true, externalId }));
+      await expect(run(input)).rejects.toMatchObject({ permanent: true });
+      expect(h.fetch).toHaveBeenCalledOnce();
+    },
+  );
   it("does not send a draft or live request after approval refusal", async () => {
     h.approval.mockRejectedValueOnce(new Error("publication_approval_required"));
     await expect(run(input)).rejects.toThrow("publication_approval_required");

@@ -268,7 +268,7 @@ describe("scheduled published update at fire time", () => {
     expect(h.wp).not.toHaveBeenCalled();
   });
 
-  it.each(["move", "withdraw", "draftOnly", "body", "endpoint", "grant"])(
+  it.each(["move", "withdraw", "draftOnly", "body", "endpoint", "grant", "object"])(
     "stops before the live step after a project or consent change during draft delivery (%s)",
     async (change) => {
       const custom = armed({
@@ -298,6 +298,8 @@ describe("scheduled published update at fire time", () => {
         else if (change === "endpoint")
           (h.store.data.projects as { livePublishEndpoint: string }[])[0].livePublishEndpoint =
             "https://hook.example/other";
+        else if (change === "object")
+          return { externalId: "different-object", sentAt: "2026-11-17T08:00:00.000Z" };
         else h.approved.mockRejectedValueOnce(new Error("revoked"));
         return { externalId: "ext-1", sentAt: "2026-11-17T08:00:00.000Z" };
       });

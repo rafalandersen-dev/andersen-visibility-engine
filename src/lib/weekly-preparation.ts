@@ -2,7 +2,7 @@ import { z } from "zod";
 import {
   computeMonthlySlots,
   unfilledSchedulerSlots,
-  zonedTimeToUtc,
+  wallTimeInstants,
   type AutoSchedulerConfig,
   type ScheduleSlot,
 } from "./auto-scheduler";
@@ -52,9 +52,7 @@ export function localWeekStart(now: Date, timeZone: string) {
   const date = new Date(Date.UTC(p.year, p.month - 1, p.day));
   return dateText(new Date(date.getTime() - ((date.getUTCDay() || 7) - 1) * dayMs));
 }
-/** Nonexistent DST wall times remain uncovered; repeated times choose the
- * earlier occurrence deterministically. Never silently move a chosen local time. */
-export function weeklyWallTime(date: string, time: string, timeZone: string): string | null {
+function weeklyInstants(date: string, time: string, timeZone: string) {
   const day = calendarDate(date);
   if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw new Error("invalid_week_time");
   const [hour, minute] = time.split(":").map(Number);
@@ -65,19 +63,11 @@ export function weeklyWallTime(date: string, time: string, timeZone: string): st
     hour,
     minute,
   };
-  const guess = zonedTimeToUtc(target, timeZone).getTime();
-  const matches: number[] = [];
-  for (let delta = -180; delta <= 180; delta += 15) {
-    const instant = guess + delta * 60000;
-    const parts = localParts(new Date(instant), timeZone);
-    if (
-      Object.keys(target).every(
-        (key) => parts[key as keyof typeof parts] === target[key as keyof typeof target],
-      )
-    )
-      matches.push(instant);
-  }
-  return matches.length ? new Date(Math.min(...matches)).toISOString() : null;
+  return wallTimeInstants(target, timeZone);
+}
+/** Keep both instants for reservations, and plan only the earlier occurrence. */
+export function weeklyWallTime(date: string, time: string, timeZone: string): string | null {
+  return weeklyInstants(date, time, timeZone)[0]?.toISOString() ?? null;
 }
 export interface WeeklySlot extends ScheduleSlot {
   slotId: string;
@@ -124,30 +114,29 @@ export function planWeeklyPreparation(input: {
     const date = new Date(start.getTime() + i * dayMs);
     if (!weekdays.includes(date.getUTCDay() || 7)) continue;
     const localDate = dateText(date);
-    const publishAt = weeklyWallTime(
+    const [first, repeated] = weeklyInstants(
       localDate,
       input.schedule.publishTime,
       input.schedule.timeZone,
     );
-    if (!publishAt) {
+    if (!first) {
       issues.push({ localDate, reason: "nonexistent-local-time" });
       continue;
     }
-    slots.push({ localDate, publishAt, slotId: `${input.projectId}:${publishAt}` });
+    const publishAt = first.toISOString();
+    slots.push({
+      localDate,
+      publishAt,
+      ...(repeated ? { repeatedAt: repeated.toISOString() } : {}),
+      slotId: `${input.projectId}:${publishAt}`,
+    });
   }
   // Resolve monthly legacy reservations against their whole original month,
   // then intersect with this week. Never reserve the same old draft anew weekly.
   const available = new Set<string>();
   for (const month of new Set(slots.map((s) => s.localDate.slice(0, 7)))) {
     const [year, number] = month.split("-").map(Number);
-    const allMonth = computeMonthlySlots(year, number, input.schedule).flatMap((slot) => {
-      const publishAt = weeklyWallTime(
-        slot.localDate,
-        input.schedule.publishTime,
-        input.schedule.timeZone,
-      );
-      return publishAt ? [{ ...slot, publishAt }] : [];
-    });
+    const allMonth = computeMonthlySlots(year, number, input.schedule);
     const assets = input.assets.filter(
       (a) =>
         a.projectId === input.projectId &&

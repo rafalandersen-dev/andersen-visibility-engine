@@ -69,6 +69,24 @@ describe("weekly preparation horizon", () => {
     expect(result.missing).toEqual([]);
     expect(result.issues).toEqual([{ localDate: "2026-03-29", reason: "nonexistent-local-time" }]);
   });
+  it("uses the same repeated-hour reservation for a single project in both planners", () => {
+    const args = {
+      ...base,
+      weekStart: "2026-10-19",
+      now: new Date("2026-10-16T14:00:00Z"),
+      schedule: { ...base.schedule, weekdays: [7], publishTime: "02:30" },
+      assets: [{ projectId: "p", autoSchedulerPlannedAt: "2026-10-25T01:30:00Z" }],
+    };
+    expect(planWeeklyPreparation(args).missing).toEqual([]);
+    expect(planWeeklyPreparation({ ...args, projectId: "other" }).missing).toEqual([
+      {
+        localDate: "2026-10-25",
+        publishAt: "2026-10-25T00:30:00.000Z",
+        repeatedAt: "2026-10-25T01:30:00.000Z",
+        slotId: "other:2026-10-25T00:30:00.000Z",
+      },
+    ]);
+  });
   it("reports inadequate review lead time while preserving later slots", () => {
     const result = planWeeklyPreparation({ ...base, now: new Date("2026-09-14T08:00:00Z") });
     expect(result.missing.map((s) => s.localDate)).toEqual(["2026-09-17"]);

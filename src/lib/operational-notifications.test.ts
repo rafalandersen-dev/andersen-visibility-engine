@@ -227,6 +227,37 @@ describe("server operational alert conditions", () => {
       }).find((e) => e.kind === "cadence_gap")?.detail,
     ).toMatchObject({ missing: 2, total: 2 });
   });
+  it("reports each project's first uncovered slot across a year boundary", () => {
+    const args = {
+      projects: [project, { ...project, id: "other" }],
+      now: new Date("2026-12-24T11:00:00Z"),
+      scheduled: [
+        { ...scheduled, status: "published" as const, publishAt: "2026-12-29T08:00:00Z" },
+      ],
+    };
+    const gaps = scan(args).filter((e) => e.kind === "cadence_gap");
+    expect(gaps.map((e) => [e.projectId, e.dueAt, e.detail.missing])).toEqual([
+      ["p", "2026-12-31T08:00:00.000Z", 1],
+      ["other", "2026-12-29T08:00:00.000Z", 2],
+    ]);
+    const empty = scan({ ...args, scheduled: [] }).filter((e) => e.kind === "cadence_gap");
+    expect(gaps.map((e) => e.key)).toEqual(empty.map((e) => e.key));
+  });
+
+  it.each(["00", "01"])("counts a booking in either repeated minute (%s UTC)", (hour) => {
+    const events = scan({
+      projects: [
+        {
+          ...project,
+          autoScheduler: { ...project.autoScheduler!, weekdays: [7], publishTime: "02:30" },
+        },
+      ],
+      now: new Date("2026-10-16T10:00:00Z"),
+      scheduled: [{ ...scheduled, status: "published", publishAt: `2026-10-25T${hour}:30:41Z` }],
+    });
+    expect(events.filter((e) => e.kind === "cadence_gap")).toEqual([]);
+  });
+
   it("does not count unapproved content as a covered pending slot", () => {
     const events = scan({
       assets: [asset],

@@ -260,6 +260,13 @@ export async function publishDraftDirect(
 
     const body = await postWebsite(url, secret, payload, "draft");
     const draftUrl = asString(body.draftUrl);
+    if (
+      body.externalId != null &&
+      (typeof body.externalId !== "string" ||
+        body.externalId.trim() !== body.externalId ||
+        body.externalId.length > 500)
+    )
+      throw ambiguousTransportFailure(PUBLICATION_UNCONFIRMED);
     const externalId = asString(body.externalId);
 
     console.info("[publish.functions] draft accepted", {
@@ -428,7 +435,7 @@ export const publishLiveFn = createServerFn({ method: "POST" })
           secret,
         });
         const { recheckCustomDraft } = await import("./custom-draft-recheck.server");
-        await recheckCustomDraft(context.userId, asset, project, paths);
+        await recheckCustomDraft(context.userId, asset, project, paths, draft.externalId);
         return publishLiveDirect({
           projectId: project.id,
           assetId: asset.id,

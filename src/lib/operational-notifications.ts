@@ -1,6 +1,7 @@
 import type { ContentAsset, Opportunity, Project, ScheduledPublish } from "./types";
 import {
   computeMonthlySlots,
+  matchesScheduleSlot,
   normalizeAutoSchedulerConfig,
   zonedTimeToUtc,
 } from "./auto-scheduler";
@@ -254,25 +255,26 @@ export function operationalNotifications(args: {
     const slots = [...months.values()]
       .flatMap((d) => computeMonthlySlots(d.getUTCFullYear(), d.getUTCMonth() + 1, cfg))
       .filter((s) => s.localDate >= startDay && s.localDate < endDay);
-    const covered = slots.filter((slot) =>
-      queue.some((q) => {
-        const asset = byId.get(q.assetId);
-        return (
-          Date.parse(q.publishAt) === Date.parse(slot.publishAt) &&
-          ["pending", "publishing", "published"].includes(q.status) &&
-          (q.status === "published" ||
-            (asset && publishReadiness(asset, project, args.assets).ready))
-        );
-      }),
-    ).length;
-    if (covered < slots.length)
+    const missing = slots.filter(
+      (slot) =>
+        !queue.some((q) => {
+          const asset = byId.get(q.assetId);
+          return (
+            matchesScheduleSlot(slot, q.publishAt) &&
+            ["pending", "publishing", "published"].includes(q.status) &&
+            (q.status === "published" ||
+              (asset && publishReadiness(asset, project, args.assets).ready))
+          );
+        }),
+    );
+    if (missing.length)
       add(
         "cadence_gap",
         project.id,
         project.businessName || project.name,
-        slots[0]?.publishAt ?? null,
+        missing[0].publishAt,
         JSON.stringify([startDay, cfg.weekdays, cfg.publishTime, timeZone]),
-        { missing: slots.length - covered, total: slots.length },
+        { missing: missing.length, total: slots.length },
       );
   }
   if (events.length > 500) throw new Error("notification_scan_too_large");
