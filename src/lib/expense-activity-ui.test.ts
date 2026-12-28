@@ -1,3 +1,4 @@
+import { taskLabels } from "@/i18n/operations-monitor";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
@@ -180,3 +181,51 @@ it("separates an unavailable task breakdown from a verified empty month", () => 
   );
   expect(empty).toContain("No AI attempts recorded");
 });
+
+it.each(["en", "pl", "sv", "da"] as const)(
+  "shows marked retries inside website checks with their own settlement status in %s",
+  (lang) => {
+    const labels = taskLabels[lang];
+    const html = (amount: number | null) =>
+      renderToStaticMarkup(
+        createElement(ExpenseActivity, {
+          lang,
+          data: {
+            ...data,
+            tasks: [
+              {
+                ...noPrice,
+                category: "website",
+                auditRetries: {
+                  attempts: 2,
+                  settled: amount === null ? 0 : 1,
+                  spent: amount,
+                  reserved: 500000,
+                },
+              },
+            ],
+          },
+        }),
+      );
+    const section = html(null).split("<h5")[1].split("</dl>")[0];
+    expect(section).toContain(labels.auditRetries);
+    expect(section).toContain(labels.auditRetryHint);
+    expect(section).toContain(labels.none);
+    expect(html(0).split("<h5")[1].split("</dl>")[0]).not.toContain(labels.none);
+    expect(html(127).split("<h5")[1]).toContain(
+      new Intl.NumberFormat(lang, {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 6,
+      }).format(0.000127),
+    );
+    expect(
+      renderToStaticMarkup(
+        createElement(ExpenseActivity, {
+          lang,
+          data: { ...data, tasks: [{ ...noPrice, category: "website" }] },
+        }),
+      ),
+    ).not.toContain(labels.auditRetries);
+  },
+);

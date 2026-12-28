@@ -194,6 +194,30 @@ function TaskActivity({
                 </div>
               ))}
             </dl>
+            {task.category === "website" && task.auditRetries && task.auditRetries.attempts > 0 && (
+              <div className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm">
+                <h5 className="font-medium">{t.auditRetries}</h5>
+                <p className="mt-1 text-xs text-muted-foreground">{t.auditRetryHint}</p>
+                <dl className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
+                  {[
+                    [t.attempts, n.format(task.auditRetries.attempts)],
+                    [t.settled, n.format(task.auditRetries.settled)],
+                    [labels[lang][3], amount.format(task.auditRetries.reserved / 1e6)],
+                    [
+                      labels[lang][2],
+                      task.auditRetries.spent === null
+                        ? t.none
+                        : amount.format(task.auditRetries.spent / 1e6),
+                    ],
+                  ].map(([label, value]) => (
+                    <div className="min-w-0" key={label}>
+                      <dt className="text-xs text-muted-foreground">{label}</dt>
+                      <dd className="tabular-nums">{value}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </div>
+            )}
           </li>
         ))}
       </ul>
