@@ -61,6 +61,41 @@ describe("Today selects real next work without mutating it", () => {
     );
     expect(result).toMatchObject({ asset: { id: "first" }, stage: "armed" });
   });
+  it("selects the earliest actual publication time across offset formats and keeps scheduled updates live", () => {
+    const first = asset({ ...armed, scheduledPublishAt: "2099-12-28T10:00:00+04:00" });
+    const later = asset({ ...armed, id: "later", scheduledPublishAt: "2099-12-28T07:00:00Z" });
+    const update = {
+      ...first,
+      livePublishStatus: "published" as const,
+      scheduledPublishedUpdate: { queueId: "q", versionHash: "v", identity: "i" },
+    };
+    expect(todayFocus([opportunity()], [later, first])).toMatchObject({
+      stage: "armed",
+      asset: first,
+    });
+    expect(todayFocus([opportunity()], [later, update])).toMatchObject({
+      stage: "live",
+      asset: update,
+    });
+    expect(todayFocus([opportunity({ status: "archived" })], [update])).toMatchObject({
+      stage: "live",
+      asset: update,
+    });
+    expect(todayFocus([opportunity({ deletedAt: "2026-10-22" })], [update])).toMatchObject({
+      stage: "live",
+      asset: update,
+    });
+    expect(todayFocus([], [update, asset({ id: "draft", status: "Draft" })])).toMatchObject({
+      stage: "live",
+      asset: update,
+    });
+    expect(
+      todayFocus([], [update, asset({ id: "error", scheduledPublishStatus: "failed" })]),
+    ).toMatchObject({ stage: "needs_fixing", asset: { id: "error" } });
+    expect(
+      todayFocus([], [update, asset({ id: "held", scheduledPublishStatus: "review_required" })]),
+    ).toMatchObject({ stage: "in_review", asset: { id: "held" } });
+  });
   it("never hides an armed article behind a newer inert draft or an archived opportunity", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-10-23T12:00:00Z"));
