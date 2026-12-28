@@ -151,6 +151,7 @@ async function updateMirror(
           : {
               scheduledPublishAt: booking.publishAt,
               scheduledPublishQueueId: booking.queueId,
+              scheduledUpdateFailure: undefined,
               scheduledPublishedUpdate: intent,
               sourceHeldPublishAt: undefined,
               scheduledPublishStatus: "pending",

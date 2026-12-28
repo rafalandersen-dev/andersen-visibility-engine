@@ -159,6 +159,7 @@ export const CLEARED_SCHEDULE_FIELDS: Partial<ContentAsset> = {
   scheduledPublishAt: undefined,
   scheduledPublishQueueId: undefined,
   scheduledPublishStatus: undefined,
+  scheduledUpdateFailure: undefined,
   scheduledPublishedUpdate: undefined,
 };
 
@@ -247,10 +248,19 @@ export function scheduledPublishFailurePatch(
   message: string,
   terminal: boolean,
   preserveSourceSchedule: boolean,
+  booking?: { queueId: string; publishAt: string },
 ): Partial<ContentAsset> {
   if (!terminal) return { scheduledPublishError: message };
   return {
     scheduledPublishStatus: "failed",
+    // The failed update can still be inspected after the armed fields are cleared.
+    // Copy only the exact row reference, never a delivery object or a retry instruction.
+    scheduledUpdateFailure:
+      booking &&
+      asset.scheduledPublishedUpdate?.queueId === booking.queueId &&
+      matchesScheduledBooking(asset, booking)
+        ? { queueId: booking.queueId, publishAt: booking.publishAt }
+        : undefined,
     scheduledPublishError: message,
     scheduledPublishAt: undefined,
     scheduledPublishQueueId: undefined,

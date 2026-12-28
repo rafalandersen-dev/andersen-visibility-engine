@@ -439,3 +439,66 @@ describe("server notification snapshot boundary", () => {
     expect(await runOperationalNotificationSweep()).toEqual({ scanned: 1, failed: 1, stale: 0 });
   });
 });
+
+it("syncs a failed update once, preserves its queue reference and clears it after recovery", async () => {
+  const user = "00000000-0000-4000-8000-000000000001";
+  const id = "00000000-0000-4000-8000-0000000000aa";
+  const now = new Date("2026-09-05T12:00:00Z");
+  const when = "2026-09-04T09:00:00Z";
+  const row = {
+    id,
+    asset_id: "a",
+    project_id: "p",
+    publish_at: when,
+    status: "failed",
+    attempts: 1,
+    created_at: "2026-09-01T08:00:00Z",
+    last_error: "private connector body",
+  };
+  const item = {
+    id: "a",
+    projectId: "p",
+    title: "Example article",
+    status: "Approved",
+    livePublishStatus: "published",
+    liveUrl: "https://site.invalid/a",
+    updatedAt: when,
+  };
+  const project = { id: "p", name: "Example", businessName: "Example" };
+  const snapshot = (rev: number, more = {}) => ({
+    rev,
+    data: { projects: [project], content: [{ ...item, ...more }], opportunities: [] },
+  });
+  mocks.workspace.mockResolvedValue(
+    snapshot(9, {
+      scheduledPublishStatus: "failed",
+      scheduledUpdateFailure: { queueId: id, publishAt: when },
+      scheduledPublishError: "private diagnostic",
+    }),
+  );
+  mocks.query.mockImplementation(async (name) =>
+    name === "scheduled_publishes"
+      ? { data: [row], count: 1, error: null }
+      : { data: [], count: 0, error: null },
+  );
+  vi.stubEnv("OPERATIONAL_EMAIL_ENABLED", "true");
+  vi.stubEnv("OPERATIONAL_EMAIL_ALLOWED_USER_IDS", user);
+  expect(await refreshOperationalNotifications(user, now)).toBe(true);
+  const sync = mocks.rpc.mock.calls.find(
+    ([name]) => name === "sync_operational_notifications",
+  )?.[1];
+  expect(sync).toMatchObject({
+    p_user: user,
+    p_workspace_rev: 9,
+    p_events: [{ kind: "publication_failed", targetId: "a", detail: { queueId: id } }],
+  });
+  expect(JSON.stringify(sync)).not.toContain("private");
+  expect(mocks.rpc).toHaveBeenLastCalledWith("queue_operational_email_digest", { p_user: user });
+  mocks.workspace.mockResolvedValue(snapshot(10));
+  mocks.rpc.mockClear();
+  expect(await refreshOperationalNotifications(user, new Date(now.getTime() + 60000))).toBe(true);
+  expect(mocks.rpc).toHaveBeenCalledWith(
+    "sync_operational_notifications",
+    expect.objectContaining({ p_workspace_rev: 10, p_events: [] }),
+  );
+});

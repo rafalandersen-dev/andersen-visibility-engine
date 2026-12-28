@@ -430,3 +430,28 @@ it("keeps a previous uncertain manual publication separate from a stale revision
     (await lab.db.query("SELECT count(*)::int AS n FROM publication_send_holds")).rows,
   ).toEqual([{ n: 1 }]);
 });
+
+it("retires the failed update reference when booking a new update on the same live article", async () => {
+  const previous = { queueId: "00000000-0000-4000-8000-000000000022", publishAt: slot };
+  const failed: ContentAsset = {
+    ...draft,
+    livePublishStatus: "published",
+    wordpressPostId: 77,
+    liveUrl: "https://site.invalid/studio",
+    scheduledPublishStatus: "failed",
+    scheduledUpdateFailure: previous,
+    scheduledPublishError: "old",
+  };
+  await fresh(failed);
+  const first = await arm(failed);
+  const saved = await current();
+  expect(first.id).not.toBe(previous.queueId);
+  expect(saved.asset.scheduledUpdateFailure).toBeUndefined();
+  expect(saved.asset.scheduledPublishError).toBeUndefined();
+  expect(saved.asset.scheduledPublishedUpdate?.queueId).toBe(first.id);
+  expect(await cancel(await inspect())).toEqual({ cancelled: true });
+  const closed = await current();
+  expect(closed.asset.scheduledUpdateFailure).toBeUndefined();
+  expect(closed.asset.liveUrl).toBe(failed.liveUrl);
+  expect((await queue()).map((r) => r.status)).toEqual(["cancelled"]);
+});

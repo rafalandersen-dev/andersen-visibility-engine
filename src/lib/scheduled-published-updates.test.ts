@@ -469,6 +469,34 @@ describe("scheduled published update at fire time", () => {
     expect(h.store.data).toEqual(before);
   });
 
+  it("keeps only the exact failed update reference after a worker parks a live article", async () => {
+    seed({ ...armed(), scheduledPublishQueueId: QUEUE });
+    await recordScheduledPublishFailure(owner, "a", "private refusal", true, false, "p", {
+      ...booking,
+      delivery: { matches: () => true },
+    });
+    expect(stored()).toMatchObject({
+      scheduledUpdateFailure: booking,
+      livePublishStatus: "published",
+      liveUrl: live.liveUrl,
+      scheduledPublishStatus: "failed",
+    });
+    expect(stored().scheduledUpdateFailure).toEqual(booking);
+    expect(stored().scheduledPublishedUpdate).toBeUndefined();
+    expect(stored().scheduledPublishQueueId).toBeUndefined();
+    expect(h.wp).not.toHaveBeenCalled();
+  });
+  it("retains no incident for a retryable failure, an unbound publication or a success", async () => {
+    seed(armed());
+    await recordScheduledPublishFailure(owner, "a", "temporary", false, false, "p", booking);
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+    seed({ ...live, scheduledPublishQueueId: QUEUE });
+    await recordScheduledPublishFailure(owner, "a", "refusal", true, false, "p", booking);
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+    seed({ ...armed(), scheduledUpdateFailure: booking });
+    await fire();
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+  });
   it("still records a source hold for the same booking at an equivalent offset", async () => {
     seed(armed());
     await recordScheduledPublishFailure(owner, "a", "Source unavailable", true, true, "p", booking);

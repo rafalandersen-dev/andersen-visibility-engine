@@ -389,3 +389,130 @@ describe("server operational alert conditions", () => {
       );
   });
 });
+
+describe("failed updates to a previously published article", () => {
+  const queueId = "00000000-0000-4000-8000-0000000000aa";
+  const olderId = "00000000-0000-4000-8000-0000000000bb";
+  const failed = {
+    ...scheduled,
+    id: queueId,
+    publishAt: "2026-09-04T08:00:00.123456Z",
+    status: "failed" as const,
+    attempts: 3,
+    lastError: "private supplier body",
+  };
+  const old = { ...failed, id: olderId, createdAt: "2026-08-31T12:00:00Z" };
+  const live = {
+    ...asset,
+    livePublishStatus: "published" as const,
+    liveUrl: "https://site.invalid/a",
+    livePublishedAt: "2026-07-01T10:00:00Z",
+  };
+  const ref = { queueId, publishAt: "2026-09-04T10:00:00.123456+02:00" };
+  const terminal = {
+    ...live,
+    scheduledPublishStatus: "failed" as const,
+    scheduledUpdateFailure: ref,
+    scheduledPublishError: "private update details",
+  };
+  const interrupted = {
+    ...live,
+    scheduledPublishStatus: "pending" as const,
+    scheduledPublishAt: ref.publishAt,
+    scheduledPublishQueueId: queueId,
+    scheduledPublishedUpdate: {
+      queueId,
+      versionHash: "a".repeat(64),
+      identity: "private bound identity",
+    },
+  };
+  const failures = (item: ContentAsset, rows: ScheduledPublish[] = [old, failed]) =>
+    scan({ assets: [item], scheduled: rows }).filter((e) => e.kind === "publication_failed");
+  it.each([terminal, interrupted])(
+    "reports only the confirmed failed update after a terminal or interrupted write %#",
+    (item) => {
+      const events = failures(item);
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        targetId: asset.id,
+        projectId: project.id,
+        dueAt: failed.publishAt,
+        detail: { queueId },
+      });
+      expect(JSON.stringify(events)).not.toContain("private");
+      expect(failures(item, [failed, old])).toEqual(events);
+    },
+  );
+  it("keeps the incident key stable when the worker finishes writing to the editor", () => {
+    const before = failures(interrupted);
+    expect(before).toHaveLength(1);
+    expect(failures(terminal)).toEqual(before);
+  });
+  it("still recognizes a legacy pending update carrying only its own exact row ID", () => {
+    expect(failures({ ...interrupted, scheduledPublishQueueId: undefined })).toHaveLength(1);
+  });
+  it("keeps the current update distinct from an older failure at the identical instant", () => {
+    expect(
+      failures({ ...terminal, livePublishStatus: "failed" }).map((e) => e.detail.queueId),
+    ).toEqual([queueId]);
+  });
+  it.each([terminal, interrupted])(
+    "does not revive a prior alert when a replacement is active or has since closed %#",
+    (item) => {
+      for (const status of [
+        "pending",
+        "publishing",
+        "review_required",
+        "cancelled",
+        "published",
+        "failed",
+      ] as const) {
+        const replacement = { ...old, status, createdAt: "2026-09-01T00:00:00.000001Z" };
+        expect(failures(item, [failed, replacement])).toEqual([]);
+      }
+      expect(failures(item, [failed, { ...old, status: "pending" }])).toEqual([]);
+    },
+  );
+  it.each([terminal, interrupted])(
+    "requires one exact failed booking in the project at full timestamp precision %#",
+    (item) => {
+      for (const changes of [
+        { projectId: "elsewhere" },
+        { assetId: "b" },
+        { id: olderId },
+        { publishAt: "2026-09-04T08:00:00.123457Z" },
+        { publishAt: "invalid" },
+      ]) {
+        expect(failures(item, [{ ...failed, ...changes }])).toEqual([]);
+      }
+      for (const status of [
+        "pending",
+        "publishing",
+        "review_required",
+        "cancelled",
+        "published",
+      ] as const) {
+        expect(failures(item, [{ ...failed, status }])).toEqual([]);
+      }
+      expect(failures(item, [])).toEqual([]);
+    },
+  );
+  it("suppresses cleared, stale, unbound, contradictory and malformed article references", () => {
+    const variants = [
+      live,
+      { ...live, scheduledPublishStatus: "failed" },
+      { ...terminal, scheduledUpdateFailure: undefined },
+      { ...terminal, scheduledUpdateFailure: { ...ref, publishAt: "invalid" } },
+      { ...terminal, scheduledUpdateFailure: { ...ref, queueId: olderId } },
+      { ...terminal, scheduledPublishStatus: "pending" },
+      { ...terminal, scheduledPublishAt: ref.publishAt },
+      { ...terminal, scheduledPublishQueueId: queueId },
+      { ...terminal, scheduledPublishedUpdate: interrupted.scheduledPublishedUpdate },
+      { ...interrupted, scheduledPublishedUpdate: undefined },
+      { ...interrupted, scheduledPublishQueueId: olderId },
+      { ...interrupted, scheduledPublishStatus: "review_required" },
+      { ...interrupted, scheduledPublishAt: "2026-09-04T08:00:00.123455Z" },
+    ];
+    for (const v of variants) expect(failures(v as ContentAsset, [failed])).toEqual([]);
+  });
+});

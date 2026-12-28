@@ -28,7 +28,11 @@ import type {
 } from "./citation-record";
 import { changeErrorKey } from "./citation-change";
 import type { changeArtifactSchema } from "./citation-change";
-import { citationPublicationBindingSchema } from "./citation-record";
+import {
+  citationPanelScopeSchema,
+  citationPublicationBindingSchema,
+  scopeBinding,
+} from "./citation-record";
 import type { evidenceRowSchema } from "./publication-evidence";
 import type { ApprovalProvenance } from "./citation-approval.server";
 import { slugifyForPublish } from "./markdown";
@@ -679,6 +683,10 @@ export type AttestedDetail = Pick<
   | "id"
   | "improvementId"
   | "version"
+  | "panelId"
+  | "panelVersion"
+  | "client"
+  | "scopeEnforcedAt"
   | "verificationStatus"
   | "evidenceStatus"
   | "record"
@@ -693,11 +701,67 @@ export function readinessDetailIds(summaries: readonly CitationImprovementSummar
     .filter((s) => s.verificationStatus === "owner_attested" || s.verifiedEligible === true)
     .map((s) => s.id);
 }
+type StudyScope = CitationPanelScope & Pick<CitationImprovementSummary, "scopeEnforcedAt">;
+const scopeStamp = z.string().datetime({ offset: true }).nullable();
+function studyKey(row: StudyScope) {
+  const { panelId, panelVersion, client, scopeEnforcedAt } = row;
+  if (
+    !citationPanelScopeSchema.safeParse({ panelId, panelVersion, client }).success ||
+    !scopeStamp.safeParse(scopeEnforcedAt).success
+  )
+    return null;
+  // UUID spelling is immaterial. Client names and markets must match exactly.
+  // Never upgrade an older owner-declared scope by pooling it with a bound one.
+  return JSON.stringify([
+    panelId.toLowerCase(),
+    panelVersion,
+    client.name,
+    client.market,
+    scopeBinding(scopeEnforcedAt),
+  ]);
+}
+
+/** Retire superseded rows across the whole project first. Grouping before
+ * selecting the heads could resurrect a positive after a correction. */
+export function readinessByStudy(
+  allSummaries: readonly CitationImprovementSummary[],
+  attestedDetails: ReadonlyMap<string, AttestedDetail>,
+) {
+  const groups = new Map<string, CitationImprovementSummary[]>();
+  for (const head of currentImprovementHeads(allSummaries)) {
+    const key = studyKey(head);
+    if (!key) return null;
+    const scoped = groups.get(key) ?? [];
+    scoped.push(head);
+    groups.set(key, scoped);
+  }
+  return Array.from(groups, ([key, heads]) => {
+    const { panelId, panelVersion, client, scopeEnforcedAt } = heads[0];
+    return {
+      key,
+      panelId: panelId.toLowerCase(),
+      panelVersion,
+      client,
+      binding: scopeBinding(scopeEnforcedAt),
+      counts: countStudyHeads(heads, attestedDetails, key),
+    };
+  });
+}
+
+/** Single-study consumer. Never return an apparent two-change gate for a mixed list. */
 export function retestReadiness(
   allSummaries: readonly CitationImprovementSummary[],
   attestedDetails: ReadonlyMap<string, AttestedDetail>,
 ) {
-  const heads = currentImprovementHeads(allSummaries);
+  const groups = readinessByStudy(allSummaries, attestedDetails);
+  if (groups?.length === 1) return groups[0].counts;
+  return { ...countStudyHeads([], attestedDetails, ""), incomplete: groups?.length !== 0 };
+}
+function countStudyHeads(
+  heads: readonly CitationImprovementSummary[],
+  attestedDetails: ReadonlyMap<string, AttestedDetail>,
+  key: string,
+) {
   // A dispute can arrive without a change of row, logical ID or version. Do
   // not reuse an older positive just because its identifiers still match.
   let incomplete = false;
@@ -707,6 +771,8 @@ export function retestReadiness(
     const d = attestedDetails.get(s.id);
     if (
       !d ||
+      studyKey(d) !== key ||
+      d.scopeEnforcedAt !== s.scopeEnforcedAt ||
       d.id !== s.id ||
       d.version !== s.version ||
       d.improvementId.toLowerCase() !== s.improvementId.toLowerCase() ||
