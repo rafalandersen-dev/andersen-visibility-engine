@@ -1,3 +1,5 @@
+import { fixture } from "./fixture.js";
+
 // Separate from the domain-coverage dataset. The second market must NOT be the first option:
 // a mismatched controlled value can silently make the browser display the first prompt.
 export function draftDataset(first, row, id) {
@@ -86,6 +88,31 @@ export async function checkDraft({ panel, step, waitFor, assert, eq, tick }, dat
   const stay = () => dialog()?.querySelector("button[data-answer-stay]");
   const discard = () => dialog()?.querySelector("button[data-answer-discard]");
   const cancel = () => panel().querySelector("button[data-answer-cancel]");
+  const refresh = () => panel().querySelector("button[data-answer-refresh]:enabled");
+  const exportButton = () => panel().querySelector("button[data-answer-export]");
+  const save = () => form()?.querySelector('button[type="submit"]:enabled');
+  const alert = () => panel().querySelector('[role="alert"]');
+  const coverage = () => panel().querySelector("[data-domain-coverage]");
+  const history = () => panel().querySelector("[data-panel-record], [data-answer-correct]");
+  async function reload(ready, description) {
+    const before = fixture.invoked.length;
+    const button = await waitFor(refresh, "enabled Refresh button");
+    button.click();
+    await waitFor(
+      () =>
+        fixture.invoked.slice(before).some((call) => call.read && call.projectId === "p") &&
+        refresh() &&
+        ready(),
+      description,
+    );
+  }
+  const recovered = () =>
+    !alert() &&
+    coverage() &&
+    history() &&
+    exportButton()?.matches(":enabled") &&
+    prompt()?.value === second &&
+    save();
   const read = () =>
     Object.fromEntries(
       Object.keys(blank).map((name) => {
@@ -143,10 +170,50 @@ export async function checkDraft({ panel, step, waitFor, assert, eq, tick }, dat
     verify(second, blank, "Clean switch");
   });
 
+  await step(
+    "A failed refresh hides stale evidence and retry restores the dirty draft",
+    async () => {
+      for (const [name, value] of Object.entries(filled)) change(field(name), value);
+      await tick();
+      verify(second, filled, "Before refresh");
+      assert(recovered(), "Expected coverage, history, export and save before failure");
+      try {
+        fixture.variant = "error";
+        await reload(alert, "failed refresh and enabled retry");
+        assert(!coverage() && !history(), "Stale evidence remains after refresh failed");
+        assert(exportButton()?.matches(":disabled"), "Stale evidence export still enabled");
+        assert(!save(), "Save enabled during failed refresh");
+      } finally {
+        fixture.variant = "ready";
+        await reload(recovered, "evidence and form after successful retry");
+      }
+      verify(second, filled, "Retry");
+    },
+  );
+
+  await step("A missing prompt disables the draft until its exact revision returns", async () => {
+    try {
+      // Replace the in-memory response. Keep the original and the saved answer snapshots intact.
+      fixture.datasets.p = { ...dataset, prompts: dataset.prompts.slice(0, 1) };
+      await reload(
+        () => prompt()?.value === "" && exportButton()?.matches(":enabled"),
+        "successful read with the selected prompt missing",
+      );
+      verify("", filled, "Prompt missing");
+      eq(
+        [...prompt().options].map((o) => o.value),
+        ["", first],
+        "No fallback to first market",
+      );
+      assert(form().querySelector("fieldset:disabled") && !save(), "Unavailable draft is editable");
+    } finally {
+      fixture.datasets.p = dataset;
+      await reload(recovered, "original prompt revision available again");
+    }
+    verify(second, filled, "Prompt restored");
+  });
+
   await step("Stay keeps the original market and the whole draft", async () => {
-    for (const [name, value] of Object.entries(filled)) change(field(name), value);
-    await tick();
-    verify(second, filled, "Before switch");
     await requestSwitch(first);
     eq(prompt().value, second, "Pending switch must keep the original market");
     eq(read(), filled, "Pending switch must keep all fields");

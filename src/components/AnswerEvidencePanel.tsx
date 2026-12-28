@@ -174,6 +174,7 @@ function ProjectEvidence({
     requestAnimationFrame(() => recordsHeading.current?.focus());
   }
   async function mutate(operation: () => Promise<unknown>) {
+    if (busy || query.isError) return false;
     setBusy(true);
     setError(false);
     try {
@@ -226,9 +227,9 @@ function ProjectEvidence({
             <AlertDialogCancel data-answer-stay>{copy.stay}</AlertDialogCancel>
             <AlertDialogAction
               data-answer-discard
-              disabled={busy}
+              disabled={busy || query.isError}
               onClick={() => {
-                if (!pending || busy) return;
+                if (!pending || busy || query.isError) return;
                 opener.current = null;
                 setDirty(false);
                 pending.apply();
@@ -244,6 +245,7 @@ function ProjectEvidence({
       <div className="flex flex-wrap gap-2">
         <Button
           variant="outline"
+          data-answer-refresh
           disabled={busy || query.isFetching}
           onClick={() => void query.refetch()}
         >
@@ -251,6 +253,7 @@ function ProjectEvidence({
         </Button>
         <Button
           variant="outline"
+          data-answer-export
           disabled={busy || !state || query.isError}
           onClick={() =>
             download(`milo-answer-evidence-${projectId}.json`, {
@@ -267,37 +270,45 @@ function ProjectEvidence({
       </div>
       {(error || query.isError) && <p role="alert">{label("error")}</p>}
       {query.isPending && <p role="status">{label("loading")}</p>}
-      {state && !query.isError && (
+      {/* A rejected refetch leaves cached data. Keep same-owner drafts mounted but
+          hidden and disabled until recovery. Project or account changes still unmount them. */}
+      {state && (
         <>
-          <details open className="rounded-lg border p-4">
+          <details hidden={query.isError} open className="rounded-lg border p-4">
             <summary className="font-medium cursor-pointer">
               {label("prompts")} · {latest.length}
             </summary>
             <ul className="my-4 space-y-3">
-              {latest.map((p) => (
-                <li key={p.id} className="rounded border p-3 space-y-2">
-                  <p className="whitespace-pre-wrap break-words">{p.data.prompt}</p>
-                  <p className="text-xs">
-                    {p.data.market} · {p.data.language} · {label("revision")} {p.revision} ·{" "}
-                    {label("active")}: {result(p.data.active)}
-                  </p>
-                  <Button size="sm" variant="outline" disabled={busy} onClick={() => setEditing(p)}>
-                    {label("edit")}
-                  </Button>{" "}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy}
-                    onClick={() => setRemoval({ id: p.id, kind: "prompt" })}
-                  >
-                    {label("remove")}
-                  </Button>
-                </li>
-              ))}
+              {!query.isError &&
+                latest.map((p) => (
+                  <li key={p.id} className="rounded border p-3 space-y-2">
+                    <p className="whitespace-pre-wrap break-words">{p.data.prompt}</p>
+                    <p className="text-xs">
+                      {p.data.market} · {p.data.language} · {label("revision")} {p.revision} ·{" "}
+                      {label("active")}: {result(p.data.active)}
+                    </p>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setEditing(p)}
+                    >
+                      {label("edit")}
+                    </Button>{" "}
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busy}
+                      onClick={() => setRemoval({ id: p.id, kind: "prompt" })}
+                    >
+                      {label("remove")}
+                    </Button>
+                  </li>
+                ))}
             </ul>
             <Button
               variant="outline"
-              disabled={busy}
+              disabled={busy || query.isError}
               onClick={() => {
                 setEditing(null);
                 setFormVersion((v) => v + 1);
@@ -342,7 +353,7 @@ function ProjectEvidence({
                 }
               }}
             >
-              <fieldset disabled={busy} className="contents">
+              <fieldset disabled={busy || query.isError} className="contents">
                 {(
                   [
                     "prompt",
@@ -411,7 +422,7 @@ function ProjectEvidence({
             </form>
           </details>
           {(state.prompts.length > 0 || correction || dirty) && (
-            <details ref={entry} open className="rounded-lg border p-4">
+            <details ref={entry} hidden={query.isError} open className="rounded-lg border p-4">
               <summary className="font-medium cursor-pointer">{label("capture")}</summary>
               {correction && (
                 <p className="my-3 text-sm">
@@ -420,7 +431,7 @@ function ProjectEvidence({
                     data-answer-cancel
                     variant="outline"
                     onClick={() => changeAnswer(() => setCorrection(null))}
-                    disabled={busy}
+                    disabled={busy || query.isError}
                   >
                     {label("cancel")}
                   </Button>
@@ -442,9 +453,9 @@ function ProjectEvidence({
                         row.input.captureContext === undefined,
                     ))
                 }
-                prompts={state.prompts}
+                prompts={query.isError ? [] : state.prompts}
                 correction={correction}
-                busy={busy}
+                busy={busy || query.isError}
                 onSave={async (answer) => {
                   const ok = await mutate(() =>
                     importAnswerEvidenceFn({ data: { ...scope, answer } }),
@@ -462,7 +473,7 @@ function ProjectEvidence({
                   className={fieldClass}
                   type="file"
                   accept=".json,application/json"
-                  disabled={busy}
+                  disabled={busy || query.isError}
                   onChange={async (e) => {
                     const file = e.target.files?.[0];
                     e.target.value = "";
@@ -477,6 +488,10 @@ function ProjectEvidence({
               </label>
             </details>
           )}
+        </>
+      )}
+      {state && !query.isError && (
+        <>
           {removal && (
             <div className="rounded border border-destructive p-4 space-y-3" role="alert">
               <p>{label("confirmRemove")}</p>

@@ -475,6 +475,19 @@ describe("domain coverage and exact drill-down (CG-03A)", () => {
     for (const id of Object.values(ids)) expect(html).toContain(id);
   });
 
+  it("keeps the same owner's entry controls mounted but disabled while a cached read fails", () => {
+    h.query = { isError: true };
+    const html = render();
+    expect(html).toMatch(/<details[^>]*hidden=""[^>]*>[\s\S]*?data-answer-entry="true"/);
+    expect(html).toMatch(/<select[^>]*data-answer-prompt="true"[^>]* disabled=""/);
+    expect(html).toMatch(/data-answer-entry="true"[\s\S]*?<fieldset[^>]* disabled=""/);
+    expect(html).toMatch(/data-answer-export="true"[^>]* disabled=""/);
+    expect(html).not.toContain("data-answer-correct");
+    expect(html).not.toContain("data-domain-coverage");
+    expect(html).not.toContain(ids.own);
+    expect(html).not.toContain(prompt.data.prompt);
+  });
+
   it("read errors and loading never render coverage numbers", () => {
     h.query = { isError: true };
     let html = render();
