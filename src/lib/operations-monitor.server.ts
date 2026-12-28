@@ -1,7 +1,11 @@
 import { resolveOwnerResult } from "./ai-usage.server";
 import { PLAN_IDS, MARKET_CURRENCY } from "./billing";
 import { stripeLifecycleConfig, planPrices } from "./stripe-lifecycle.server";
-import { summarizeExpenseCoverage } from "./expense-coverage";
+import {
+  summarizeExpenseCoverage,
+  type ExpenseCoverage,
+  type ExpenseCoverageRow,
+} from "./expense-coverage";
 import { compareStatement } from "./expense-statement.server";
 
 type Budget = {
@@ -42,6 +46,129 @@ export function checkoutCoverage(config: ReturnType<typeof stripeLifecycleConfig
   return { ready: config.checkoutReady("live"), mapped, total: pairs.length };
 }
 
+// Only these public category keys leave the server. An operation may be
+// unrecognized or private. Never pass its original label to the browser.
+type TaskCategory =
+  | "drafts"
+  | "images"
+  | "website"
+  | "visibility"
+  | "planning"
+  | "editing"
+  | "research"
+  | "assistant"
+  | "other";
+function taskCategory(operation: string): TaskCategory {
+  switch (operation) {
+    case "generateContentCore":
+    case "generateContentAssetFn":
+      return "drafts";
+    case "generateArticleImageCore":
+      return "images";
+    case "generateAuditFn":
+    case "scanWebsiteCore":
+      return "website";
+    case "generateAiVisibilityFn":
+      return "visibility";
+    case "generateOpportunitiesCore":
+    case "generateCalendarFn":
+      return "planning";
+    case "regenerateMetadataFn":
+    case "regenerateFaqFn":
+    case "regenerateCtaFn":
+    case "evaluateContentQualityFn":
+    case "improveContentDraftFn":
+      return "editing";
+    case "generateCompetitorGapFn":
+    case "generateAuthorityFn":
+    case "generateAuthorityOpportunitiesFn":
+    case "generateBacklinksFn":
+    case "generateOutreachDraftFn":
+      return "research";
+    case "miloConversationRoute":
+    case "miloSpecialistReply":
+      return "assistant";
+    default:
+      return "other";
+  }
+}
+
+function emptyTask(category: TaskCategory) {
+  return {
+    category,
+    attempts: 0,
+    succeeded: 0,
+    failed: 0,
+    uncertain: 0,
+    pending: 0,
+    settled: 0,
+    unknown: 0,
+    reserved: 0,
+    spent: null as number | null,
+  };
+}
+
+// Read the same complete, validated rows as the daily view. An outcome is
+// independent of its price. A hold can remain even after a failure, and a
+// reservation with no outcome does not prove a provider call was dispatched.
+function summarizeTasks(
+  rows: readonly (ExpenseCoverageRow & { operation: string })[] | null,
+  coverage: ExpenseCoverage | null,
+  balance: ReturnType<typeof summarizeBudget>,
+) {
+  if (!coverage?.balanced || !rows || !balance || rows.length !== coverage.requests) return null;
+  const tasks = new Map<TaskCategory, ReturnType<typeof emptyTask>>();
+  for (const row of rows) {
+    if (typeof row.operation !== "string" || !row.operation.trim() || row.operation.length > 80)
+      return null;
+    const category = taskCategory(row.operation);
+    const task = tasks.get(category) ?? emptyTask(category);
+    task.attempts++;
+    if (row.outcome === "succeeded") task.succeeded++;
+    else if (row.outcome === "failed") task.failed++;
+    else if (row.outcome === "uncertain") task.uncertain++;
+    else if (row.state === "reserved" && row.outcome === null) task.pending++;
+    else return null;
+    if (row.actual_microusd === null) {
+      task.reserved += row.reserved_microusd;
+      if (row.state === "unknown") task.unknown++;
+    } else {
+      task.settled++;
+      task.spent = (task.spent ?? 0) + row.actual_microusd;
+    }
+    tasks.set(category, task);
+  }
+
+  let attempts = 0,
+    succeeded = 0,
+    unknown = 0,
+    spent = 0,
+    reserved = 0;
+  for (const task of tasks.values()) {
+    if (
+      task.succeeded + task.failed + task.uncertain + task.pending !== task.attempts ||
+      task.settled + task.unknown + task.pending !== task.attempts
+    )
+      return null;
+    attempts += task.attempts;
+    succeeded += task.succeeded;
+    unknown += task.unknown;
+    spent += task.spent ?? 0;
+    reserved += task.reserved;
+  }
+  if (
+    attempts !== coverage.requests ||
+    succeeded !== coverage.succeeded ||
+    unknown !== coverage.unknown ||
+    spent !== balance.spent ||
+    reserved !== balance.reserved
+  )
+    return null;
+  return Array.from(tasks.values()).sort(
+    (a, b) => b.attempts - a.attempts || a.category.localeCompare(b.category),
+  );
+}
+
 export async function ownerOperations(userId: string) {
   const owner = await resolveOwnerResult(userId);
   if (!owner.ok || !owner.isOwner) return null;
@@ -63,7 +190,7 @@ export async function ownerOperations(userId: string) {
     supabaseAdmin
       .from("ai_expense_requests")
       .select(
-        "state,outcome,provider,model,created_at,input_tokens,output_tokens,provider_request_id,reserved_microusd,actual_microusd",
+        "state,outcome,operation,provider,model,created_at,input_tokens,output_tokens,provider_request_id,reserved_microusd,actual_microusd",
         { count: "exact" },
       )
       .eq("period", period),
@@ -77,6 +204,7 @@ export async function ownerOperations(userId: string) {
     period,
     summary,
     coverage,
+    tasks: summarizeTasks(receipts.data, coverage, summary),
     statement: compareStatement(process.env.MILO_OPENAI_COST_REVIEW, period, coverage),
     unconfirmed: uncertain.error ? null : uncertain.count,
     checkout: checkoutCoverage(stripeLifecycleConfig()),

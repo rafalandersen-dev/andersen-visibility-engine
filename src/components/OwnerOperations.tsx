@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useAppLanguage } from "@/i18n";
 import { getOwnerOperationsFn } from "@/lib/operations-monitor.functions";
+import { taskLabels } from "@/i18n/operations-monitor";
 import { Button } from "@/components/ui/button";
 
 const labels = {
@@ -12,7 +13,7 @@ const labels = {
     "Remaining",
     "Monthly limit",
     "No verified balance for this month.",
-    "Requests with unconfirmed cost",
+    taskLabels.en.unknown,
     "Reservations count toward the limit. They are not confirmed charges. Hosting and payment fees are separate.",
     "Review budget",
     "Paused",
@@ -31,7 +32,7 @@ const labels = {
     "Pozostało",
     "Limit miesięczny",
     "Brak potwierdzonego salda na ten miesiąc.",
-    "Zlecenia bez potwierdzonego kosztu",
+    taskLabels.pl.unknown,
     "Rezerwacje zmniejszają dostępny limit. Nie są potwierdzonymi opłatami. Hosting i prowizje za płatności rozlicza się osobno.",
     "Sprawdź budżet",
     "Wstrzymano",
@@ -50,7 +51,7 @@ const labels = {
     "Kvar",
     "Månadsgräns",
     "Inget bekräftat saldo för den här månaden.",
-    "Anrop utan bekräftad kostnad",
+    taskLabels.sv.unknown,
     "Reservationer räknas mot gränsen. De är inte bekräftade avgifter. Drift och betalavgifter redovisas separat.",
     "Kontrollera budgeten",
     "Pausad",
@@ -69,7 +70,7 @@ const labels = {
     "Tilbage",
     "Månedsgrænse",
     "Ingen bekræftet saldo for denne måned.",
-    "Kald uden bekræftet pris",
+    taskLabels.da.unknown,
     "Reservationer tæller med i grænsen. De er ikke bekræftede opkrævninger. Drift og betalingsgebyrer vises separat.",
     "Kontrollér budgettet",
     "Sat på pause",
@@ -145,6 +146,61 @@ const activityLabels = {
   },
 } as const;
 
+function TaskActivity({
+  tasks,
+  lang,
+  amount,
+  n,
+}: {
+  tasks: NonNullable<Summary>["tasks"];
+  lang: keyof typeof taskLabels;
+  amount: Intl.NumberFormat;
+  n: Intl.NumberFormat;
+}) {
+  const t = taskLabels[lang];
+  if (!tasks) return <p className="mt-3 text-muted-foreground">{t.unavailable}</p>;
+  if (!tasks.length) return <p className="mt-3 text-muted-foreground">{t.empty}</p>;
+  return (
+    <details className="mt-3 border-t border-border pt-3">
+      <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline focus-visible:outline-2">
+        {t.title}
+      </summary>
+      <p className="mt-2 text-muted-foreground">{t.hint}</p>
+      <ul className="divide-y divide-border">
+        {tasks.map((task) => (
+          <li key={task.category} className="py-3 last:pb-0 [overflow-wrap:anywhere]">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h4 className="font-semibold">{t[task.category]}</h4>
+              <span className="text-muted-foreground tabular-nums">
+                {t.attempts} · {n.format(task.attempts)}
+              </span>
+            </div>
+            <dl className="mt-2 grid grid-cols-2 gap-3 md:grid-cols-4">
+              {[
+                [t.succeeded, task.succeeded],
+                [t.failed, task.failed],
+                [t.uncertain, task.uncertain],
+                [t.pending, task.pending],
+                [t.unknown, task.unknown],
+                [t.settled, task.settled],
+                [labels[lang][3], amount.format(task.reserved / 1e6)],
+                [labels[lang][2], task.spent === null ? t.none : amount.format(task.spent / 1e6)],
+              ].map(([label, value]) => (
+                <div key={label} className="min-w-0">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="tabular-nums">
+                    {typeof value === "number" ? n.format(value) : value}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function ExpenseActivity({
   data,
   lang,
@@ -192,6 +248,7 @@ export function ExpenseActivity({
           </div>
         ))}
       </dl>
+      {c.balanced && <TaskActivity tasks={data.tasks} lang={lang} amount={amount} n={n} />}
       {c.days.length > 0 && (
         <details className="mt-3 border-t border-border pt-3">
           <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline focus-visible:outline-2">
@@ -265,7 +322,7 @@ export function OwnerOperations() {
     style: "currency",
     currency: "USD",
     minimumFractionDigits: 2,
-    maximumFractionDigits: 4,
+    maximumFractionDigits: 6,
   });
   const balance = data?.summary;
   return (

@@ -119,3 +119,163 @@ it("reports matches only from a complete month and keeps individual references o
   receipts.count = 2;
   expect((await ownerOperations("owner"))?.coverage).toBeNull();
 });
+
+function taskFixture() {
+  mocks.role.mockResolvedValue({ ok: true, isOwner: true });
+  const row = {
+    created_at: new Date().toISOString(),
+    provider: "openai",
+    model: "gpt-5.6-terra",
+    operation: "generateContentCore",
+    input_tokens: 15,
+    output_tokens: 8,
+    provider_request_id: "private_ref",
+    state: "unknown",
+    outcome: "succeeded",
+    reserved_microusd: 500000,
+    actual_microusd: null,
+  };
+  const receipts = {
+    count: 6,
+    data: [
+      row,
+      {
+        ...row,
+        operation: "generateContentAssetFn",
+        state: "settled",
+        outcome: "failed",
+        actual_microusd: 937,
+      },
+      { ...row, outcome: "uncertain" },
+      { ...row, state: "reserved", outcome: null, provider_request_id: null },
+      { ...row, operation: "generateArticleImageCore", state: "settled", actual_microusd: 0 },
+      { ...row, operation: "private@example.org", outcome: "failed" },
+    ],
+    error: null as string | null,
+  };
+  const unknown = { count: 3, error: null as string | null };
+  const single = {
+    data: { ...budget, spent_microusd: 937, reserved_microusd: 2_000_000 },
+    error: null as string | null,
+  };
+  mocks.from.mockImplementation(() => ({
+    select: (cols: string, opts: object) => {
+      if (cols.startsWith("cap_"))
+        return { eq: () => ({ eq: () => ({ maybeSingle: () => single }) }) };
+      if (cols === "state") return { eq: () => ({ eq: () => unknown }) };
+      expect(opts).toEqual({ count: "exact" });
+      expect(cols.split(",")).toContain("operation");
+      expect(cols.split(",")).not.toContain("request_id");
+      expect(cols).not.toMatch(/user_id|job_id|prompt|cost_source/);
+      return { eq: () => receipts };
+    },
+  }));
+  return { receipts, unknown, single };
+}
+
+it("separates recorded outcomes from prices and checks both balances in integer microdollars", async () => {
+  taskFixture();
+  const result = await ownerOperations("owner");
+  expect(mocks.from).toHaveBeenCalledTimes(3);
+  expect(result?.tasks).toEqual([
+    {
+      category: "drafts",
+      attempts: 4,
+      succeeded: 1,
+      failed: 1,
+      uncertain: 1,
+      pending: 1,
+      settled: 1,
+      unknown: 2,
+      spent: 937,
+      reserved: 1_500_000,
+    },
+    {
+      category: "images",
+      attempts: 1,
+      succeeded: 1,
+      failed: 0,
+      uncertain: 0,
+      pending: 0,
+      settled: 1,
+      unknown: 0,
+      spent: 0,
+      reserved: 0,
+    },
+    {
+      category: "other",
+      attempts: 1,
+      succeeded: 0,
+      failed: 1,
+      uncertain: 0,
+      pending: 0,
+      settled: 0,
+      unknown: 1,
+      spent: null,
+      reserved: 500_000,
+    },
+  ]);
+  expect(result?.coverage).toMatchObject({ balanced: true, requests: 6, succeeded: 2, unknown: 3 });
+  expect(JSON.stringify(result)).not.toMatch(
+    /private|generateContentCore|generateArticleImageCore/,
+  );
+});
+
+it.each([
+  ["scanWebsiteCore", "website"],
+  ["generateAuditFn", "website"],
+  ["generateAiVisibilityFn", "visibility"],
+  ["generateCalendarFn", "planning"],
+  ["improveContentDraftFn", "editing"],
+  ["generateBacklinksFn", "research"],
+  ["miloConversationRoute", "assistant"],
+  ["__proto__", "other"],
+  ["toString", "other"],
+])("only returns the public category for %s", async (operation, category) => {
+  const { receipts } = taskFixture();
+  receipts.data.at(-1)!.operation = operation;
+  const tasks = (await ownerOperations("owner"))?.tasks;
+  expect(tasks).toContainEqual(
+    expect.objectContaining({ category, failed: 1, spent: null, reserved: 500_000 }),
+  );
+  expect(JSON.stringify(tasks)).not.toContain(operation);
+});
+
+it("keeps a fully checked empty month distinct from a missing month", async () => {
+  const { receipts, unknown, single } = taskFixture();
+  receipts.data = [];
+  receipts.count = unknown.count = 0;
+  single.data.spent_microusd = single.data.reserved_microusd = 0;
+  expect((await ownerOperations("owner"))?.tasks).toEqual([]);
+  single.error = "offline";
+  expect((await ownerOperations("owner"))?.tasks).toBeNull();
+});
+
+it.each([
+  ["truncated", ({ receipts }) => receipts.count++],
+  ["unknown count drift", ({ unknown }) => unknown.count++],
+  ["failed count", ({ unknown }) => (unknown.error = "offline")],
+  ["failed receipts", ({ receipts }) => (receipts.error = "offline")],
+  ["missing budget", ({ single }) => (single.error = "offline")],
+  [
+    "cent-equivalent but unequal balances",
+    ({ single }) => {
+      single.data.spent_microusd--;
+      single.data.reserved_microusd++;
+    },
+  ],
+  ["missing operation", ({ receipts }) => (receipts.data[0].operation = "  ")],
+  ["invalid operation", ({ receipts }) => (receipts.data[0].operation = "a".repeat(81))],
+  ["unknown outcome", ({ receipts }) => (receipts.data[0].outcome = "paused")],
+  ["missing amount on settled row", ({ receipts }) => (receipts.data[0].state = "settled")],
+  [
+    "unsafe number",
+    ({ receipts }) => (receipts.data[0].reserved_microusd = Number.MAX_SAFE_INTEGER),
+  ],
+] satisfies [string, (fixture: ReturnType<typeof taskFixture>) => unknown][])(
+  "hides the breakdown with %s",
+  async (_, tamper) => {
+    tamper(taskFixture());
+    expect((await ownerOperations("owner"))?.tasks).toBeNull();
+  },
+);
