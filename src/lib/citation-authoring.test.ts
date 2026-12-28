@@ -466,6 +466,12 @@ describe("authoring state machine (component interaction contract, no DOM)", () 
       );
       expect(gap.stage).toBe("edit");
       expect(gap.issues.some((issue) => issue.startsWith("ownCited:"))).toBe(true);
+      const absence = authoringReducer(
+        start({ ...draft, competitorCited: "no", ownCited: "unknown", decision: "accepted" }),
+        review,
+      );
+      expect(absence.stage).toBe("edit");
+      expect(absence.issues.some((issue) => issue.startsWith("competitorCited:"))).toBe(true);
     },
   );
   it("keeps a reviewer's conservative settings on complete evidence", () => {

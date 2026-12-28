@@ -336,9 +336,26 @@ export function nativeOnlyFindingIssues(f: Finding): string[] {
     issues.push("accuracy: a native-only finding has no answer-anchored accuracy assessment");
   return issues;
 }
+/** Apply to new saves and draft review only. Historical notes remain inspectable. */
+export function answerClaimIssues(f: Finding): string[] {
+  const issues: string[] = [];
+  if (
+    !f.evidence.some((e) => e.kind === "answer") &&
+    (f.capture.answerComplete || f.capture.citationsComplete)
+  ) {
+    issues.push("capture: select a saved answer before claiming a complete capture.");
+  }
+  if (f.competitorCited === false && !(f.capture.answerComplete && f.capture.citationsComplete)) {
+    issues.push(
+      "competitorCited: choose unknown unless the answer and citation list are complete.",
+    );
+  }
+  return issues;
+}
 /** A competitor-only citation gap is a confident negative comparison (§4.3). */
 export function isCompetitorOnlyCitationGap(f: Finding) {
   return (
+    f.evidence.some((e) => e.kind === "answer") &&
     f.family === "citation_source" &&
     f.entityMatch === "confirmed" &&
     f.capture.answerComplete &&

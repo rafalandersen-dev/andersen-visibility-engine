@@ -2,6 +2,7 @@ import {
   ACCURACY_STATES,
   RECOMMENDATION_STATES,
   SUPPORT_STATES,
+  answerClaimIssues,
   findingSchema,
   type BusinessFact,
   type Finding,
@@ -271,6 +272,7 @@ export function draftToFinding(
     linkedTaskId: null,
   };
   const parsed = findingSchema.safeParse(candidate);
+  if (parsed.success) issues.push(...answerClaimIssues(parsed.data));
   if (!parsed.success)
     issues.push(
       ...parsed.error.issues.map((i) => `${i.path.join(".") || "finding"}: ${i.message}`),
