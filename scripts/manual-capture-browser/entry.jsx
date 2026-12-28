@@ -678,6 +678,7 @@ async function runCheck() {
     await tick();
     await tick();
     await animationsDone();
+    await waitFor(() => dialog()?.contains(document.activeElement), "focus restored after Stay");
     assert(!leaveDialog(), "confirmation did not reopen after Stay");
     assert(dialog()?.contains(document.activeElement), "focus is back inside the entry");
   }
@@ -735,9 +736,28 @@ async function runCheck() {
           () => leaveDialog()?.dataset.manualCaptureLeave === "unsent",
           "ask to discard on " + field,
         );
+        await waitFor(
+          () => button(leaveDialog(), t("manualCapture.leave.stay")) === document.activeElement,
+          "Stay receives initial focus on " + field,
+        );
+      };
+      // Radix dispatches close autofocus in a timer after removing its portal. Animation
+      // completion alone does not mean that the opener has received focus yet.
+      const checkFocus = async (after) => {
+        await waitFor(
+          () => !leaveDialog() && document.activeElement === item(field),
+          "focus returns to " + field + " after " + after,
+        );
+        await animationsDone();
+        assert(dialog()?.contains(document.activeElement), "focus returns to form");
+        assert(
+          document.activeElement === item(field),
+          "focus stays on " + field + " after " + after,
+        );
       };
       await move();
       await stay();
+      await checkFocus("Stay");
       eq(item(field).value, first, "old pick intact");
       await next();
       eq(item("rawAnswer").value, "Answer only for the first observation", "old answer intact");
@@ -749,8 +769,7 @@ async function runCheck() {
         () => !leaveDialog() && item(field)?.value === target,
         "destination after discard",
       );
-      await animationsDone();
-      assert(dialog()?.contains(document.activeElement), "focus returns to form");
+      await checkFocus("Discard");
       if (field === "version") {
         setValue(item("question"), "NO-D01");
         await waitFor(() => item("round"), "round in new panel");

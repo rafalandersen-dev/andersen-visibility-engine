@@ -214,6 +214,7 @@ function ManualCaptureDialog({
   const [issues, setIssues] = useState<ManualCaptureIssue[]>([]);
   const [leaving, setLeaving] = useState<"close" | { next: PickedSlot | null } | null>(null);
   const busy = useRef(false);
+  const returnFocus = useRef<Element | null>(null);
 
   const version = choices.find((v) => v.key === pick?.key) ?? null;
   const slot =
@@ -236,9 +237,11 @@ function ManualCaptureDialog({
   }
   // An answer and its collection details belong to exactly one panel version, question and round.
   // Keep the entire old entry in place until the owner explicitly discards it.
-  function selectSlot(next: PickedSlot | null) {
+  function selectSlot(next: PickedSlot | null, source: HTMLSelectElement) {
     if (!sessionCurrent() || submission.phase !== "editing" || leaving) return;
     if (manualCaptureFormDirty({ ...form, affirmQuestion: false })) {
+      // Save the actual opener before the portalled alert or its cancel button can take focus.
+      returnFocus.current = source;
       setLeaving({ next });
       return;
     }
@@ -273,7 +276,6 @@ function ManualCaptureDialog({
   // Radix also reports Action/Cancel clicks as onOpenChange(false); only an Escape or dismissal means Stay there.
   const acted = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef<Element | null>(null);
   function stay() {
     acted.current = true;
     setLeaving(null);
@@ -677,6 +679,7 @@ function ManualCaptureDialog({
                       onChange={(e) => {
                         selectSlot(
                           e.target.value ? { key: e.target.value, questionId: "", round: 0 } : null,
+                          e.target,
                         );
                       }}
                     >
@@ -695,7 +698,10 @@ function ManualCaptureDialog({
                         className={field}
                         value={pick?.questionId ?? ""}
                         onChange={(e) => {
-                          selectSlot({ key: version.key, questionId: e.target.value, round: 0 });
+                          selectSlot(
+                            { key: version.key, questionId: e.target.value, round: 0 },
+                            e.target,
+                          );
                         }}
                       >
                         <option value="">{t("manualCapture.choose")}</option>
@@ -717,11 +723,14 @@ function ManualCaptureDialog({
                         className={field}
                         value={pick.round || ""}
                         onChange={(e) =>
-                          selectSlot({
-                            key: version.key,
-                            questionId: pick.questionId,
-                            round: Number(e.target.value),
-                          })
+                          selectSlot(
+                            {
+                              key: version.key,
+                              questionId: pick.questionId,
+                              round: Number(e.target.value),
+                            },
+                            e.target,
+                          )
                         }
                       >
                         <option value="">{t("manualCapture.choose")}</option>
@@ -1250,21 +1259,25 @@ function ManualCaptureDialog({
           >
             <AlertDialogContent
               data-manual-capture-leave={kind}
-              // Remember the owned control that had focus, and give focus back to it (or to the first entry control)
-              // after Stay, instead of letting it fall outside the entry.
+              // Radix focuses Stay after this callback. Slot changes already captured the exact select.
               onOpenAutoFocus={() => {
-                returnFocus.current = document.activeElement;
+                if (!leaving || leaving === "close") returnFocus.current = document.activeElement;
               }}
               onCloseAutoFocus={(e) => {
                 const owned = contentRef.current;
                 if (!owned) return;
                 e.preventDefault();
                 const prev = returnFocus.current;
-                const target =
-                  prev instanceof HTMLElement && prev.isConnected && owned.contains(prev)
-                    ? prev
-                    : owned.querySelector<HTMLElement>("select, input, textarea, button, summary");
-                target?.focus();
+                returnFocus.current = null;
+                if (prev instanceof HTMLElement && prev.isConnected && owned.contains(prev))
+                  prev.focus();
+                // A refresh can remove or disable the previous control while the alert is open.
+                if (!owned.contains(document.activeElement)) {
+                  const first = owned.querySelector<HTMLElement>(
+                    "select:enabled, input:enabled, textarea:enabled, button:enabled, summary",
+                  );
+                  (first ?? owned).focus();
+                }
               }}
             >
               <AlertDialogTitle>{t("manualCapture.leave.title")}</AlertDialogTitle>
@@ -1272,7 +1285,7 @@ function ManualCaptureDialog({
                 {t(`manualCapture.leave.${kind === "none" ? "unsent" : kind}`)}
               </AlertDialogDescription>
               <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-11" autoFocus onClick={stay}>
+                <AlertDialogCancel className="min-h-11" onClick={stay}>
                   {t("manualCapture.leave.stay")}
                 </AlertDialogCancel>
                 <AlertDialogAction className="min-h-11" onClick={leave}>

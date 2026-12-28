@@ -61,7 +61,7 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   "panel coverage": "a536a3fbc7a2464e33d375e12f6eda30507fcce6d261406c785427a933d4f435",
   // CG-03C manual-capture source after d8ac0559; English source in src/i18n/manual-capture.ts. The batch is
   // reviewed English fallback pending translation (./manual-capture-fallback.ts), not a German review record.
-  "manual capture": "074e44c7182f14f5be3ee5bcb1de232634cedb87695c16a67b9226ba383c5774",
+  "manual capture": "4730fb3fcc89e2d3581f2f505e99c6599cd6c746eadee5f34e0a4d04308afd9a",
   // Native Google+Bing intake source; English source in src/i18n/native-google-intake.ts. The batch is
   // reviewed English fallback pending translation (./native-intake-fallback.ts), not a German review
   // record. Covers the 120-key Google+Bing + native-review-binding English source.

@@ -94,6 +94,8 @@ type Control = {
   checked?: boolean;
   open?: boolean;
   children?: ReactNode;
+  onOpenAutoFocus?: () => void;
+  onCloseAutoFocus?: (event: { preventDefault: () => void }) => void;
   onClick?: () => void;
   onChange?: (e: { target: { value?: string; checked?: boolean } }) => void;
 };
@@ -158,6 +160,7 @@ beforeEach(() => {
   change(2, "1");
 });
 afterEach(() => {
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -208,6 +211,48 @@ it.each([
   click("continue");
   expect(fields()[1].value).toBe("");
 });
+it.each([
+  ["stay", true],
+  ["discard", true],
+  ["discard", false],
+] as const)(
+  "returns focus after %s when the triggering select remains available: %s",
+  (action, available) => {
+    draft();
+    // Simulate the portalled alert taking focus first and its close callback arriving after
+    // the change has committed. The real browser fixture also checks the actual focus transfer.
+    const page = { activeElement: {} };
+    class Select {
+      value = a.questions[1].id;
+      isConnected = true;
+      focus = vi.fn(() => {
+        page.activeElement = this;
+      });
+    }
+    const question = new Select();
+    const version = new Select();
+    fields()[1].onChange!({ target: question });
+    draw();
+    const alert = controls().find((c) => c.onOpenAutoFocus)!;
+    vi.stubGlobal("document", page);
+    vi.stubGlobal("HTMLElement", Select);
+    alert.onOpenAutoFocus!();
+    click("leave." + action);
+    question.isConnected = available;
+    if (!isValidElement<{ ref: { current: unknown } }>(h.tree)) throw Error("missing entry");
+    h.tree.props.ref.current = {
+      contains: (node: unknown) => node === version || (available && node === question),
+      querySelector: () => version,
+    };
+    const event = { preventDefault: vi.fn() };
+    alert.onCloseAutoFocus!(event);
+    expect(event.preventDefault).toHaveBeenCalledOnce();
+    expect(page.activeElement).toBe(available ? question : version);
+    expect(question.focus).toHaveBeenCalledTimes(available ? 1 : 0);
+    expect(version.focus).toHaveBeenCalledTimes(available ? 0 : 1);
+    expect(h.send).not.toHaveBeenCalled();
+  },
+);
 it("requires fresh affirmation even where there was no other input", () => {
   change(3, true);
   change(2, "2");
