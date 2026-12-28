@@ -136,6 +136,12 @@ export const esEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "De {source}",
   "editorScreen.empty":
     "Abre Plan y crea un borrador vinculado a partir de una oportunidad. El borrador aparecerá aquí.",
+  "editorScreen.cancelBeforeDelete":
+    "Cancela la publicación programada antes de eliminar el artículo. Si la publicación ya ha empezado, espera el resultado.",
+  "editorScreen.deleteUnconfirmed":
+    "No se pudo confirmar la eliminación. Actualiza la página y comprueba el artículo antes de volver a intentarlo.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo no pudo confirmar la hora de publicación. Revisa el calendario antes de volver a intentarlo.",
   "editorScreen.deleted": "Contenido eliminado",
   "editorScreen.deleteDescription":
     "Esto elimina permanentemente este borrador del editor. La oportunidad vinculada se conserva. Revisa Plan para comprobar si hay alguna publicación programada.",

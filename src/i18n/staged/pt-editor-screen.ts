@@ -136,6 +136,12 @@ export const ptEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "A partir de {source}",
   "editorScreen.empty":
     "Abra o Plano e crie um rascunho associado a uma oportunidade. O rascunho aparecerá aqui.",
+  "editorScreen.cancelBeforeDelete":
+    "Cancele a publicação agendada antes de eliminar o artigo. Se a publicação já tiver começado, aguarde o resultado.",
+  "editorScreen.deleteUnconfirmed":
+    "Não foi possível confirmar a eliminação. Atualize a página e verifique o artigo antes de tentar novamente.",
+  "editorScreen.scheduleUnconfirmed":
+    "O Milo não conseguiu confirmar a hora de publicação. Verifique o calendário antes de tentar novamente.",
   "editorScreen.deleted": "Conteúdo eliminado",
   "editorScreen.deleteDescription":
     "Esta ação remove permanentemente este rascunho do editor. A oportunidade associada mantém-se. Verifique no Plano se existe alguma publicação agendada.",

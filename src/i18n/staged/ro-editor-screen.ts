@@ -135,6 +135,12 @@ export const roEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Din {source}",
   "editorScreen.empty":
     "Deschideți Planificare și creați o ciornă asociată dintr-o oportunitate. Ciorna va apărea aici.",
+  "editorScreen.cancelBeforeDelete":
+    "Anulează publicarea programată înainte de a șterge articolul. Dacă publicarea a început deja, așteaptă rezultatul.",
+  "editorScreen.deleteUnconfirmed":
+    "Ștergerea nu a putut fi confirmată. Reîncarcă pagina și verifică articolul înainte de a încerca din nou.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo nu a putut confirma ora publicării. Verifică programul înainte de a încerca din nou.",
   "editorScreen.deleted": "Elementul de conținut a fost șters",
   "editorScreen.deleteDescription":
     "Această acțiune elimină definitiv ciorna din editor. Oportunitatea asociată rămâne. Verificați în Planificare dacă există o publicare programată.",

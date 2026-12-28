@@ -138,6 +138,12 @@ export const deEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Aus {source}",
   "editorScreen.empty":
     "Öffne Plan und erstelle aus einer Chance einen verknüpften Entwurf. Der Entwurf erscheint hier.",
+  "editorScreen.cancelBeforeDelete":
+    "Hebe die geplante Veröffentlichung auf, bevor du den Artikel löschst. Wenn die Veröffentlichung schon läuft, warte auf das Ergebnis.",
+  "editorScreen.deleteUnconfirmed":
+    "Das Löschen konnte nicht bestätigt werden. Lade die Seite neu und prüfe den Artikel, bevor du es erneut versuchst.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo konnte den Veröffentlichungstermin nicht bestätigen. Prüfe den Zeitplan, bevor du es erneut versuchst.",
   "editorScreen.deleted": "Inhaltselement gelöscht",
   "editorScreen.deleteDescription":
     "Dieser Entwurf wird dauerhaft aus dem Editor entfernt. Die verknüpfte Chance bleibt erhalten. Prüfe Plan auf eine möglicherweise terminierte Veröffentlichung.",

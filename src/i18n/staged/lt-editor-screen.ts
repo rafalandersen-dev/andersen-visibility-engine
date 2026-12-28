@@ -135,6 +135,12 @@ export const ltEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Šaltinis: {source}",
   "editorScreen.empty":
     "Atidarykite planą ir sukurkite susietą juodraštį iš galimybės. Juodraštis atsiras čia.",
+  "editorScreen.cancelBeforeDelete":
+    "Prieš ištrindami straipsnį atšaukite suplanuotą publikavimą. Jei publikavimas jau prasidėjo, palaukite rezultato.",
+  "editorScreen.deleteUnconfirmed":
+    "Nepavyko patvirtinti ištrynimo. Prieš bandydami dar kartą atnaujinkite puslapį ir patikrinkite straipsnį.",
+  "editorScreen.scheduleUnconfirmed":
+    "„Milo“ nepavyko patvirtinti publikavimo laiko. Prieš bandydami dar kartą patikrinkite tvarkaraštį.",
   "editorScreen.deleted": "Turinio elementas ištrintas",
   "editorScreen.deleteDescription":
     "Tai visam laikui pašalina šį juodraštį iš redaktoriaus. Susieta galimybė lieka. Patikrinkite plane, ar nėra suplanuoto paskelbimo.",

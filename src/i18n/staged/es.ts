@@ -154,8 +154,8 @@ export const ES_STAGED_BATCHES = [
     name: "editor screen",
     copy: esEditorScreen,
     namespaces: ["editorScreen"],
-    sourceRevision: "5a9416d74f532b65f78c0f19b89d221c6b2af6c2",
-    sourceHash: "541d9eb0143c53f9f6995353a0f17830e8603f3a91e43a94fca6187c398d6b92",
+    sourceRevision: "192509c",
+    sourceHash: "bff851f9eaddd19c817230f289aef4893072aef0e19545439e876e013b29d6f2",
   },
   {
     name: "evidence screen",

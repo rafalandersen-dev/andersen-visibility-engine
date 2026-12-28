@@ -135,6 +135,12 @@ export const slEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Iz {source}",
   "editorScreen.empty":
     "Odprite Načrt in iz priložnosti ustvarite povezan osnutek. Osnutek se bo prikazal tukaj.",
+  "editorScreen.cancelBeforeDelete":
+    "Preden izbrišete članek, prekličite načrtovano objavo. Če se je objavljanje že začelo, počakajte na izid.",
+  "editorScreen.deleteUnconfirmed":
+    "Izbrisa ni bilo mogoče potrditi. Pred ponovnim poskusom osvežite stran in preverite članek.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo ni mogel potrditi časa objave. Pred ponovnim poskusom preverite urnik.",
   "editorScreen.deleted": "Vsebinska postavka izbrisana",
   "editorScreen.deleteDescription":
     "To trajno odstrani osnutek iz urejevalnika. Povezana priložnost ostane. V Načrtu preverite morebitno načrtovano objavo.",
