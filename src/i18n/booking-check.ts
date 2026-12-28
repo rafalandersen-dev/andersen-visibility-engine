@@ -17,6 +17,8 @@ const en = {
   review_required: "Waiting for review",
   interrupted:
     "Milo could not confirm the booking. Open Publish and check the queue before trying again.",
+  previousSend:
+    "Milo paused this action because an earlier publication is unconfirmed. Check the destination site and publication history before trying again.",
   cancelUnknown: "Milo could not confirm cancellation. Check the queue before trying again.",
 };
 type Copy = Record<keyof typeof en, string>;
@@ -40,6 +42,8 @@ export const bookingCopy: Record<OnboardingLanguage, Copy> = {
     review_required: "Czeka na sprawdzenie",
     interrupted:
       "Milo nie potwierdził terminu. Otwórz panel publikacji i sprawdź kolejkę przed kolejną próbą.",
+    previousSend:
+      "Milo wstrzymało tę czynność, ponieważ nie ma potwierdzenia wcześniejszej publikacji. Przed kolejną próbą sprawdź stronę docelową i historię publikacji.",
     cancelUnknown: "Milo nie potwierdził anulowania. Sprawdź kolejkę przed kolejną próbą.",
   },
   sv: {
@@ -60,6 +64,8 @@ export const bookingCopy: Record<OnboardingLanguage, Copy> = {
     review_required: "Väntar på granskning",
     interrupted:
       "Milo kunde inte bekräfta bokningen. Öppna publiceringspanelen och kontrollera kön innan du försöker igen.",
+    previousSend:
+      "Milo har pausat åtgärden eftersom en tidigare publicering inte har bekräftats. Kontrollera webbplatsen och publiceringshistoriken innan du försöker igen.",
     cancelUnknown: "Milo kunde inte bekräfta avbokningen. Kontrollera kön innan du försöker igen.",
   },
   da: {
@@ -81,6 +87,8 @@ export const bookingCopy: Record<OnboardingLanguage, Copy> = {
     review_required: "Afventer gennemgang",
     interrupted:
       "Milo kunne ikke bekræfte planlægningen. Åbn udgivelsespanelet, og tjek køen, før du prøver igen.",
+    previousSend:
+      "Milo har sat handlingen på pause, fordi en tidligere udgivelse ikke er bekræftet. Tjek hjemmesiden og udgivelseshistorikken, før du prøver igen.",
     cancelUnknown: "Milo kunne ikke bekræfte annulleringen. Tjek køen, før du prøver igen.",
   },
 };

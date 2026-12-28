@@ -181,3 +181,19 @@ it("serializes concurrent deletes so the other call reads the new revision first
   await expect(later).rejects.toThrow("schedule_changed");
   expect(writes()).toHaveLength(1);
 });
+
+it.each([
+  [400, "publication_in_flight"],
+  [503, "delete_unconfirmed"],
+] as const)(
+  "keeps a held send separate from a changed revision for HTTP %s",
+  async (status, message) => {
+    h.execute.mockResolvedValueOnce(before).mockResolvedValueOnce({
+      data: null,
+      error: { code: "40001", message: "publication_in_flight" },
+      status,
+    });
+    await expect(deleteSavedArticle(owner, await input())).rejects.toThrow(message);
+    expect(writes()).toHaveLength(1);
+  },
+);

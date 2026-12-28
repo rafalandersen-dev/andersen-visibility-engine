@@ -99,3 +99,30 @@ it("reports monthly quota gaps and summary status without exposing the recipient
   expect(result.projects[0]).toMatchObject({ quotaSkipped: 2, summaryEmailStatus: "unconfirmed" });
   expect(result.projects[0]).not.toHaveProperty("summaryEmailTo");
 });
+
+it("keeps an uncertain booking separate from held drafts and email delivery", async () => {
+  mocks.monthly.mockResolvedValueOnce({
+    planned: 0,
+    workspaces: 1,
+    projects: [
+      {
+        projectId: "p",
+        armed: 0,
+        held: 0,
+        unconfirmed: 1,
+        summaryEmailStatus: "accepted",
+        notes: ["private article title"],
+        error: "schedule_unconfirmed",
+      },
+    ],
+  });
+  const result = await (await call("Bearer synthetic-scheduler-secret", "monthly")).json();
+  expect(result.projects[0]).toMatchObject({
+    armed: 0,
+    held: 0,
+    unconfirmed: 1,
+    summaryEmailStatus: "accepted",
+    error: "schedule_unconfirmed",
+  });
+  expect(result.projects[0]).not.toHaveProperty("notes");
+});

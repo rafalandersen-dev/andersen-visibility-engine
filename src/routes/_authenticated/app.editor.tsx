@@ -244,6 +244,7 @@ export const Route = createFileRoute("/_authenticated/app/editor")({
 
 function EditorPage() {
   const t = useT();
+  const locale = useAppLanguage();
   const activeProjectId = useStore((s) => s.activeProjectId);
   const assets = useStore((s) => s.content.filter((c) => c.projectId === activeProjectId));
   const search = Route.useSearch();
@@ -312,6 +313,10 @@ function EditorPage() {
     } catch (error) {
       if (!current()) return;
       const code = error instanceof Error ? error.message : "";
+      if (code === "publication_in_flight") {
+        toast.error(bookingCopy[locale].previousSend);
+        return;
+      }
       toast.error(
         t(
           code === "schedule_active"
@@ -1379,6 +1384,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       setChangeTime(false);
     } catch (e) {
       if (!inSession()) return;
+      if (e instanceof Error && e.message === "publication_in_flight") {
+        toast.error(bookingCopy[locale].previousSend);
+        return;
+      }
       if (e instanceof Error && e.message === "publication_approval_unavailable") {
         toast.error(t("approval.unavailable"));
         return;
@@ -1444,6 +1453,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       toast.success(t("approval.resumed"));
     } catch (e) {
       if (!inSession()) return;
+      if (e instanceof Error && e.message === "publication_in_flight") {
+        toast.error(bookingCopy[locale].previousSend);
+        return;
+      }
       if (e instanceof Error && e.message === "publication_approval_unavailable") {
         toast.error(t("approval.unavailable"));
         return;

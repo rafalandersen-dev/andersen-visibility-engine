@@ -47,6 +47,7 @@ import { attachBestHook } from "./auto-scheduler.server";
 import { assertPublicationApproved } from "./publication-approval.server";
 import { buildActiveInternalPaths } from "./publish-targets";
 import { armSchedulerPublication } from "./scheduler-approval.server";
+import { usesAtomicBookings } from "./booking-transaction.server";
 import type { ContentAsset, Opportunity, Project, ServiceItem } from "./types";
 
 class WeeklyOperationTimeoutError extends Error {
@@ -305,6 +306,9 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
   }
   let lease: string | undefined;
   try {
+    // Keep reconciliation available, but refuse to start paid preparation
+    // when the automatic booking mode is not recognized.
+    if (cfg.mode === "auto_publish") usesAtomicBookings();
     lease = await acquireSchedulerLease(scope.ownerId, scope.projectId, period);
     const token = lease;
     async function assertActive() {
@@ -380,7 +384,7 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
             ),
           ),
         );
-        await bounded(
+        const booking = await bounded(
           armSchedulerPublication(
             scope.ownerId,
             asset,
@@ -390,22 +394,35 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
             completed.publishAt,
           ),
         );
-        const { mirrorAutomaticBooking } = await import("./schedule-booking.server");
-        await bounded(
-          mirrorAutomaticBooking(
-            scope.ownerId,
-            { projectId: scope.projectId, assetId: asset.id },
-            completed.publishAt,
-          ),
-        ).catch(() => undefined);
-        action = "queued";
-        return await report();
+        if (booking === "legacy") {
+          const { mirrorAutomaticBooking } = await import("./schedule-booking.server");
+          await bounded(
+            mirrorAutomaticBooking(
+              scope.ownerId,
+              { projectId: scope.projectId, assetId: asset.id },
+              completed.publishAt,
+            ),
+          ).catch(() => undefined);
+        }
       } catch (error) {
         // Admission may finish after timeout. Stop this visit; only a fresh
         // authoritative queue read can establish its outcome on the next visit.
-        if (error instanceof WeeklyOperationTimeoutError) throw error;
+        if (
+          error instanceof WeeklyOperationTimeoutError ||
+          (error instanceof Error && error.message === "schedule_unconfirmed")
+        )
+          throw error;
         action = "review-required";
+        if (
+          error instanceof Error &&
+          (error.message === "schedule_changed" || error.message === "publication_in_flight")
+        )
+          return await report();
+        continue;
       }
+      // A failure in reporting must never start another booking in this visit.
+      action = "queued";
+      return await report();
     }
     const slot = readiness.slots.find((s) => {
       const owned = stages.filter(

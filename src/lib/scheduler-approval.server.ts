@@ -5,6 +5,18 @@ import { publishBlockers } from "./checklist";
 import { normalizeAutoSchedulerConfig } from "./auto-scheduler";
 import type { ContentAsset, Project } from "./types";
 import { assertLivePublicationAllowed } from "./publication-authority";
+import {
+  commitBooking,
+  isPublicationHold,
+  refusedBookingWrite,
+  usesAtomicBookings,
+} from "./booking-transaction.server";
+import { savedAssetKey } from "./schedule-snapshot";
+
+/** Callers must use the write that actually completed to decide whether
+ * the separate legacy editor update is needed. */
+export type SchedulerBooking = "atomic" | "legacy";
+
 /** Caller supplies its immutable prepared snapshot. Current authority and the
  * exact saved version must still agree before the atomic grant/queue commit. */
 export async function armSchedulerPublication(
@@ -14,7 +26,7 @@ export async function armSchedulerPublication(
   corpus: ContentAsset[],
   lease: string,
   publishAt: string,
-) {
+): Promise<SchedulerBooking> {
   const expected = await publicationVersion(
     asset,
     project,
@@ -49,21 +61,44 @@ export async function armSchedulerPublication(
   assertLivePublicationAllowed(currentAsset, currentProject);
   const version = await publicationVersion(currentAsset, currentProject, paths);
   if (!samePublicationVersion(expected, version)) throw new Error("scheduler_publication_changed");
+  if (usesAtomicBookings()) {
+    await commitBooking({
+      owner: userId,
+      project: currentProject,
+      content,
+      assetId: currentAsset.id,
+      action: "automatic",
+      rev: row.rev,
+      expectedAsset: await savedAssetKey(currentAsset),
+      expectedHash: version.hash,
+      prior: null,
+      requested: publishAt,
+      lease,
+    });
+    return "atomic";
+  }
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const db = supabaseAdmin as unknown as {
     rpc(
       name: string,
       args: Record<string, unknown>,
-    ): PromiseLike<{ data: unknown; error: unknown }>;
+    ): PromiseLike<{ data: unknown; error: unknown; status: number }>;
   };
-  const result = await db.rpc("arm_scheduler_publication", {
-    p_user: userId,
-    p_project: project.id,
-    p_asset: asset.id,
-    p_expected: row.rev,
-    p_hash: version.hash,
-    p_publish: publishAt,
-    p_token: lease,
-  });
-  if (result.error || result.data !== true) throw new Error("scheduler_publication_needs_review");
+  const submit = async () =>
+    db.rpc("arm_scheduler_publication", {
+      p_user: userId,
+      p_project: project.id,
+      p_asset: asset.id,
+      p_expected: row.rev,
+      p_hash: version.hash,
+      p_publish: publishAt,
+      p_token: lease,
+    });
+  const result = await submit().catch(() => null);
+  if (isPublicationHold(result)) throw new Error("publication_in_flight");
+  if (refusedBookingWrite(result)) throw new Error("schedule_changed");
+  if (result?.status !== 200 || result.error !== null || typeof result.data !== "boolean")
+    throw new Error("schedule_unconfirmed");
+  if (!result.data) throw new Error("schedule_changed");
+  return "legacy";
 }

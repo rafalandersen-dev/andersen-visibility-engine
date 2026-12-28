@@ -69,6 +69,7 @@ export const Route = createFileRoute("/api/auto-scheduler/run")({
               generated: p.generated,
               armed: p.armed,
               held: p.held,
+              unconfirmed: p.unconfirmed ?? 0,
               flaggedEmpty: p.flaggedEmpty,
               quotaSkipped: p.quotaSkipped,
               summaryEmailStatus: p.summaryEmailStatus ?? null,

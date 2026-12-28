@@ -31,6 +31,7 @@ vi.mock("./scheduler-approval.server", () => ({
   armSchedulerPublication: async () => {
     const result = await mocks.insert();
     if (result.error) throw new Error("queue_failed");
+    return result.booking ?? "legacy";
   },
 }));
 vi.mock("./auto-scheduler-lease.server", () => ({
@@ -128,6 +129,27 @@ afterEach(() => {
 });
 
 describe("autopilot budget failures", () => {
+  it("stops automatic monthly work before leasing or spending when booking mode is invalid", async () => {
+    vi.stubEnv("MILO_BOOKING_MODE", "unsupported");
+    const project = (workspace.projects as Array<Record<string, unknown>>)[0];
+    project.autoScheduler = { enabled: true, mode: "auto_publish" };
+    const result = await runMonthlyAutoScheduler(now);
+    expect(result.projects[0]).toMatchObject({
+      error: "booking_mode_invalid",
+      armed: 0,
+      generated: 0,
+    });
+    for (const fn of [
+      mocks.acquire,
+      mocks.remaining,
+      mocks.discover,
+      mocks.generate,
+      mocks.mutate,
+      mocks.insert,
+      mocks.mirror,
+    ])
+      expect(fn).not.toHaveBeenCalled();
+  });
   it.each(["weekly", "paused"])(
     "skips %s projects without generation or summary email",
     async (engine) => {
@@ -483,6 +505,53 @@ describe("monthly automation authorization and summaries", () => {
     mocks.generate.mockResolvedValue(draft);
   });
   afterEach(() => vi.unstubAllGlobals());
+
+  it.each(["atomic", "schedule_changed", "schedule_unconfirmed", "publication_in_flight"] as const)(
+    "reports monthly %s exactly once without an independent mirror",
+    async (outcome) => {
+      project().autoScheduler = { ...config, mode: "auto_publish" };
+      project().publishMode = "manualLive";
+      mocks.generate.mockResolvedValue({
+        metaTitle: "Calm sessions",
+        metaDescription: "D",
+        h1: "Calm sessions",
+        markdown: "A relaxing article body about sessions in our studio.",
+        hookProposals: [{ text: "Need a calmer studio session?", type: "question" }],
+      });
+      const lost = outcome === "schedule_unconfirmed";
+      mocks.remaining.mockResolvedValue(lost ? 3 : 1);
+      if (outcome === "atomic") mocks.insert.mockResolvedValueOnce({ booking: "atomic" });
+      else mocks.insert.mockRejectedValueOnce(new Error(outcome));
+      const result = await runMonthlyAutoScheduler(now);
+      expect(mocks.insert).toHaveBeenCalledTimes(1);
+      expect(mocks.mirror).not.toHaveBeenCalled();
+      expect(mocks.generate).toHaveBeenCalledTimes(1);
+      expect(mocks.mutate).toHaveBeenCalledTimes(1);
+      expect(result.projects[0]).toMatchObject({
+        generated: 1,
+        armed: outcome === "atomic" ? 1 : 0,
+        held: outcome === "schedule_changed" || outcome === "publication_in_flight" ? 1 : 0,
+        flaggedEmpty: lost ? 2 : 0,
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      if (outcome === "publication_in_flight") {
+        const email = JSON.parse(send.mock.calls[0][1].body);
+        expect(email.html).toContain("Check publication history and the destination");
+        expect(email.html).not.toContain("ready draft");
+        expect(result.projects[0].unconfirmed).toBeUndefined();
+      }
+      if (lost) {
+        const signal = { error: "schedule_unconfirmed", unconfirmed: 1, held: 0, armed: 0 };
+        expect(result.projects[0]).toMatchObject(signal);
+        expect(mocks.heartbeat.mock.calls[0][1].summary.projects[0]).toMatchObject(signal);
+        const email = JSON.parse(send.mock.calls[0][1].body);
+        expect(email.html).toContain("may already be queued");
+        expect(email.html).not.toContain("ready draft");
+        expect(email.subject).not.toContain("drafted");
+        expect(mocks.releaseLease).not.toHaveBeenCalled();
+      } else expect(mocks.releaseLease).toHaveBeenCalledTimes(1);
+    },
+  );
 
   it.each(["approve_first", "auto_publish"])(
     "reports a partial queue without spending in %s",

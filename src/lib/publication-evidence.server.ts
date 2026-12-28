@@ -1,5 +1,8 @@
 import { z } from "zod";
 import type { ContentAsset, Project } from "./types";
+import { usesAtomicBookings } from "./booking-transaction.server";
+import type { PublicationBooking } from "./publication-queue-guard.server";
+import { instantKey } from "./schedule-instant";
 import { assertLivePublicationAllowed } from "./publication-authority";
 import type { KnowledgeRpc } from "./project-knowledge.server";
 import {
@@ -13,6 +16,7 @@ import {
 import {
   ambiguousTransportFailure,
   isPermanentPublishError,
+  matchesScheduledBooking,
   PUBLICATION_UNCONFIRMED,
   PublishNotPossibleError,
   PublishRecordingFailedError,
@@ -22,6 +26,10 @@ const scopeSchema = z
   .object({ ownerId: z.string().uuid(), projectId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) })
   .strict();
 type Scope = z.infer<typeof scopeSchema>;
+const workerAdmission = "begin_claimed_publication_v1";
+const claimId = z
+  .string()
+  .regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
 async function call(name: string, args: Record<string, unknown>, injected?: KnowledgeRpc) {
   const rpc =
     injected ??
@@ -37,13 +45,19 @@ async function call(name: string, args: Record<string, unknown>, injected?: Know
         timer = setTimeout(() => reject(Error("publication_evidence_unavailable")), 10000);
       }),
     ]);
-    if (!result || result.error) throw Error("publication_evidence_unavailable");
+    if (
+      !result ||
+      result.error ||
+      (name === workerAdmission &&
+        (result.error !== null || ("status" in result && result.status !== 200)))
+    )
+      throw Error("publication_evidence_unavailable");
     return result.data;
   } finally {
     clearTimeout(timer);
   }
 }
-export async function withPublicationEvidence<T>(args: {
+type PublicationAttempt<T> = {
   ownerId: string;
   asset: ContentAsset;
   project: Project;
@@ -61,15 +75,72 @@ export async function withPublicationEvidence<T>(args: {
     publishedAt?: string;
   };
   rpc?: KnowledgeRpc;
-}) {
+};
+
+// A server-only second argument keeps the claim out of browser data and manual
+// connector plans. A scheduler missing either its role or its proof must never
+// fall through to interactive admission in atomic mode.
+function workerProof(
+  ownerId: string,
+  asset: ContentAsset,
+  actor: PublicationAttempt<unknown>["actor"],
+  booking?: PublicationBooking,
+) {
+  // Validate configuration for interactive calls too. An unsupported mode
+  // cannot safely assume that the manual and worker guards are installed.
+  if (!usesAtomicBookings()) return null;
+  if (booking === undefined && actor?.initiator !== "scheduler") return null;
+  if (
+    !booking ||
+    actor?.initiator !== "scheduler" ||
+    actor.actorId !== ownerId ||
+    !claimId.safeParse(booking.queueId).success ||
+    !matchesScheduledBooking(asset, booking)
+  )
+    throw Error("invalid_publication_claim");
+  const slot = instantKey(booking.publishAt);
+  const claim = instantKey(booking.claimedAt);
+  if (!slot || !claim) throw Error("invalid_publication_claim");
+  const [slotSecond, slotFraction] = slot.split(":");
+  const [claimSecond, claimFraction] = claim.split(":");
+  if (
+    Number(claimSecond) < Number(slotSecond) ||
+    (claimSecond === slotSecond && claimFraction < slotFraction)
+  )
+    throw Error("invalid_publication_claim");
+  return {
+    p_queue_id: booking.queueId,
+    p_publish_at: booking.publishAt,
+    p_claimed_at: booking.claimedAt,
+  };
+}
+
+export async function withPublicationEvidence<T>(
+  args: PublicationAttempt<T>,
+  booking?: PublicationBooking,
+) {
   const scope = scopeSchema.parse({ ownerId: args.ownerId, projectId: args.project.id });
   assertLivePublicationAllowed(args.asset, args.project);
+  const actor = args.actor && { ...args.actor };
+  let proof: ReturnType<typeof workerProof>;
+  try {
+    proof = workerProof(scope.ownerId, args.asset, actor, booking);
+  } catch {
+    throw Object.assign(
+      new PublishNotPossibleError(
+        booking !== undefined || actor?.initiator === "scheduler"
+          ? "The scheduled publication claim could not be confirmed."
+          : "Milo could not confirm the publishing configuration. No publication was started.",
+      ),
+      { publicationHold: true },
+    );
+  }
   const snapshot = await capturePublicationSnapshot(args.asset, args.project, args.paths),
     id = crypto.randomUUID();
   let admitted: unknown;
   try {
     admitted = await call(
-      "begin_publication_evidence",
+      proof ? workerAdmission : "begin_publication_evidence",
       {
         p_user: scope.ownerId,
         p_project: scope.projectId,
@@ -77,13 +148,17 @@ export async function withPublicationEvidence<T>(args: {
         p_id: id,
         p_hash: snapshot.version.hash,
         p_snapshot: snapshot,
+        ...proof,
       },
       args.rpc,
     );
   } catch {
-    throw new PublishNotPossibleError(
+    // A lost claim response can leave the attempt and its hold committed.
+    // Preserve the booking for review and never try the interactive RPC.
+    const unavailable = new PublishNotPossibleError(
       "Publication evidence could not be saved. No publication was started.",
     );
+    throw proof ? Object.assign(unavailable, { publicationHold: true }) : unavailable;
   }
   if (admitted !== true)
     throw Object.assign(
@@ -92,7 +167,7 @@ export async function withPublicationEvidence<T>(args: {
       ),
       { publicationHold: true },
     );
-  if (args.actor) {
+  if (actor) {
     try {
       await call(
         "record_publication_actor",
@@ -100,8 +175,8 @@ export async function withPublicationEvidence<T>(args: {
           p_user: scope.ownerId,
           p_project: scope.projectId,
           p_id: id,
-          p_actor: args.actor.actorId,
-          p_initiator: args.actor.initiator,
+          p_actor: actor.actorId,
+          p_initiator: actor.initiator,
         },
         args.rpc,
       );

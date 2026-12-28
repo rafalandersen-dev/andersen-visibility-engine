@@ -265,6 +265,30 @@ beforeEach(() => {
   );
 });
 describe("weekly executor integrated orchestration without live providers", () => {
+  it("stops automatic weekly work before leasing or spending when booking mode is invalid", async () => {
+    vi.stubEnv("MILO_BOOKING_MODE", "unsupported");
+    try {
+      workspace.projects[0].autoScheduler!.mode = "auto_publish";
+      await expect(runWeeklyProject(scope, now)).resolves.toMatchObject({
+        action: "recovery-required",
+        queued: 0,
+      });
+      for (const fn of [
+        h.acquire,
+        h.refresh,
+        h.runStage,
+        h.discover,
+        h.generate,
+        h.image,
+        h.update,
+        h.arm,
+        h.mirror,
+      ])
+        expect(fn).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("prepares two distinct slots once across bounded visits and retains required proposed visuals", async () => {
     for (let i = 0; i < 6; i++) await runWeeklyProject(scope, now);
     expect(h.generate).toHaveBeenCalledTimes(2);
@@ -293,6 +317,7 @@ describe("weekly executor integrated orchestration without live providers", () =
           publishAt: asset.autoSchedulerPlannedAt!,
           status: "pending",
         });
+        return "legacy";
       });
       if (mirrorFails) h.mirror.mockRejectedValueOnce(new Error("workspace_unavailable"));
       expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "queued" });
@@ -304,6 +329,48 @@ describe("weekly executor integrated orchestration without live providers", () =
       expect(h.arm.mock.invocationCallOrder[0]).toBeLessThan(h.mirror.mock.invocationCallOrder[0]);
       expect(queue).toHaveLength(1);
       expect(h.generate).toHaveBeenCalledTimes(1);
+    },
+  );
+  it.each([
+    "atomic",
+    "schedule_changed",
+    "schedule_unconfirmed",
+    "summary_lost",
+    "publication_in_flight",
+  ] as const)(
+    "stops the visit after weekly %s without a second mirror or provider call",
+    async (outcome) => {
+      for (let i = 0; i < 6; i++) await runWeeklyProject(scope, now);
+      workspace.projects[0].autoScheduler!.mode = "auto_publish";
+      expect(workspace.content).toHaveLength(2);
+      for (const row of workspace.content) row.status = "Approved";
+      const before = h.runStage.mock.calls.length;
+      const refused = outcome === "schedule_changed" || outcome === "publication_in_flight";
+      h.arm.mockImplementationOnce(async (_user, asset: ContentAsset) => {
+        if (!refused)
+          queue.push({
+            assetId: asset.id,
+            publishAt: asset.autoSchedulerPlannedAt!,
+            status: "pending",
+          });
+        if (outcome === "summary_lost") h.rpc.mockRejectedValueOnce(new Error("summary_lost"));
+        else if (outcome !== "atomic") throw new Error(outcome);
+        return "atomic";
+      });
+      const summary = await runWeeklyProject(scope, now);
+      expect(summary).toMatchObject({
+        action: outcome === "atomic" ? "queued" : refused ? "review-required" : "recovery-required",
+        queued: refused ? 0 : 1,
+      });
+      expect(h.approved).toHaveBeenCalledTimes(1);
+      expect(h.approved.mock.invocationCallOrder[0]).toBeLessThan(
+        h.arm.mock.invocationCallOrder[0],
+      );
+      expect(h.arm).toHaveBeenCalledTimes(1);
+      expect(h.mirror).not.toHaveBeenCalled();
+      expect(h.runStage).toHaveBeenCalledTimes(before);
+      expect(h.generate).toHaveBeenCalledTimes(2);
+      expect(h.image).toHaveBeenCalledTimes(2);
     },
   );
   it.each(["approved", "arm"] as const)(
@@ -1127,6 +1194,7 @@ describe("compact idle/queued planning read", () => {
         publishAt: asset.autoSchedulerPlannedAt!,
         status: "pending",
       });
+      return "legacy";
     });
     h.read.mockClear();
     h.from.mockImplementation(() => compactBuilder(compactRows()));

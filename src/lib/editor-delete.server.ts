@@ -1,3 +1,4 @@
+import { isPublicationHold } from "./booking-transaction.server";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { serializePublicationWrite } from "./publication-write.server";
@@ -112,7 +113,11 @@ export function deleteSavedArticle(owner: string, input: DeleteInput) {
     } catch {
       return unconfirmed();
     }
-    if (result?.error?.code === "40001") throw new Error("schedule_changed");
+    if (isPublicationHold(result)) throw new Error("publication_in_flight");
+    if (result?.error?.code === "40001") {
+      if (result.error.message === "publication_in_flight") return unconfirmed();
+      throw new Error("schedule_changed");
+    }
     if (result?.error !== null || result.data !== expectedRev + 1) return unconfirmed();
 
     const after = await snapshot(owner);

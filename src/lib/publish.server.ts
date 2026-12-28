@@ -347,21 +347,24 @@ async function runConnectorPublish(
   await assertAssetSourcesCurrent(userId, asset);
   await assertPublishingBooking(userId, { projectId: project.id, assetId: asset.id }, booking);
   const { withPublicationEvidence } = await import("./publication-evidence.server");
-  return withPublicationEvidence({
-    ownerId: userId,
-    asset,
-    project,
-    paths: knownInternalPaths,
-    actor,
-    publish: () =>
-      runConnectorPublishTransport(asset, project, userId, delivery, booking, knownInternalPaths),
-    outcome: (r) => ({
-      success: true,
-      liveUrl: r.result.liveUrl,
-      publishedAt: r.result.publishedAt,
-      externalId: r.assetPatch.publishExternalId,
-    }),
-  });
+  return withPublicationEvidence(
+    {
+      ownerId: userId,
+      asset,
+      project,
+      paths: knownInternalPaths,
+      actor,
+      publish: () =>
+        runConnectorPublishTransport(asset, project, userId, delivery, booking, knownInternalPaths),
+      outcome: (r) => ({
+        success: true,
+        liveUrl: r.result.liveUrl,
+        publishedAt: r.result.publishedAt,
+        externalId: r.assetPatch.publishExternalId,
+      }),
+    },
+    booking,
+  );
 }
 
 /**
