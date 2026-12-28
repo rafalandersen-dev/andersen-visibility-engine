@@ -134,6 +134,12 @@ export const fiEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Lähde: {source}",
   "editorScreen.empty":
     "Avaa Suunnitelma ja luo mahdollisuuteen linkitetty luonnos. Luonnos tulee näkyviin tähän.",
+  "editorScreen.cancelBeforeDelete":
+    "Peru ajastettu julkaisu ennen artikkelin poistamista. Jos julkaisu on jo alkanut, odota tulosta.",
+  "editorScreen.deleteUnconfirmed":
+    "Poistoa ei voitu vahvistaa. Päivitä sivu ja tarkista artikkeli ennen kuin yrität uudelleen.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo ei voinut vahvistaa julkaisuaikaa. Tarkista aikataulu ennen kuin yrität uudelleen.",
   "editorScreen.deleted": "Sisältökohde poistettu",
   "editorScreen.deleteDescription":
     "Tämä poistaa luonnoksen pysyvästi editorista. Siihen linkitetty mahdollisuus säilyy. Tarkista mahdollinen julkaisuajastus Suunnitelmasta.",

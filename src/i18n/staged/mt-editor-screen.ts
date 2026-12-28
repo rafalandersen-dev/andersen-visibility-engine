@@ -137,6 +137,12 @@ export const mtEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Sors: {source}",
   "editorScreen.empty":
     "Iftaħ il-pjan u oħloq abbozz marbut minn opportunità. L-abbozz se jidher hawn.",
+  "editorScreen.cancelBeforeDelete":
+    "Ħassar il-pubblikazzjoni skedata qabel ma tħassar l-artiklu. Jekk il-pubblikazzjoni diġà bdiet, stenna r-riżultat.",
+  "editorScreen.deleteUnconfirmed":
+    "Ma setax jiġi kkonfermat it-tħassir. Erġa’ tella’ l-paġna u ċċekkja l-artiklu qabel ma terġa’ tipprova.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo ma setax jikkonferma l-ħin tal-pubblikazzjoni. Iċċekkja l-iskeda qabel ma terġa’ tipprova.",
   "editorScreen.deleted": "L-oġġett tal-kontenut tħassar",
   "editorScreen.deleteDescription":
     "Dan ineħħi dan l-abbozz mill-editur b’mod permanenti. L-opportunità marbuta tibqa’. Iċċekkja fil-pjan jekk hemmx pubblikazzjonijiet skedati.",

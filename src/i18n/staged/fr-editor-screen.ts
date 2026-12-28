@@ -137,6 +137,12 @@ export const frEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Source : {source}",
   "editorScreen.empty":
     "Ouvrez Plan et créez un brouillon lié à une opportunité. Le brouillon apparaîtra ici.",
+  "editorScreen.cancelBeforeDelete":
+    "Annulez la publication programmée avant de supprimer cet article. Si la publication est en cours, attendez le résultat.",
+  "editorScreen.deleteUnconfirmed":
+    "La suppression n’a pas pu être confirmée. Actualisez la page et vérifiez l’article avant de réessayer.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo n’a pas pu confirmer le créneau de publication. Vérifiez le calendrier avant de réessayer.",
   "editorScreen.deleted": "Contenu supprimé",
   "editorScreen.deleteDescription":
     "Cette action supprime définitivement ce brouillon de l’éditeur. L’opportunité associée reste disponible. Consultez Plan pour vérifier les éventuelles publications programmées.",

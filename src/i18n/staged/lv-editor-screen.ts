@@ -134,6 +134,12 @@ export const lvEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Avots: {source}",
   "editorScreen.empty":
     "Atveriet plānu un izveidojiet saistītu melnrakstu no iespējas. Melnraksts parādīsies šeit.",
+  "editorScreen.cancelBeforeDelete":
+    "Pirms raksta dzēšanas atcel ieplānoto publicēšanu. Ja publicēšana jau sākusies, sagaidi rezultātu.",
+  "editorScreen.deleteUnconfirmed":
+    "Neizdevās apstiprināt dzēšanu. Pirms mēģini vēlreiz, atsvaidzini lapu un pārbaudi rakstu.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo nevarēja apstiprināt publicēšanas laiku. Pirms mēģini vēlreiz, pārbaudi grafiku.",
   "editorScreen.deleted": "Satura vienums dzēsts",
   "editorScreen.deleteDescription":
     "Tas neatgriezeniski noņem šo melnrakstu no redaktora. Saistītā iespēja paliek. Pārbaudiet plānā, vai nav ieplānotas publicēšanas.",

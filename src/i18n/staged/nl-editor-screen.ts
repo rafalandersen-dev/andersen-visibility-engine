@@ -136,6 +136,12 @@ export const nlEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Van {source}",
   "editorScreen.empty":
     "Open Plan en maak een gekoppeld concept aan op basis van een kans. Het concept verschijnt hier.",
+  "editorScreen.cancelBeforeDelete":
+    "Annuleer de geplande publicatie voordat je het artikel verwijdert. Is de publicatie al begonnen? Wacht dan op het resultaat.",
+  "editorScreen.deleteUnconfirmed":
+    "De verwijdering kon niet worden bevestigd. Vernieuw de pagina en controleer het artikel voordat je het opnieuw probeert.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo kon het publicatietijdstip niet bevestigen. Controleer de planning voordat je het opnieuw probeert.",
   "editorScreen.deleted": "Contentitem verwijderd",
   "editorScreen.deleteDescription":
     "Hiermee verwijder je dit concept definitief uit de editor. De gekoppelde kans blijft bestaan. Controleer Plan op eventuele ingeplande publicatie.",

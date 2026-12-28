@@ -136,6 +136,12 @@ export const huEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Forrás: {source}",
   "editorScreen.empty":
     "Nyisd meg a Tervet, és hozz létre kapcsolt vázlatot egy lehetőségből. A vázlat itt fog megjelenni.",
+  "editorScreen.cancelBeforeDelete":
+    "A cikk törlése előtt vond vissza az időzített közzétételt. Ha a közzététel már elkezdődött, várd meg az eredményt.",
+  "editorScreen.deleteUnconfirmed":
+    "A törlést nem sikerült megerősíteni. Frissítsd az oldalt, és ellenőrizd a cikket, mielőtt újra próbálkozol.",
+  "editorScreen.scheduleUnconfirmed":
+    "A Milo nem tudta megerősíteni a közzététel időpontját. Ellenőrizd az ütemezést, mielőtt újra próbálkozol.",
   "editorScreen.deleted": "Tartalmi elem törölve",
   "editorScreen.deleteDescription":
     "Ez véglegesen eltávolítja ezt a vázlatot a szerkesztőből. A kapcsolt lehetőség megmarad. Ellenőrizd a Tervben az esetleges ütemezett közzétételt.",
