@@ -143,7 +143,9 @@ describe("isolated project HTTP boundary", () => {
       const response = await send(req);
       expect(response.status).toBe(401);
       expect(req.bodyUsed).toBe(false);
-      expect(response.headers.get("www-authenticate")).toBe("Bearer");
+      expect(response.headers.get("www-authenticate")).toBe(
+        'Bearer resource_metadata="https://milogrowth.com/.well-known/oauth-protected-resource/api/mcp/project", scope="milo.projects.read"',
+      );
     }
     expect(one).not.toHaveBeenCalled();
   });

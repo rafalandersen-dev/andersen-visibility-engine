@@ -3,6 +3,7 @@
  * legacy resolver. The synthetic request URL, access digest and SQL audience
  * all pin the dedicated project audience. No header can change its origin.
  */
+import { PROJECT_CHALLENGE } from "./project-discovery.server";
 import { z } from "zod";
 import { clientId, keyId, reviewedScopes } from "./mcp-reviewed.server";
 import { dispatchMcpPayload, McpRequestError, readMcpPayload } from "./mcp-transport.server";
@@ -95,7 +96,7 @@ export async function handleProjectRequest(
       return reply(503);
     }
   };
-  const unauthorized = () => reject(401, "denied", { "WWW-Authenticate": "Bearer" });
+  const unauthorized = () => reject(401, "denied", { "WWW-Authenticate": PROJECT_CHALLENGE });
   if (request.url !== PROJECT_RESOURCE_URL) return reject(404);
   if (request.method !== "POST") return reject(405, "denied", { Allow: "POST" });
   if (request.signal.aborted) return reject(408);

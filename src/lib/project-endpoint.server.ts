@@ -3,10 +3,8 @@ import { checkRateLimit, RATE_BUCKETS, type RateLimitDeps } from "./oauth.server
 import type { Scalar } from "./project-access.server";
 import { beginProjectRequest } from "./project-authorization.server";
 import { exchangeProjectToken } from "./project-exchange.server";
-import { PROJECT_RESOURCE_URL } from "./project-resource";
-
-export const PROJECT_AUTHORIZATION_URL = PROJECT_RESOURCE_URL + "/authorize";
-export const PROJECT_TOKEN_URL = PROJECT_RESOURCE_URL + "/token";
+import { PROJECT_AUTHORIZATION_URL, PROJECT_TOKEN_URL } from "./project-resource";
+export { PROJECT_AUTHORIZATION_URL, PROJECT_TOKEN_URL };
 const MAX_BYTES = 20000;
 type Kind = "authorization" | "token";
 export type ProjectEndpointEvent = {
