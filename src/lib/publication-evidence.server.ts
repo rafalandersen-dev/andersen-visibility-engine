@@ -86,8 +86,11 @@ export async function withPublicationEvidence<T>(args: {
     );
   }
   if (admitted !== true)
-    throw new PublishNotPossibleError(
-      "No publication was started for this request. Check the destination and publication history for an earlier attempt before sending again.",
+    throw Object.assign(
+      new PublishNotPossibleError(
+        "No publication was started for this request. Check the destination and publication history for an earlier attempt before sending again.",
+      ),
+      { publicationHold: true },
     );
   if (args.actor) {
     try {

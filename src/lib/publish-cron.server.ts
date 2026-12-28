@@ -178,6 +178,23 @@ export async function runScheduledPublishes(
         // fragile across module instances.
         const permanent = isPermanentPublishError(e);
         // attempts was already incremented by the claim.
+        // An earlier attempt may already be live. The database review trigger
+        // preserves the slot on the matching project and prevents automatic retry.
+        // Do not run the terminal failure patch, which clears the owner's intent.
+        if (
+          permanent &&
+          e &&
+          typeof e === "object" &&
+          (e as { publicationHold?: unknown }).publicationHold === true
+        ) {
+          const recorded = await setRow(admin, row.id, {
+            status: "review_required",
+            retry_after: null,
+          });
+          if (recorded) summary.failed += 1;
+          else summary.recordingFailed += 1;
+          return;
+        }
         const capacity = !permanent && isPublishPreflightCapacityError(e);
         const preflightAttempts = (row.preflight_attempts ?? 0) + 1;
         const firstPreflight = row.preflight_started_at ?? new Date().toISOString();

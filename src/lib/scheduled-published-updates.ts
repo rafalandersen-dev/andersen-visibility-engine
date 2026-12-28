@@ -13,10 +13,18 @@ import type { ContentAsset, Project } from "./types";
 
 export type ScheduledPublishedUpdate = NonNullable<ContentAsset["scheduledPublishedUpdate"]>;
 
-/** Same recognition the runner used for "already live": the URL may be unknown. */
+/** A rejected edit can change the latest status without removing the original live object. */
+export function hasPriorPublication(asset: ContentAsset): boolean {
+  return (
+    asset.livePublishStatus === "published" ||
+    (asset.livePublishStatus === "failed" && Boolean(asset.livePublishedAt || asset.liveUrl))
+  );
+}
+
+/** The URL may be unknown when the CMS returned an object ID. */
 export function isLivePublished(asset: ContentAsset): boolean {
   return (
-    asset.livePublishStatus === "published" &&
+    hasPriorPublication(asset) &&
     Boolean(
       asset.liveUrl || asset.publishExternalId || asset.wordpressPostId || asset.shopifyArticleGid,
     )
@@ -45,7 +53,7 @@ export function liveIdentity(asset: ContentAsset): string {
  * Not-yet-live articles are first publications and are not judged here.
  */
 export function scheduledUpdateRefusal(asset: ContentAsset, project: Project): string | null {
-  if (asset.livePublishStatus !== "published") return null;
+  if (!hasPriorPublication(asset)) return null;
   if (!isLivePublished(asset))
     return "This article is marked live but Milo has no record of where it is published, so an update would publish a second copy.";
   if (isWordPress(project) && !asset.wordpressPostId)

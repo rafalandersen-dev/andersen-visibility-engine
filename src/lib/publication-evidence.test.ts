@@ -161,7 +161,11 @@ describe("publication evidence transport boundary", () => {
     const rpc = vi.fn(async () => ({ data: false, error: null }));
     await expect(
       withPublicationEvidence({ ownerId, asset, project, paths: [], publish, outcome, rpc }),
-    ).rejects.toThrow("No publication was started");
+    ).rejects.toMatchObject({
+      message: expect.stringContaining("No publication was started"),
+      permanent: true,
+      publicationHold: true,
+    });
     expect(publish).not.toHaveBeenCalled();
   });
   it("records the exact pre-transport snapshot and successful outcome once", async () => {

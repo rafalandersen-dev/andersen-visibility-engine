@@ -1,3 +1,4 @@
+import { hasPriorPublication } from "./scheduled-published-updates";
 import { publishBlockers } from "./checklist";
 import { assertPublicationApproved } from "./publication-approval.server";
 import { assertLivePublicationAllowed } from "./publication-authority";
@@ -25,7 +26,7 @@ export async function recheckCustomDraft(
 ) {
   try {
     if (
-      asset.livePublishStatus === "published" &&
+      hasPriorPublication(asset) &&
       asset.publishExternalId &&
       receivedId &&
       receivedId !== asset.publishExternalId

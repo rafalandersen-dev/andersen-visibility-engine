@@ -141,6 +141,16 @@ describe("manual custom live publishing derives every target from approved serve
       expect(h.fetch).toHaveBeenCalledOnce();
     },
   );
+  it("refuses to change objects after an unsuccessful manual edit of a live page", async () => {
+    const row = await h.read();
+    Object.assign(row.data.content[0], {
+      livePublishStatus: "failed",
+      liveUrl: "https://example.com/approved-slug",
+    });
+    h.fetch.mockResolvedValueOnce(Response.json({ ok: true, externalId: "other-page" }));
+    await expect(run(input)).rejects.toMatchObject({ permanent: true });
+    expect(h.fetch).toHaveBeenCalledOnce();
+  });
   it("does not send a draft or live request after approval refusal", async () => {
     h.approval.mockRejectedValueOnce(new Error("publication_approval_required"));
     await expect(run(input)).rejects.toThrow("publication_approval_required");

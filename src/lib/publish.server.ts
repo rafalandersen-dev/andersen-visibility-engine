@@ -17,6 +17,7 @@ import {
   type WorkspaceData,
 } from "./workspace.server";
 import { serializePublicationWrite } from "./publication-write.server";
+import { hasPriorPublication } from "./scheduled-published-updates";
 import { assertLivePublicationAllowed } from "./publication-authority";
 const mutateWorkspace: typeof mutateWorkspaceUnserialized = (userId, mutate) =>
   serializePublicationWrite(userId, () => mutateWorkspaceUnserialized(userId, mutate));
@@ -312,6 +313,10 @@ export async function publishAssetServerSide(
     // legitimately succeed with an unknown permalink, and requiring liveUrl here
     // would send such an asset back through the connector and duplicate it.
     const updateIntent = firingUpdateIntent(asset, options.queueId);
+    if (!updateIntent && asset.livePublishStatus === "failed" && hasPriorPublication(asset))
+      throw new PublishNotPossibleError(
+        "An earlier edit failed. Review the existing page and schedule an update before publishing.",
+      );
     if (isLivePublished(asset) && !updateIntent) {
       // Already live (e.g. the user published manually before the slot came up).
       // Treat as success rather than publishing a second time. Only a queue row
