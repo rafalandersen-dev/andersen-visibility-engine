@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { MCP_MAX_BATCH, MCP_MAX_BODY_BYTES } from "./mcp-transport.server";
+import { PROJECT_RESOURCE_URL } from "./project-resource";
 import { MCP_RESOURCE_URL, RATE_BUCKETS, sha256Hex } from "./oauth.server";
 import {
   handleProjectRequest,
@@ -13,7 +14,10 @@ const forbidden = vi.hoisted(() =>
     throw Error("Unexpected legacy lookup");
   }),
 );
-vi.mock("./workspace.server", () => ({ readWorkspaceRow: forbidden, mutateWorkspace: forbidden }));
+vi.mock("./workspace.server", () => ({
+  readWorkspaceRow: forbidden,
+  mutateWorkspace: forbidden,
+}));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: { from: forbidden, rpc: forbidden },
 }));
@@ -27,7 +31,12 @@ const grant = {
   scope: "milo.projects.read milo.content.read",
 };
 const project = { id: grant.projectId, name: "Garden" };
-const row = { id: "post", projectId: project.id, title: "Reviewed", markdown: "Reviewed body" };
+const row = {
+  id: "post",
+  projectId: project.id,
+  title: "Reviewed",
+  markdown: "Reviewed body",
+};
 const snapshot = {
   projects: [project],
   content: [],
@@ -59,7 +68,7 @@ const deps = {
 const request = (
   body: unknown = get,
   auth = "Bearer " + token,
-  url = MCP_RESOURCE_URL,
+  url = PROJECT_RESOURCE_URL,
   type = "application/json",
   signal?: AbortSignal,
 ) =>
@@ -92,7 +101,7 @@ describe("isolated project HTTP boundary", () => {
     expect(hash).toMatch(/^[a-f0-9]{64}$/);
     expect(hash).not.toBe(await sha256Hex(token));
     const res = await send(
-      request(get, "bearer " + token, MCP_RESOURCE_URL, "application/json; charset=utf-8"),
+      request(get, "bearer " + token, PROJECT_RESOURCE_URL, "application/json; charset=utf-8"),
     );
     expect(res.status).toBe(200);
     expect(res.headers.get("cache-control")).toBe("no-store");
@@ -140,15 +149,16 @@ describe("isolated project HTTP boundary", () => {
   });
   it("requires the exact resource, method and JSON media type", async () => {
     for (const url of [
-      MCP_RESOURCE_URL + "?projectId=garden",
-      MCP_RESOURCE_URL + "/",
+      MCP_RESOURCE_URL,
+      PROJECT_RESOURCE_URL + "?projectId=garden",
+      PROJECT_RESOURCE_URL + "/",
       "https://example.test/api/mcp",
     ]) {
       expect((await send(request(get, "Bearer " + token, url))).status).toBe(404);
     }
-    expect((await send(new Request(MCP_RESOURCE_URL))).status).toBe(405);
+    expect((await send(new Request(PROJECT_RESOURCE_URL))).status).toBe(405);
     expect(one).not.toHaveBeenCalled();
-    const req = request(get, "Bearer " + token, MCP_RESOURCE_URL, "text/plain");
+    const req = request(get, "Bearer " + token, PROJECT_RESOURCE_URL, "text/plain");
     expect((await send(req)).status).toBe(415);
     expect(req.bodyUsed).toBe(false);
   });
@@ -173,7 +183,11 @@ describe("isolated project HTTP boundary", () => {
     const limited = await send(request());
     expect(limited.status).toBe(429);
     expect(Number(limited.headers.get("retry-after"))).toBeGreaterThan(0);
-    expect(audit).toHaveBeenLastCalledWith({ method: "other", tool: null, outcome: "limited" });
+    expect(audit).toHaveBeenLastCalledWith({
+      method: "other",
+      tool: null,
+      outcome: "limited",
+    });
     expect(one).not.toHaveBeenCalled();
     expect(JSON.stringify(audit.mock.calls)).not.toContain("private");
   });
@@ -204,13 +218,26 @@ describe("isolated project HTTP boundary", () => {
   it("advertises only the allowed reads, denies writes and checks the project and content selectors", async () => {
     const payload = [
       list,
-      { ...get, params: { name: "create_content_draft", arguments: { title: "PRIVATE" } } },
+      {
+        ...get,
+        params: {
+          name: "create_content_draft",
+          arguments: { title: "PRIVATE" },
+        },
+      },
       {
         ...get,
         id: 3,
-        params: { ...get.params, arguments: { contentId: "post", projectId: "another" } },
+        params: {
+          ...get.params,
+          arguments: { contentId: "post", projectId: "another" },
+        },
       },
-      { ...get, id: 4, params: { ...get.params, arguments: { contentId: "other" } } },
+      {
+        ...get,
+        id: 4,
+        params: { ...get.params, arguments: { contentId: "other" } },
+      },
     ];
     const res = await send(request(payload));
     const [tools, ...denied] = await res.json();
@@ -284,7 +311,7 @@ describe("isolated project HTTP boundary", () => {
       request(
         [get, { ...get, id: 3 }],
         "Bearer " + token,
-        MCP_RESOURCE_URL,
+        PROJECT_RESOURCE_URL,
         "application/json",
         controller.signal,
       ),

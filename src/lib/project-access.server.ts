@@ -3,11 +3,11 @@
  * these dependencies. Only a trusted service can resolve a credential or decide
  * on behalf of an authenticated owner. The database rechecks inside every read.
  */
+import { PROJECT_RESOURCE_URL } from "./project-resource";
 import { z } from "zod";
 import { handleMcpMessage, TOOL_SCOPES } from "./mcp.server";
 import { clientId, keyId, reviewedScopes } from "./mcp-reviewed.server";
 import {
-  MCP_RESOURCE_URL,
   RATE_BUCKETS,
   checkRateLimit,
   sha256Hex,
@@ -35,7 +35,7 @@ const display = z
     expiresAt: instant,
     reviewUntil: instant,
     clientName: title,
-    resource: z.literal(MCP_RESOURCE_URL),
+    resource: z.literal(PROJECT_RESOURCE_URL),
     redirectUri: z.string().refine(validateRedirectUri),
   })
   .strict();
@@ -67,7 +67,13 @@ async function displayReview(raw: unknown, ownerId: string, req: string, now: nu
   const reviewVersion = await sha256Hex(
     JSON.stringify([ownerId, req, clientName, resource, redirectUri, candidate]),
   );
-  return { candidate, clientName, reviewVersion, expectedOwnerId: ownerId, req };
+  return {
+    candidate,
+    clientName,
+    reviewVersion,
+    expectedOwnerId: ownerId,
+    req,
+  };
 }
 
 // Owner, expiry and code hash come from trusted services. They are never
@@ -104,12 +110,22 @@ export function projectConsentService(one: Scalar, now: () => number = Date.now)
       input: unknown,
       issueCodeHash: () => Promise<string>,
       signal?: AbortSignal,
+      expectedCallback?: { clientId: string; redirectUri: string },
     ) {
       if (signal?.aborted) return null;
       const parsed = decision.safeParse(input);
       if (!parsed.success || parsed.data.expectedOwnerId !== owner) return null;
       const { req, handle, reviewVersion, decision: action } = parsed.data;
       const raw = await one("SELECT pilot_bound.review($1,$2,$3)", [owner, req, handle]);
+      if (expectedCallback) {
+        const snapshot = display.safeParse(raw);
+        if (
+          !snapshot.success ||
+          snapshot.data.clientId !== expectedCallback.clientId ||
+          snapshot.data.redirectUri !== expectedCallback.redirectUri
+        )
+          return null;
+      }
       const view = await displayReview(raw, owner, req, now());
       if (
         signal?.aborted ||

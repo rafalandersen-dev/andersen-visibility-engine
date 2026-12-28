@@ -14,6 +14,7 @@ import { PGlite } from "@electric-sql/pglite";
 import { readFileSync, readdirSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { PROJECT_RESOURCE_URL } from "./project-resource";
 import { MCP_RESOURCE_URL, RATE_BUCKETS, pkceChallengeS256 } from "./oauth.server";
 import {
   dispatchProjectAccess,
@@ -28,7 +29,10 @@ const fallback = vi.hoisted(() =>
     throw Error("unrestricted access");
   }),
 );
-vi.mock("./workspace.server", () => ({ readWorkspaceRow: fallback, mutateWorkspace: fallback }));
+vi.mock("./workspace.server", () => ({
+  readWorkspaceRow: fallback,
+  mutateWorkspace: fallback,
+}));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: { from: fallback, rpc: fallback },
 }));
@@ -71,7 +75,10 @@ const data = (r: unknown) =>
   JSON.parse((r as { result: { content: { text: string }[] } }).result.content[0].text);
 const denied = { error: { code: -32002 } };
 const script = (name: string) =>
-  readFileSync("scripts/mcp-project-lifecycle/" + name + "-design.sql", "utf8");
+  readFileSync("scripts/mcp-project-lifecycle/" + name + "-design.sql", "utf8").replaceAll(
+    "'" + MCP_RESOURCE_URL + "'",
+    "'" + PROJECT_RESOURCE_URL + "'",
+  );
 async function setup() {
   await db.exec(`CREATE ROLE anon; CREATE ROLE authenticated; CREATE ROLE service_role BYPASSRLS;
     CREATE SCHEMA auth;
@@ -155,7 +162,7 @@ async function prepare(scope = full, projectId = "chosen", who = owner, app = cl
   await root();
   await db.query(
     "INSERT INTO public.oauth_authorization_requests(id,client_id,redirect_uri,scope,code_challenge,code_challenge_method,resource,state,expires_at) VALUES($1,$2,$3,$4,$5,'S256',$6,'private_state',$7)",
-    [req, app, redirect, scope, await challenge(), MCP_RESOURCE_URL, nowPlus(600)],
+    [req, app, redirect, scope, await challenge(), PROJECT_RESOURCE_URL, nowPlus(600)],
   );
   await serve();
   const view = await consent.prepare(
@@ -197,7 +204,12 @@ async function issue(scope = full, who = owner, projectId = "chosen", accessHash
 }
 const records = projectRecordService(one);
 async function preview(grant: string, collection = "content", id = "show") {
-  const target = { expectedOwnerId: owner, grantId: grant, collection, key: id };
+  const target = {
+    expectedOwnerId: owner,
+    grantId: grant,
+    collection,
+    key: id,
+  };
   const info = await records.preview(owner, target);
   if (!info) throw Error("missing record preview");
   const base = { expectedOwnerId: owner, grantId: grant, ticket: info.ticket };
@@ -205,7 +217,10 @@ async function preview(grant: string, collection = "content", id = "show") {
     info,
     base,
     decide: async (allow: boolean) =>
-      !!(await records.decide(owner, { ...base, action: allow ? "share" : "decline" })),
+      !!(await records.decide(owner, {
+        ...base,
+        action: allow ? "share" : "decline",
+      })),
   };
 }
 describe("project review through database, service and MCP", () => {
@@ -214,7 +229,12 @@ describe("project review through database, service and MCP", () => {
     expect(view).toMatchObject({
       expectedOwnerId: owner,
       clientName: "Example App",
-      candidate: { projectId: "chosen", name: "chosen", clientId: client, scope: full },
+      candidate: {
+        projectId: "chosen",
+        name: "chosen",
+        clientId: client,
+        scope: full,
+      },
     });
     expect(JSON.stringify(view)).not.toMatch(/PRIVATE|SENSITIVE|state|callback|challenge|resource/);
     const choice = approveData(view!);
@@ -404,11 +424,17 @@ describe("project review through database, service and MCP", () => {
     const { grant, access } = await issue(full, owner, "chosen", digest!);
     const p = await preview(grant);
     expect(await p.decide(true)).toBe(true);
-    const get = { jsonrpc: "2.0", ...msg("get_content", { contentId: "show" }) };
+    const get = {
+      jsonrpc: "2.0",
+      ...msg("get_content", { contentId: "show" }),
+    };
     const post = (auth: string, body: unknown) =>
-      new Request(MCP_RESOURCE_URL, {
+      new Request(PROJECT_RESOURCE_URL, {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer " + auth },
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: "Bearer " + auth,
+        },
         body: JSON.stringify(body),
       });
     const fake = await handleProjectRequest(post(access, get), deps);
@@ -416,7 +442,11 @@ describe("project review through database, service and MCP", () => {
     const issued = await handleProjectRequest(
       post(token, [
         get,
-        { ...get, id: 10, params: { name: "publish_content", arguments: { contentId: "show" } } },
+        {
+          ...get,
+          id: 10,
+          params: { name: "publish_content", arguments: { contentId: "show" } },
+        },
       ]),
       deps,
     );
@@ -493,9 +523,16 @@ describe("refusing partial, ambiguous and withdrawn access", () => {
       return value;
     };
     expect(
-      await dispatchProjectAccess(access, msg("list_projects"), { ...deps, one: between }),
+      await dispatchProjectAccess(access, msg("list_projects"), {
+        ...deps,
+        one: between,
+      }),
     ).toMatchObject(denied);
-    expect(log.at(-1)).toEqual({ method: "tools/call", tool: "list_projects", outcome: "denied" });
+    expect(log.at(-1)).toEqual({
+      method: "tools/call",
+      tool: "list_projects",
+      outcome: "denied",
+    });
   });
   it("unreviewed changes and delete/reinsert invalidate individual record decisions", async () => {
     const { access, grant } = await issue();
@@ -572,7 +609,11 @@ describe("refusing partial, ambiguous and withdrawn access", () => {
     const read = vi.fn(one);
     const counted = vi.fn(async () => RATE_BUCKETS.mcpToken.limit + 1);
     const invoke = () =>
-      dispatchProjectAccess(access, msg("list_projects"), { ...deps, one: read, bump: counted });
+      dispatchProjectAccess(access, msg("list_projects"), {
+        ...deps,
+        one: read,
+        bump: counted,
+      });
     expect(await invoke()).toMatchObject({ error: { code: -32003 } });
     expect(log.at(-1)?.outcome).toBe("limited");
     expect(JSON.stringify(counted.mock.calls)).not.toContain(access);
@@ -599,7 +640,10 @@ describe("refusing partial, ambiguous and withdrawn access", () => {
     const read = vi.fn(one);
     for (const access of ["", " ", tag().toUpperCase() + "Y", "x".repeat(64)])
       expect(
-        await dispatchProjectAccess(access, msg("list_projects"), { ...deps, one: read }),
+        await dispatchProjectAccess(access, msg("list_projects"), {
+          ...deps,
+          one: read,
+        }),
       ).toMatchObject(denied);
     expect(read).not.toHaveBeenCalled();
     const bound: McpGrant = {
@@ -631,7 +675,9 @@ describe("refusing partial, ambiguous and withdrawn access", () => {
     expect(reader).not.toHaveBeenCalled();
     expect(await handleMcpMessage(bound, msg("list_projects"))).toMatchObject(denied);
     expect(
-      await handleMcpMessage(bound, msg("list_projects"), { readProjectGrant: reader }),
+      await handleMcpMessage(bound, msg("list_projects"), {
+        readProjectGrant: reader,
+      }),
     ).toMatchObject(denied);
   });
   it("rejects broader projections, aliases, duplicates, malformed arrays and unreviewed content fields", async () => {
@@ -761,7 +807,11 @@ describe("owner-only record and grant controls", () => {
     ).toBe(false);
     expect(data(await call(b.access, "list_content"))).toHaveLength(1);
     expect(
-      await records.decide(owner, { ...br.base, grantId: a.grant, action: "withdraw" }),
+      await records.decide(owner, {
+        ...br.base,
+        grantId: a.grant,
+        action: "withdraw",
+      }),
     ).toBeNull();
     expect(data(await call(b.access, "list_content"))).toHaveLength(1);
     expect(await records.decide(owner, { ...br.base, action: "withdraw" })).toEqual({
@@ -773,7 +823,12 @@ describe("owner-only record and grant controls", () => {
   it("rejects foreign, fabricated and out-of-scope previews, and a denied record cannot be reopened with its ticket", async () => {
     const a = await issue("milo.projects.read");
     const b = await issue();
-    const target = { expectedOwnerId: owner, grantId: b.grant, key: "show", collection: "content" };
+    const target = {
+      expectedOwnerId: owner,
+      grantId: b.grant,
+      key: "show",
+      collection: "content",
+    };
     expect(await records.preview(owner, { ...target, grantId: a.grant })).toBeNull();
     expect(await records.preview(other, target)).toBeNull();
     expect(await records.preview(other, { ...target, expectedOwnerId: other })).toBeNull();

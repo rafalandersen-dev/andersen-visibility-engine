@@ -1,19 +1,20 @@
 /**
  * Isolated Request/Response fixture. No route, outbound fetch, live store or
  * legacy resolver. The synthetic request URL, access digest and SQL audience
- * all use MCP_RESOURCE_URL. A separate rollout must pin its own audience at
- * issuer, database and resource together, never infer it from incoming headers.
+ * all pin the dedicated project audience. No header can change its origin.
  */
 import { z } from "zod";
 import { clientId, keyId, reviewedScopes } from "./mcp-reviewed.server";
 import { dispatchMcpPayload, McpRequestError, readMcpPayload } from "./mcp-transport.server";
-import { checkRateLimit, MCP_RESOURCE_URL, RATE_BUCKETS, sha256Hex } from "./oauth.server";
+import { checkRateLimit, RATE_BUCKETS, sha256Hex } from "./oauth.server";
 import {
   dispatchProjectAccess,
   type ProjectAccessDeps,
   type ProjectAudit,
 } from "./project-access.server";
 
+import { PROJECT_RESOURCE_URL } from "./project-resource";
+export { PROJECT_RESOURCE_URL };
 export const PROJECT_ACCESS_PREFIX = "milo_project_at_";
 
 /** Both the fixture issuer and reader must use this domain-separated digest.
@@ -25,7 +26,7 @@ export async function projectAccessHash(token: string): Promise<string | null> {
     !/^[A-Za-z0-9_-]{43}$/.test(token.slice(PROJECT_ACCESS_PREFIX.length))
   )
     return null;
-  return sha256Hex("milo:project:access:v1\0" + MCP_RESOURCE_URL + "\0" + token);
+  return sha256Hex("milo:project:access:v1\0" + PROJECT_RESOURCE_URL + "\0" + token);
 }
 
 export interface ProjectRequestDeps extends ProjectAccessDeps {
@@ -95,7 +96,7 @@ export async function handleProjectRequest(
     }
   };
   const unauthorized = () => reject(401, "denied", { "WWW-Authenticate": "Bearer" });
-  if (request.url !== MCP_RESOURCE_URL) return reject(404);
+  if (request.url !== PROJECT_RESOURCE_URL) return reject(404);
   if (request.method !== "POST") return reject(405, "denied", { Allow: "POST" });
   if (request.signal.aborted) return reject(408);
   try {
@@ -110,7 +111,9 @@ export async function handleProjectRequest(
       },
     );
     if (!limit.allowed)
-      return reject(429, "limited", { "Retry-After": String(limit.retryAfterSec) });
+      return reject(429, "limited", {
+        "Retry-After": String(limit.retryAfterSec),
+      });
     const bearer = /^Bearer +([^\s,]+)$/i.exec(request.headers.get("authorization") ?? "");
     const hash = await projectAccessHash(bearer?.[1] ?? "");
     if (!hash) return unauthorized();

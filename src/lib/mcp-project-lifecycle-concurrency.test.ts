@@ -1,3 +1,7 @@
+import {
+  isolatedDesign,
+  PROJECT_RESOURCE,
+} from "../../scripts/mcp-project-lifecycle/isolated-design.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -48,7 +52,7 @@ const oauthMigrations = [
   "20260707140000_oauth_authorization_requests.sql",
   "20260708210000_refresh_tokens.sql",
 ];
-function fixture(user: string, createRoles = true) {
+function fixture(user: string, createRoles = true, includeModels = true) {
   const sources = [
     "20260628183811_2a8a511e-1dda-48a6-a5a3-426f72d8c4de.sql",
     ...oauthMigrations,
@@ -78,8 +82,12 @@ function fixture(user: string, createRoles = true) {
     ...sources.map((name) => readFileSync(join("supabase/migrations", name), "utf8")),
     `GRANT SELECT,INSERT,UPDATE,DELETE ON public.workspace_entities,public.workspace_meta TO authenticated;
     INSERT INTO public.workspace_meta(user_id) VALUES('${user}');`,
-    readFileSync("scripts/mcp-project-lifecycle/lifecycle-design.sql", "utf8"),
-    readFileSync("scripts/mcp-project-lifecycle/record-design.sql", "utf8"),
+    ...(includeModels
+      ? [
+          readFileSync("scripts/mcp-project-lifecycle/lifecycle-design.sql", "utf8"),
+          readFileSync("scripts/mcp-project-lifecycle/record-design.sql", "utf8"),
+        ]
+      : []),
   ].join("\n");
 }
 
@@ -101,7 +109,11 @@ it.skipIf(!bin)(
       encoding: "utf8" as const,
     };
     const run = (cmd: string, args: string[], input?: string) =>
-      execFileSync(join(bin, cmd), args, { ...options, input, stdio: "pipe" }).trim();
+      execFileSync(join(bin, cmd), args, {
+        ...options,
+        input,
+        stdio: "pipe",
+      }).trim();
     let database = "postgres";
     const client = () => [
       "-X",
@@ -243,7 +255,16 @@ it.skipIf(!bin)(
         const counts = () =>
           sql(`SELECT count(*), count(grant_id), count(closed_at)
           FROM pilot_life.choice WHERE owner_id='${owner}' AND project_id='${project}';`);
-        return { prepare, approve, active, revoke, deny, insert, remove, counts };
+        return {
+          prepare,
+          approve,
+          active,
+          revoke,
+          deny,
+          insert,
+          remove,
+          counts,
+        };
       }
       const op = (expr: string) => `${service} SELECT ${expr}`;
 
@@ -332,8 +353,15 @@ it.skipIf(!bin)(
         });
         expect(call(none(c.approve))).toBe("none");
         if (order === "check_first")
-          expect(await race(op(check), c.remove)).toEqual({ first: "t", second: order });
-        else expect(await race(c.remove, op(check), check)).toEqual({ first: order, second: "f" });
+          expect(await race(op(check), c.remove)).toEqual({
+            first: "t",
+            second: order,
+          });
+        else
+          expect(await race(c.remove, op(check), check)).toEqual({
+            first: order,
+            second: "f",
+          });
         expect(call(check)).toBe("f");
         c.insert();
         expect(call(check)).toBe("f");
@@ -393,7 +421,10 @@ it.skipIf(!bin)(
           const changed = change === "withdraw" ? "t" : key;
           const read = op(item.read);
           if (order === "reader") {
-            expect(await race(read, mutation)).toEqual({ first: "reviewed", second: changed });
+            expect(await race(read, mutation)).toEqual({
+              first: "reviewed",
+              second: changed,
+            });
           } else {
             expect(await race(mutation, read, item.read, "ROLLBACK")).toEqual({
               first: changed,
@@ -413,7 +444,10 @@ it.skipIf(!bin)(
       // inspected. Test insert during retrieval and update during owner review.
       const visible = record("visible");
       const alias = `${asOwner} ${childInsert("alias", "visible")}`;
-      expect(await race(op(visible.read), alias)).toEqual({ first: "reviewed", second: "alias" });
+      expect(await race(op(visible.read), alias)).toEqual({
+        first: "reviewed",
+        second: "alias",
+      });
       expect(call(visible.read)).toBe("none");
       const pending = record("pending", true);
       const moveAlias = `${asOwner} UPDATE workspace_entities SET data=data||'{"id":"pending"}'::jsonb
@@ -489,7 +523,11 @@ it.skipIf(!bin)(
             const rotate = `pilot_disconnect.mint(${args},'refresh_token','${refresh}','${tag()}','${tag()}',NULL,NULL)`;
             if (kind !== "approval") expect(call(approve)).toBe("t");
             if (kind === "refresh") expect(call(exchange)).toBe("t");
-            const issue = { approval: approve, code: exchange, refresh: rotate }[kind];
+            const issue = {
+              approval: approve,
+              code: exchange,
+              refresh: rotate,
+            }[kind];
             // disconnect returns void. Supply a non-empty completion marker for race().
             const disconnect = `'closed' FROM pilot_disconnect.disconnect(${args})`;
             const result = disconnectFirst
@@ -613,7 +651,10 @@ it.skipIf(!bin)(
             expect(call(read)).toBe("none");
             if (readerFirst) {
               expect(call(exchange)).toBe("t");
-              expect(await race(op(read), op(exchange))).toEqual({ first: "true", second: "f" });
+              expect(await race(op(read), op(exchange))).toEqual({
+                first: "true",
+                second: "f",
+              });
             } else {
               for (const end of ["ROLLBACK", "COMMIT"] as const)
                 expect(await race(op(exchange), op(read), read, end)).toEqual({
@@ -631,7 +672,10 @@ it.skipIf(!bin)(
             disconnect: op(`true FROM pilot_bound.disconnect(${pair})`),
           }[change];
           if (readerFirst) {
-            expect(await race(op(read), mutation)).toEqual({ first: "true", second: "t" });
+            expect(await race(op(read), mutation)).toEqual({
+              first: "true",
+              second: "t",
+            });
           } else {
             for (const end of ["ROLLBACK", "COMMIT"] as const)
               expect(await race(mutation, op(read), read, end)).toEqual({
@@ -719,7 +763,10 @@ it.skipIf(!bin)(
               ? `pilot_bound.withdraw(${ownerGrant},'${ticket}')`
               : `pilot_bound.revoke(${ownerGrant})`;
           if (readerFirst)
-            expect(await race(op(read), op(stop))).toEqual({ first: key, second: "t" });
+            expect(await race(op(read), op(stop))).toEqual({
+              first: key,
+              second: "t",
+            });
           else
             for (const end of ["ROLLBACK", "COMMIT"] as const)
               expect(await race(op(stop), op(read), read, end)).toEqual({
@@ -735,6 +782,89 @@ it.skipIf(!bin)(
         SELECT count(*), count(revoked_at) FROM public.oauth_consents;
         SELECT count(*), count(revoked_at) FROM public.oauth_tokens;`),
       ).toBe("4|4|4\n2|2\n2|2");
+      // Test the separate credential tables under the same hosted process.
+      // Approval, exchange and rotation share a per-owner, per-client gate.
+      sql("CREATE DATABASE separate_fixture TEMPLATE template0;");
+      database = "separate_fixture";
+      expect(
+        sql("SELECT current_database(), inet_server_addr() IS NULL; SHOW data_directory;"),
+      ).toBe("separate_fixture|t\n" + data);
+      sql(fixture(owner, false, false));
+      insertProject("records");
+      const source = "separate_client";
+      const challenge = "a".repeat(43);
+      const old = tag();
+      sql(`INSERT INTO public.oauth_clients(client_id,client_name,redirect_uris)
+            VALUES ('${source}','Synthetic',ARRAY['${redirect}']);
+          INSERT INTO public.oauth_tokens(user_id,client_id,scope,resource,access_token_hash,access_expires_at)
+            VALUES ('${owner}','${source}','milo.projects.read','https://milogrowth.com/api/mcp','${old}',clock_timestamp()+interval '1 hour');
+          SET pilot_disconnect.fixture='hosted-disposable-pg';
+          ${isolatedDesign()}`);
+      const identity = `'${owner}','records','${source}'`;
+      const disconnect = op(`true FROM pilot_bound.disconnect('${owner}','${source}')`);
+      const alive = (digest: string) => call(`pilot_bound.resolve('${digest}') IS NOT NULL`);
+      for (const scenario of [
+        "code",
+        "refresh",
+        "disconnect-code",
+        "disconnect-refresh",
+        "revoke-refresh",
+      ] as const) {
+        for (const end of ["ROLLBACK", "COMMIT"] as const) {
+          const request = call(
+            `pilot_bound.request('${source}','${redirect}','milo.projects.read offline_access','${challenge}','state')`,
+          );
+          expect(request).toMatch(uuid);
+          const handle = call(
+            `pilot_bound.prepare(${identity},'${request}',clock_timestamp()+interval '1 hour')->>'handle'`,
+          );
+          expect(handle).toMatch(uuid);
+          const code = tag(),
+            access = tag(),
+            refresh = tag(),
+            second = tag();
+          const grant = call(`pilot_bound.approve(${identity},'${request}','${handle}','${code}')`);
+          expect(grant).toMatch(uuid);
+          const exchange = (target: string) =>
+            `pilot_bound.exchange('${source}','authorization_code','${code}','${target}','${refresh}','${redirect}','${challenge}','${PROJECT_RESOURCE}') IS NOT NULL`;
+          const rotate = (target: string) =>
+            `pilot_bound.exchange('${source}','refresh_token','${refresh}','${target}','${tag()}',NULL,NULL,'${PROJECT_RESOURCE}') IS NOT NULL`;
+          const isRefresh = scenario.endsWith("refresh");
+          if (isRefresh) expect(call(exchange(access))).toBe("t");
+          const first =
+            scenario === "code"
+              ? op(exchange(access))
+              : scenario === "refresh"
+                ? op(rotate(tag()))
+                : scenario === "revoke-refresh"
+                  ? op(`pilot_bound.revoke('${owner}','${grant}')`)
+                  : disconnect;
+          const later = isRefresh ? rotate(second) : exchange(second);
+          expect(await race(first, op(later), undefined, end)).toEqual({
+            first: "t",
+            second: end === "COMMIT" ? "f" : "t",
+          });
+          expect(alive(second)).toBe(end === "COMMIT" ? "f" : "t");
+          expect(alive(access)).toBe(scenario === "code" && end === "COMMIT" ? "t" : "f");
+          if (scenario === "refresh" && end === "COMMIT") {
+            // Replaying the same refresh credential retires its winning successor.
+            expect(
+              sql(
+                `SELECT count(*) FROM pilot_oauth.oauth_tokens WHERE revoked_at IS NULL AND rotated_at IS NULL`,
+              ),
+            ).toBe("0");
+          }
+          sql(`BEGIN; ${disconnect}; COMMIT;`);
+          expect(
+            call(
+              `count(*) FROM public.oauth_tokens WHERE access_token_hash='${old}' AND revoked_at IS NULL AND rotated_at IS NULL`,
+            ),
+          ).toBe("1");
+          expect(
+            sql("SELECT count(*) FROM pilot_oauth.oauth_tokens WHERE revoked_at IS NULL"),
+          ).toBe("0");
+        }
+      }
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {
