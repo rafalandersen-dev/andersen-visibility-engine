@@ -41,6 +41,7 @@ import { GenerationResultUnavailableError } from "./generation-result.server";
 import { generateContentCore, generateOpportunitiesCore } from "./ai.functions";
 import { readWorkspaceRow, mutateWorkspace, type WorkspaceData } from "./workspace.server";
 import { buildActiveInternalPaths } from "./publish-targets";
+import { CLEARED_SCHEDULE_FIELDS } from "./publish-outcome";
 import { publishBlockers } from "./checklist";
 import { approveHook, newHookFromProposal, validateHook } from "./hook";
 import { isSitemapInventoryFresh } from "./sitemap";
@@ -643,8 +644,11 @@ async function runForProject(
               a.id === p.asset.id
                 ? {
                     ...a,
+                    // This booking returns no queue ID or live-update intent.
+                    ...CLEARED_SCHEDULE_FIELDS,
                     scheduledPublishAt: p.slot.publishAt,
                     scheduledPublishStatus: "pending" as const,
+                    scheduledPublishError: undefined,
                   }
                 : a,
             ),

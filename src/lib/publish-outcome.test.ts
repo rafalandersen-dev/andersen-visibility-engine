@@ -315,6 +315,7 @@ describe("schedule mirror lifecycle", () => {
     const data = blob();
     const content = data.content as Array<Record<string, unknown>>;
     content[0].scheduledPublishAt = "2026-07-21T07:00:00.000Z";
+    content[0].scheduledPublishQueueId = "queue-1";
     content[0].scheduledPublishStatus = "pending";
     return data;
   }
@@ -326,6 +327,7 @@ describe("schedule mirror lifecycle", () => {
     });
     const asset = (next.content as Array<Record<string, unknown>>)[0];
     expect(asset.scheduledPublishAt).toBeUndefined();
+    expect(asset.scheduledPublishQueueId).toBeUndefined();
     expect(asset.scheduledPublishStatus).toBeUndefined();
   });
 
@@ -338,18 +340,26 @@ describe("schedule mirror lifecycle", () => {
     });
     const asset = (next.content as Array<Record<string, unknown>>)[0];
     expect(asset.scheduledPublishAt).toBeUndefined();
+    expect(asset.scheduledPublishQueueId).toBeUndefined();
     expect(asset.livePublishStatus).toBe("published");
     expect((next.opportunities as Array<Record<string, unknown>>)[0].status).toBe("published");
   });
 
   it("schedule → fail clears the date but keeps the error for the UI", () => {
-    const next = applyAssetPatch(armed(), "a1", {
-      scheduledPublishStatus: "failed",
-      scheduledPublishError: "WordPress rejected the credentials.",
-      scheduledPublishAt: undefined,
-    });
+    const data = armed();
+    const next = applyAssetPatch(
+      data,
+      "a1",
+      scheduledPublishFailurePatch(
+        findAssetAndProject(data, "a1").asset,
+        "WordPress rejected the credentials.",
+        true,
+        false,
+      ),
+    );
     const asset = (next.content as Array<Record<string, unknown>>)[0];
     expect(asset.scheduledPublishAt).toBeUndefined();
+    expect(asset.scheduledPublishQueueId).toBeUndefined();
     expect(asset.scheduledPublishStatus).toBe("failed");
     expect(asset.scheduledPublishError).toBe("WordPress rejected the credentials.");
   });
