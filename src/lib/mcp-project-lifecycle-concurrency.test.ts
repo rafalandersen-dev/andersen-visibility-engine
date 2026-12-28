@@ -920,6 +920,101 @@ it.skipIf(!bin)(
         ).toBe(end === "COMMIT" ? "41\n121" : "41\n120");
       }
 
+      // Simulate permanent removal only in this private cluster. The fixture
+      // owner performs the auth deletion. All project operations use the service.
+      // Every account deliberately shares the same app, project and record keys.
+      const removalOwner = () => {
+        const account = randomUUID();
+        sql(`INSERT INTO auth.users(id) VALUES ('${account}');
+          INSERT INTO public.workspace_meta(user_id) VALUES ('${account}');
+          INSERT INTO public.workspace_entities(user_id,collection,entity_id,data) VALUES
+            ('${account}','projects','records','{"id":"records","name":"Synthetic"}'),
+            ('${account}','content','sample','{"id":"sample","projectId":"records","title":"${account}"}');`);
+        const target = `'${account}','records','${source}'`;
+        const selectProject = () => {
+          const request = call(
+            `public.pilot_project_request('${source}','${redirect}','milo.projects.read milo.content.read offline_access','${challenge}','state')`,
+          );
+          expect(request).toMatch(uuid);
+          const handle = call(
+            `public.pilot_project_prepare(${target},'${request}',clock_timestamp()+interval '1 hour')->>'handle'`,
+          );
+          expect(handle).toMatch(uuid);
+          return { request, handle };
+        };
+        const reviewed = selectProject();
+        const code = tag(),
+          access = tag();
+        const grant = call(
+          `public.pilot_project_approve(${target},'${reviewed.request}','${reviewed.handle}','${code}')`,
+        );
+        expect(grant).toMatch(uuid);
+        expect(
+          call(
+            `public.pilot_project_exchange('${source}','authorization_code','${code}','${access}','${tag()}','${redirect}','${challenge}','${PROJECT_RESOURCE}') IS NOT NULL`,
+          ),
+        ).toBe("t");
+        const ticket = call(
+          `public.pilot_project_preview('${account}','${grant}','content','sample')->>'ticket'`,
+        );
+        expect(ticket).toMatch(uuid);
+        expect(call(`public.pilot_project_decide('${account}','${grant}','${ticket}',true)`)).toBe(
+          "t",
+        );
+        const pending = selectProject();
+        const read = none(
+          `public.pilot_project_project_read(${target},'${grant}','${access}','get_content','sample')->'content'->0->>'title'`,
+        );
+        const verify = (present: boolean) => {
+          // Check request IDs too. Nulling the owner would leave both a used
+          // request and a pending review behind while passing an owner-only count.
+          expect(
+            sql(`SELECT
+            (SELECT count(*) FROM auth.users WHERE id='${account}'),
+            (SELECT count(*) FROM pilot_oauth.oauth_authorization_requests WHERE review_owner='${account}'),
+            (SELECT count(*) FROM pilot_oauth.oauth_authorization_requests WHERE id IN ('${reviewed.request}','${pending.request}')),
+            (SELECT count(*) FROM pilot_oauth.oauth_authorization_codes WHERE user_id='${account}'),
+            (SELECT count(*) FROM pilot_oauth.oauth_consents WHERE user_id='${account}'),
+            (SELECT count(*) FROM pilot_oauth.oauth_tokens WHERE user_id='${account}'),
+            (SELECT count(*) FROM pilot_life.project WHERE owner_id='${account}'),
+            (SELECT count(*) FROM pilot_life.choice WHERE owner_id='${account}'),
+            (SELECT count(*) FROM pilot_life.record_choice WHERE owner_id='${account}'),
+            (SELECT count(*) FROM pilot_bound.review WHERE owner_id='${account}'),
+            (SELECT count(*) FROM pilot_bound.issued WHERE grant_id='${grant}'),
+            (SELECT count(*) FROM pilot_disconnect.pair WHERE owner_id='${account}')`),
+          ).toBe(present ? "1|2|2|1|1|1|1|2|1|2|1|1" : "0|0|0|0|0|0|0|0|0|0|0|0");
+          expect(call(none(`public.pilot_project_resolve('${access}')->>'ownerId'`))).toBe(
+            present ? account : "none",
+          );
+          expect(call(read)).toBe(present ? account : "none");
+        };
+        const remove = `DELETE FROM auth.users WHERE id='${account}' RETURNING id`;
+        return { account, read, remove, verify };
+      };
+      const sibling = removalOwner();
+      sibling.verify(true);
+      for (const order of ["delete-rollback", "delete-commit", "read-commit"] as const) {
+        const { account, read, remove, verify } = removalOwner();
+        verify(true);
+        if (order === "read-commit") {
+          // A pinned read finishes first. Only then can the deletion commit.
+          expect(await race(op(read), remove)).toEqual({ first: account, second: account });
+        } else {
+          // The contender must observe NOWAIT before the leader finishes.
+          const rollback = order === "delete-rollback";
+          expect(await race(remove, op(read), read, rollback ? "ROLLBACK" : "COMMIT")).toEqual({
+            first: account,
+            second: rollback ? account : "none",
+          });
+        }
+        verify(order === "delete-rollback");
+        sibling.verify(true);
+        expect(
+          call(`count(*) FROM public.oauth_tokens WHERE user_id='${owner}' AND client_id='${source}'
+            AND access_token_hash='${old}' AND revoked_at IS NULL AND rotated_at IS NULL`),
+        ).toBe("1");
+      }
+
       // Same psql session is required for the install receipt. Exercise a
       // complete teardown with the owner helpers while retaining legacy data.
       sql("CREATE DATABASE teardown_fixture TEMPLATE template0;");

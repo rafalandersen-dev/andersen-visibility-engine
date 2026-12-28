@@ -12,6 +12,14 @@ Run `node scripts/mcp-project-lifecycle/exercise-isolated.mjs` with the reposito
 
 The registry stays in `public.oauth_clients`. Project requests, codes, consents and tokens are separate under `pilot_oauth`. The service has no direct table access there. Public OAuth rows and their grants, including `public.consume_refresh_token`, stay intact. The exercise compares snapshots before, during and after teardown and tests legacy rotation inside a rolled-back transaction. Project disconnect never revokes the legacy client connection. Shared client disablement still applies to both flows.
 
+## Owner removal
+
+The disposable schema links each project-specific owner and client pair to the synthetic auth user. Its codes, consents and token hashes reference that pair. An unclaimed request has no owner. The first successful preparation attaches its verified review owner in the same transaction. Another owner cannot claim it. Every subsequent permission check compares the stored owner with the review. Private indexes support these relationships. Rollback removes the four private links before dropping the pair table.
+
+Permanent owner deletion removes the attached private requests and credentials, decisions and project watches. A failed deletion must restore all of them. A second owner can have the same app, project and record IDs without losing access. An unclaimed request stays independent. The public OAuth tables keep their original behavior. A suspension blocks use while it lasts. Explicit revocation remains effective after reinstatement.
+
+The fixture adds another foreign key to the auth user table. Before production, review its effects on deletion and locking with the hosting provider. Credentials expire independently of storage cleanup. Unclaimed requests, expired grants, old decisions and audit entries still need a separate retention policy. The fixture never schedules deletion.
+
 ## Service adapter
 
 The isolated installer includes 15 named functions from `rpc-design.mjs` in the fixture's public schema. Each uses invoker privileges, an empty search path and a single explicit call. Only the service role among the three application roles can execute them. Installation refuses pre-existing overloads. Removal checks the installed object IDs and stops if a dependency remains.

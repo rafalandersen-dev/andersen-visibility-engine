@@ -174,8 +174,48 @@ function overlay([name, digest, counts]) {
       "",
     );
   }
+  if (name === "binding") {
+    // Claim a request only after the owner has a review. Before this point
+    // it has no verified owner. Never guess one from a shared client ID.
+    s = replace(
+      s,
+      "AND consumed_at IS NULL FOR SHARE NOWAIT;",
+      "AND consumed_at IS NULL AND review_owner IS NULL FOR UPDATE NOWAIT;",
+    );
+    s = replace(
+      s,
+      "RETURNING * INTO b;\n  RETURN pilot_bound.display(b);",
+      `RETURNING * INTO b;
+  UPDATE pilot_oauth.oauth_authorization_requests SET review_owner=p_owner
+    WHERE id=p_request AND client_id=p_client AND review_owner IS NULL;
+  IF NOT FOUND THEN RAISE EXCEPTION 'request ownership changed'; END IF;
+  RETURN pilot_bound.display(b);`,
+    );
+    s = replace(
+      s,
+      "r.id=x.request_id AND r.client_id=x.client_id",
+      "r.id=x.request_id AND r.client_id=x.client_id AND r.review_owner=x.owner_id",
+    );
+  }
   return s;
 }
+
+// A permanent owner deletion retires only that owner's project credentials.
+// The four private stores are empty at installation. The public stores never
+// receive new columns, foreign keys, data updates or cleanup triggers.
+const ownerLinks = `
+ALTER TABLE pilot_disconnect.pair ADD CONSTRAINT project_account
+  FOREIGN KEY(owner_id) REFERENCES auth.users(id) ON DELETE CASCADE;
+ALTER TABLE pilot_oauth.oauth_authorization_requests ADD COLUMN review_owner uuid;
+${stores
+  .map((name) => {
+    const key = name === "oauth_authorization_requests" ? "review_owner" : "user_id";
+    return `CREATE INDEX ON pilot_oauth.${name}(${key},client_id);
+ALTER TABLE pilot_oauth.${name} ADD CONSTRAINT project_pair
+  FOREIGN KEY (${key},client_id) REFERENCES pilot_disconnect.pair(owner_id,client_id) ON DELETE CASCADE;`;
+  })
+  .join("\n")}
+`;
 
 // Copy exactly four pinned table definitions, with no public grants, rows,
 // triggers, helper functions or dependencies on live table shapes.
@@ -266,6 +306,7 @@ export function isolatedDesign() {
     guard,
     storage(),
     ...sources.filter(([name]) => name !== "return" && name !== "manage").map(overlay),
+    ownerLinks,
     // The historical disconnect experiment grants its service SELECT.
     // Close that path before installing any owner-only listing helpers.
     "REVOKE ALL ON ALL TABLES IN SCHEMA pilot_oauth FROM PUBLIC,anon,authenticated,service_role;",
@@ -316,6 +357,9 @@ BEGIN
 END;
 $$;`,
     rpcRollback,
+    ...stores.map(
+      (name) => `ALTER TABLE pilot_oauth.${name} DROP CONSTRAINT project_pair RESTRICT;`,
+    ),
     ...drops,
     "DROP TABLE pg_temp.pilot_isolated_install;",
     "COMMIT;",

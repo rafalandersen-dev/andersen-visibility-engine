@@ -132,28 +132,28 @@ const ask = async (permissions = scope) => ({
   code_challenge: await pkceChallengeS256(verifier),
 });
 const fresh = () => new AbortController().signal;
-async function review(permissions = scope) {
+async function review(permissions = scope, account: string = owner) {
   const init = await beginProjectRequest(await ask(permissions), one);
   if (!init) throw Error("No authorization request");
   const view = await consent.prepare(
-    owner,
-    { ...init, expectedOwnerId: owner, projectId: "garden" },
+    account,
+    { ...init, expectedOwnerId: account, projectId: "garden" },
     new Date(Date.now() + 1_800_000).toISOString(),
   );
   if (!view) throw Error("No project review");
   expect(JSON.stringify(view)).not.toContain(state);
   expect(JSON.stringify(view)).not.toContain(url);
   return {
-    expectedOwnerId: owner,
+    expectedOwnerId: account,
     req: init.req,
     handle: view.candidate.handle,
     reviewVersion: view.reviewVersion,
     decision: "allow",
   };
 }
-async function allow(permissions = scope) {
-  const command = await review(permissions);
-  const completed = await finishProjectRequest(owner, command, one, fresh());
+async function allow(permissions = scope, account: string = owner) {
+  const command = await review(permissions, account);
+  const completed = await finishProjectRequest(account, command, one, fresh());
   if (!completed?.grantId) throw Error("Expected approval");
   expect(completed.receipt).toEqual(command);
   const destination = new URL(completed.returnTo);
@@ -163,7 +163,7 @@ async function allow(permissions = scope) {
   const code = destination.searchParams.get("code");
   if (!code) throw Error("Expected code");
   expect(JSON.stringify(completed.receipt)).not.toContain(code);
-  expect(await finishProjectRequest(owner, command, one, fresh())).toBeNull();
+  expect(await finishProjectRequest(account, command, one, fresh())).toBeNull();
   const exchange = {
     ...base,
     code,
@@ -173,7 +173,7 @@ async function allow(permissions = scope) {
   };
   return {
     exchange,
-    target: { grantId: completed.grantId, expectedOwnerId: owner },
+    target: { grantId: completed.grantId, expectedOwnerId: account },
   };
 }
 const post = (
@@ -726,6 +726,133 @@ it("requires fresh project and record decisions after a rename, including a retu
     expect((await extract(await current.read())).id).toBe("guide");
   }
   expect(await records.revoke(owner, current.target)).toEqual(current.target);
+  await unchanged();
+});
+
+it("removes only a permanently deleted owner's private receipts and leaves other requests alone", async () => {
+  const sibling = await allow();
+  const valid = await exchangeProjectToken(sibling.exchange, one);
+  if (valid.status !== 200) throw Error("No sibling token");
+  const siblingActive = async () => {
+    expect(await extract(await post(valid.body.access_token))).toEqual([
+      { id: "garden", name: "Garden" },
+    ]);
+    await unchanged();
+  };
+  await root();
+  await db.query("INSERT INTO public.workspace_meta(user_id) VALUES($1)", [other]);
+  await db.query(
+    `INSERT INTO public.workspace_entities (user_id,collection,entity_id,data)
+    VALUES ($1,'projects','garden','{"id":"garden","name":"Other"}'),
+    ($1,'content','guide','{"id":"guide","projectId":"garden","title":"Other guide"}')`,
+    [other],
+  );
+  await service();
+  const selected = await allow(scope, other);
+  const minted = await exchangeProjectToken(selected.exchange, one);
+  if (minted.status !== 200) throw Error("No other token");
+  const item = await records.preview(other, {
+    ...selected.target,
+    collection: "content",
+    key: "guide",
+  });
+  if (!item) throw Error("No record");
+  const approval = { ...selected.target, action: "share", ticket: item.ticket };
+  expect(await records.decide(other, approval)).toEqual(approval);
+  const read = () => post(minted.body.access_token, "get_content", { contentId: "guide" });
+  expect((await extract(await read())).title).toBe("Other guide");
+  const waiting = await review(scope, other);
+  const unspent = await allow(scope, other);
+  const unclaimed = await beginProjectRequest(await ask(), one);
+  if (!unclaimed) throw Error("Missing unclaimed request");
+  const current = async () => {
+    await root();
+    const counts = await direct(
+      `SELECT jsonb_build_array(
+      (SELECT count(*) FROM pilot_disconnect.pair WHERE owner_id=$1),
+      (SELECT count(*) FROM pilot_oauth.oauth_authorization_requests WHERE review_owner=$1),
+      (SELECT count(*) FROM pilot_oauth.oauth_authorization_codes WHERE user_id=$1),
+      (SELECT count(*) FROM pilot_oauth.oauth_consents WHERE user_id=$1),
+      (SELECT count(*) FROM pilot_oauth.oauth_tokens WHERE user_id=$1),
+      (SELECT count(*) FROM pilot_bound.review WHERE owner_id=$1),
+      (SELECT count(*) FROM pilot_bound.issued WHERE grant_id=$2),
+      (SELECT count(*) FROM pilot_life.record_choice WHERE owner_id=$1),
+      (SELECT count(*) FROM pilot_life.choice WHERE owner_id=$1),
+      (SELECT count(*) FROM pilot_life.project WHERE owner_id=$1))`,
+      [other, selected.target.grantId],
+    );
+    expect(
+      await direct(
+        "SELECT review_owner IS NULL FROM pilot_oauth.oauth_authorization_requests WHERE id=$1",
+        [unclaimed.req],
+      ),
+    ).toBe(true);
+    await service();
+    return counts;
+  };
+  const full = [1, 3, 2, 2, 1, 3, 1, 1, 3, 1];
+  expect(await current()).toEqual(full);
+  const erase = async () => {
+    await root();
+    await db.query("DELETE FROM auth.users WHERE id=$1", [other]);
+    await service();
+  };
+  await db.exec("BEGIN");
+  await erase();
+  expect(await current()).toEqual(full.map(() => 0));
+  await db.exec("ROLLBACK");
+  expect(await current()).toEqual(full);
+  expect((await extract(await read())).title).toBe("Other guide");
+  await erase();
+  expect(await current()).toEqual(full.map(() => 0));
+  await siblingActive();
+  expect((await read()).status).toBe(401);
+  expect((await exchangeProjectToken(unspent.exchange, one)).status).toBe(400);
+  expect(
+    (
+      await exchangeProjectToken(
+        { ...base, grant_type: "refresh_token", refresh_token: minted.body.refresh_token },
+        one,
+      )
+    ).status,
+  ).toBe(400);
+  expect(await finishProjectRequest(other, waiting, one, fresh())).toBeNull();
+  await root();
+  await db.query("INSERT INTO auth.users(id) VALUES($1)", [other]);
+  await service();
+  expect((await read()).status).toBe(401);
+  const select = (req: string) =>
+    consent.prepare(
+      owner,
+      { clientId: client, req, expectedOwnerId: owner, projectId: "garden" },
+      new Date(Date.now() + 1_800_000).toISOString(),
+    );
+  expect(await select(waiting.req)).toBeNull();
+  expect(await select(unclaimed.req)).toBeTruthy();
+  await siblingActive();
+  expect(await records.revoke(owner, sibling.target)).toEqual(sibling.target);
+});
+
+it("blocks suspended sessions and preserves an explicit revocation after reinstatement", async () => {
+  const a = await allow(),
+    b = await allow();
+  const first = await exchangeProjectToken(a.exchange, one),
+    second = await exchangeProjectToken(b.exchange, one);
+  if (first.status !== 200 || second.status !== 200) throw Error("Missing grants");
+  const pending = await review();
+  await root();
+  await db.query("UPDATE auth.users SET banned_until=now()+interval '1 hour' WHERE id=$1", [owner]);
+  await service();
+  expect((await post(first.body.access_token)).status).toBe(401);
+  expect((await post(second.body.access_token)).status).toBe(401);
+  expect(await finishProjectRequest(owner, pending, one, fresh())).toBeNull();
+  expect(await records.revoke(owner, a.target)).toEqual(a.target);
+  await root();
+  await db.query("UPDATE auth.users SET banned_until=NULL WHERE id=$1", [owner]);
+  await service();
+  expect((await post(first.body.access_token)).status).toBe(401);
+  expect((await post(second.body.access_token)).status).toBe(200);
+  expect(await records.revoke(owner, b.target)).toEqual(b.target);
   await unchanged();
 });
 
