@@ -6,6 +6,7 @@ import {
 } from "@/lib/content-languages";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
+import { ScheduleForecast } from "@/components/ScheduleForecast";
 import { WeeklyPreparationPanel } from "@/components/WeeklyPreparationPanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -56,7 +57,9 @@ import {
 } from "@/lib/onboarding";
 import { effectivePublishMode, hasRetiredAutoPublishMode } from "@/lib/publish-targets";
 import { AUTO_SCHEDULER_DEFAULTS, normalizeAutoSchedulerConfig } from "@/lib/auto-scheduler";
-import { useT } from "@/i18n";
+import { useT, useAppLanguage } from "@/i18n";
+import { forecastCopy } from "@/i18n/schedule-forecast";
+import { validScheduleZone } from "@/lib/schedule-forecast.contract";
 import { BrandIntelligenceCard } from "@/components/BrandIntelligenceCard";
 import { ClaudeConnectorCard } from "@/components/ClaudeConnectorCard";
 import { useEffect, useId, useState } from "react";
@@ -89,8 +92,14 @@ function ProjectSetup() {
   const search = Route.useSearch();
   const navigate = useNavigate();
   const [form, setForm] = useState<Project>(active ?? blankProject());
+  const [forecastRevision, setForecastRevision] = useState(0);
   const [creating, setCreating] = useState(Boolean(search.new) || !active);
   const contentLanguage = projectContentLanguage(form);
+  const zoneHint = forecastCopy[useAppLanguage()].invalidZone;
+  const zone = form.autoScheduler?.timeZone ?? AUTO_SCHEDULER_DEFAULTS.timeZone;
+  const savedZone = active?.autoScheduler?.timeZone ?? AUTO_SCHEDULER_DEFAULTS.timeZone;
+  const zoneValid = validScheduleZone(zone);
+  const savedZoneValid = validScheduleZone(savedZone);
 
   useEffect(() => {
     const newProject = Boolean(search.new) || !active;
@@ -122,6 +131,17 @@ function ProjectSetup() {
     }
     if (missing.length) {
       toast.error(t("setupScreen.missing", { fields: missing.join(", ") }));
+      return;
+    }
+    // A user must still be able to stop a broken legacy schedule.
+    const retainDisabledZone =
+      !creating &&
+      active &&
+      form.id === active.id &&
+      !form.autoScheduler?.enabled &&
+      zone === savedZone;
+    if (!zoneValid && !retainDisabledZone) {
+      toast.error(zoneHint);
       return;
     }
     // Reconcile the compatibility fields only when the user explicitly saves.
@@ -446,7 +466,31 @@ function ProjectSetup() {
             // normalized object via the ordinary Save button.
             const cfg = normalizeAutoSchedulerConfig(form.autoScheduler);
             const patch = (p: Partial<typeof cfg>) =>
-              update("autoScheduler", normalizeAutoSchedulerConfig({ ...cfg, ...p }));
+              update("autoScheduler", {
+                ...normalizeAutoSchedulerConfig({ ...cfg, ...p }),
+                timeZone: p.timeZone ?? zone,
+              });
+            const zoneField = (
+              <Field label={t("autoSched.timeZone")}>
+                {(id) => (
+                  <>
+                    <Input
+                      id={id}
+                      aria-invalid={!zoneValid}
+                      aria-describedby={!zoneValid ? id + "-error" : undefined}
+                      value={zone}
+                      placeholder={AUTO_SCHEDULER_DEFAULTS.timeZone}
+                      onChange={(e) => patch({ timeZone: e.target.value })}
+                    />
+                    {!zoneValid && (
+                      <p id={id + "-error"} className="mt-1 text-xs text-destructive">
+                        {zoneHint}
+                      </p>
+                    )}
+                  </>
+                )}
+              </Field>
+            );
             return (
               <>
                 <Field label={t("autoSched.enable")} full>
@@ -516,16 +560,7 @@ function ProjectSetup() {
                         />
                       )}
                     </Field>
-                    <Field label={t("autoSched.timeZone")}>
-                      {(id) => (
-                        <Input
-                          id={id}
-                          value={cfg.timeZone}
-                          placeholder={AUTO_SCHEDULER_DEFAULTS.timeZone}
-                          onChange={(e) => patch({ timeZone: e.target.value })}
-                        />
-                      )}
-                    </Field>
+                    {zoneField}
                     <Field label={t("autoSched.mode")}>
                       {(id) => (
                         <Select
@@ -557,15 +592,28 @@ function ProjectSetup() {
                     <div className="md:col-span-2 text-xs text-muted-foreground">
                       {t("autoSched.modeHint")}
                     </div>
+                    {zoneValid && (creating || (active && form.id === active.id)) && (
+                      <ScheduleForecast
+                        projectId={creating ? null : form.id}
+                        config={cfg}
+                        revision={forecastRevision}
+                      />
+                    )}
                   </>
+                ) : !zoneValid || (!creating && !savedZoneValid) ? (
+                  zoneField
                 ) : null}
               </>
             );
           })()}
         </Section>
 
-        {!creating && active ? (
-          <WeeklyPreparationPanel key={`weekly:${active.id}`} project={active} />
+        {!creating && active && savedZoneValid ? (
+          <WeeklyPreparationPanel
+            key={`weekly:${active.id}:${savedZone}`}
+            project={active}
+            onControlChange={() => setForecastRevision((n) => n + 1)}
+          />
         ) : null}
 
         {!creating && active ? (

@@ -20,7 +20,13 @@ type Control = z.infer<typeof schedulerControlSchema>;
 function shiftWeek(week: string, days: number) {
   return new Date(Date.parse(week + "T00:00:00Z") + days * 86400000).toISOString().slice(0, 10);
 }
-export function WeeklyPreparationPanel({ project }: { project: Project }) {
+export function WeeklyPreparationPanel({
+  project,
+  onControlChange,
+}: {
+  project: Project;
+  onControlChange?: () => void;
+}) {
   const t = useT(),
     locale = useAppLanguage(),
     { user } = useAuth();
@@ -62,6 +68,7 @@ export function WeeklyPreparationPanel({ project }: { project: Project }) {
     } catch {
       toast.error(t("weekly.saveFailed"));
     } finally {
+      onControlChange?.();
       setSaving(false);
     }
   }
