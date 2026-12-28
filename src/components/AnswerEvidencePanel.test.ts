@@ -10,12 +10,14 @@ import {
 } from "@/lib/answer-evidence";
 const h = vi.hoisted(() => ({
   state: { prompts: [] as unknown[], answers: [] as unknown[] },
+  locale: "en",
   query: {} as Record<string, unknown>,
 }));
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({ user: { id: "00000000-0000-4000-8000-000000000001" } }),
 }));
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => h.locale,
   useT: () => (key: string, vars?: Record<string, unknown>) =>
     vars ? `${key} ${JSON.stringify(vars)}` : key,
 }));
@@ -40,6 +42,7 @@ import { AnswerEvidencePanel } from "./AnswerEvidencePanel";
 const render = (initialFocus?: EvidenceFocus) =>
   renderToStaticMarkup(createElement(AnswerEvidencePanel, { projectId: "p", initialFocus }));
 beforeEach(() => {
+  h.locale = "en";
   h.query = {};
   for (const fn of Object.values(fns)) fn.mockClear();
 });
@@ -167,6 +170,25 @@ describe("domain coverage and exact drill-down (CG-03A)", () => {
       analysis: analyzeAnswer(input, prompt),
     };
   };
+  it("only offers local review for comparable ordinary text, once per cohort", () => {
+    const protocol = answer(ids.rival, { captureContext: { version: 1 } });
+    const correction = answer(ids.empty, {
+      supersedesId: ids.old,
+      status: "failed",
+      failure: "error",
+      rawAnswer: "",
+    });
+    const old = answer(ids.old, {});
+    h.state = { prompts: [prompt], answers: [old, correction, protocol] };
+    expect(render()).not.toContain("Review local recommendations");
+    h.state.answers.push(answer(ids.own, {}));
+    expect(render().match(/Review local recommendations/g)).toHaveLength(1);
+    h.locale = "pl";
+    expect(render()).toContain("Sprawdź lokalne polecenia");
+    h.query = { isError: true };
+    expect(render()).not.toContain("Sprawdź lokalne polecenia");
+    for (const fn of Object.values(fns)) expect(fn).not.toHaveBeenCalled();
+  });
   const answers = [
     answer(ids.old, { citations: ["https://jasny-dom.example.com/old"] }),
     // Corrects `old` through an UPPERCASE reference to its lowercase stored id.
