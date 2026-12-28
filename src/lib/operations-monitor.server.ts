@@ -65,6 +65,7 @@ function taskCategory(operation: string): TaskCategory {
       return "drafts";
     case "generateArticleImageCore":
       return "images";
+    case "generateAuditFn.retry":
     case "generateAuditFn":
     case "scanWebsiteCore":
       return "website";
@@ -93,7 +94,25 @@ function taskCategory(operation: string): TaskCategory {
   }
 }
 
-function emptyTask(category: TaskCategory) {
+type MarkedAuditRetries = {
+  attempts: number;
+  settled: number;
+  spent: number | null;
+  reserved: number;
+};
+function emptyTask(category: TaskCategory): {
+  category: TaskCategory;
+  attempts: number;
+  succeeded: number;
+  failed: number;
+  uncertain: number;
+  pending: number;
+  settled: number;
+  unknown: number;
+  reserved: number;
+  spent: number | null;
+  auditRetries?: MarkedAuditRetries;
+} {
   return {
     category,
     attempts: 0,
@@ -135,6 +154,17 @@ function summarizeTasks(
     } else {
       task.settled++;
       task.spent = (task.spent ?? 0) + row.actual_microusd;
+    }
+    // A client-declared retry intent is a subset of website checks. Do not
+    // infer prior dispatch, prior cost or a match from similar reservations.
+    if (row.operation === "generateAuditFn.retry") {
+      const subset = (task.auditRetries ??= { attempts: 0, settled: 0, spent: null, reserved: 0 });
+      subset.attempts++;
+      if (row.actual_microusd === null) subset.reserved += row.reserved_microusd;
+      else {
+        subset.settled++;
+        subset.spent = (subset.spent ?? 0) + row.actual_microusd;
+      }
     }
     tasks.set(category, task);
   }

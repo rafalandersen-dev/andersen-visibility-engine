@@ -169,11 +169,12 @@ export function pipelineStage(input: StageInput): PipelineStage {
   ) {
     return "needs_fixing";
   }
-  // An armed schedule well past its time did not fire.
+  // An invalid time or an overdue schedule needs review before we present it as armed.
   if (
     a?.scheduledPublishStatus === "pending" &&
     a.scheduledPublishAt &&
-    now - new Date(a.scheduledPublishAt).getTime() > OVERDUE_AFTER_MS
+    (!Number.isFinite(Date.parse(a.scheduledPublishAt)) ||
+      now - Date.parse(a.scheduledPublishAt) > OVERDUE_AFTER_MS)
   ) {
     return "needs_fixing";
   }
@@ -275,8 +276,13 @@ export function linkedAssetFor(
   // the card must advertise and whose schedule Cancel must target. Array order is
   // not a defensible tie-break for a publish time.
   const armed = mine
-    .filter((a) => a.scheduledPublishStatus === "pending" && a.scheduledPublishAt)
-    .sort((a, b) => (a.scheduledPublishAt ?? "").localeCompare(b.scheduledPublishAt ?? ""));
+    .filter(
+      (a) =>
+        a.scheduledPublishStatus === "pending" &&
+        a.scheduledPublishAt &&
+        Number.isFinite(Date.parse(a.scheduledPublishAt)),
+    )
+    .sort((a, b) => Date.parse(a.scheduledPublishAt!) - Date.parse(b.scheduledPublishAt!));
   if (armed.length) return armed[0];
 
   return (

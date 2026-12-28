@@ -1361,6 +1361,7 @@ export const generateAuditFn = createServerFn({ method: "POST" })
         project: z.any(),
         services: z.array(z.any()).default([]),
         websiteUrl: z.string().default(""),
+        retryIntent: z.boolean().optional(),
       })
       .parse(input),
   )
@@ -1392,7 +1393,11 @@ ${site.text || "(no readable text extracted)"}`
       });
 
       const payload = await generateJsonText(
-        { userId: context.userId as string, operation: "generateAuditFn" },
+        {
+          userId: context.userId as string,
+          // A declared Retry click is not proof of a prior dispatch or charge.
+          operation: data.retryIntent === true ? "generateAuditFn.retry" : "generateAuditFn",
+        },
         `You are a senior SEO, local-SEO and AI-visibility (GEO) auditor for small and medium businesses.
 
 Produce a prioritized visibility audit across these five areas: Business Clarity, SEO Basics, Local Visibility, AI Readiness, Conversion & Trust.

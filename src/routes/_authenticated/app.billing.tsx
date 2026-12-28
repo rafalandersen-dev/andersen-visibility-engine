@@ -13,7 +13,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAuth } from "@/lib/auth";
-import { useStore, setBillingProfile, refreshEntitlement, saveWorkspaceNow } from "@/lib/store";
+import {
+  useStore,
+  getState,
+  getConfirmedBillingCountry,
+  useConfirmedBillingCountry,
+  setBillingProfile,
+  refreshEntitlement,
+  saveWorkspaceNow,
+} from "@/lib/store";
 import { useAppLanguage, useT } from "@/i18n";
 import {
   billingCountryLabel,
@@ -56,6 +64,7 @@ import {
   confirmChangeRequest,
   createSessionGuard,
   createSingleFlight,
+  evidenceCurrent,
   focusIfConnected,
   freeSelectionAvailable,
   initialCommercialUiState,
@@ -74,6 +83,7 @@ import { continuityText, type ContinuityKey } from "@/i18n/onboarding-continuity
 import {
   billingHandoffPlan,
   billingHandoffReview,
+  checkoutCountryStatus,
   checkoutMode,
   type PaidPlanId,
 } from "@/lib/onboarding-continuity";
@@ -113,8 +123,8 @@ function BillingPage() {
   const [vatId, setVatId] = useState(billingProfile?.vatId ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
   // The profile store is optimistic. Checkout must wait for an acknowledged save.
-  const [savedCountry, setSavedCountry] = useState(billingProfile?.billingCountry);
-  const [profileSaveFailed, setProfileSaveFailed] = useState(false);
+  const confirmedCountry = useConfirmedBillingCountry(user?.id ?? null);
+  const savedCountry = confirmedCountry ?? undefined;
   const [portalBusy, setPortalBusy] = useState<"manage" | "cancel" | null>(null);
   const c = (key: ContinuityKey, vars?: Record<string, string>) =>
     continuityText(locale, key, vars);
@@ -126,6 +136,14 @@ function BillingPage() {
   const [handoff, setHandoff] = useState<{ userId: string | null; plan: PaidPlanId } | null>(null);
   const mode = checkoutMode(lifecycle);
   const checkoutAvailable = mode === "test" || mode === "live";
+  const countryInput = {
+    savedCountry,
+    formCountry: billingCountry,
+    saving: savingProfile,
+    saveFailed: confirmedCountry === null,
+    needsReview: billingProfile?.billingMarketNeedsReview,
+  };
+  const countryStatus = checkoutCountryStatus(countryInput);
   // Allowlisted testers pay with Stripe test details; everyone else pays for real.
   const testCheckout = mode === "test";
   const checkoutErrorKey = testCheckout
@@ -163,6 +181,20 @@ function BillingPage() {
   const singleFlight = useRef(createSingleFlight()).current;
   const userId = user?.id ?? null;
   const summary = commercial.summary;
+  // A stale summary remains useful for display only. Do not start a second
+  // subscription for a paid account, or rely on another user's last read.
+  const checkoutSummary =
+    commercial.identity === userId && evidenceCurrent(commercial) ? summary : null;
+  const summaryLoading =
+    !commercial.summaryReason && (commercial.identity !== userId || !evidenceCurrent(commercial));
+  const reviewFor = (plan: PaidPlanId) =>
+    billingHandoffReview({
+      plan,
+      summary: checkoutSummary,
+      summaryLoading,
+      mode,
+      ...countryInput,
+    });
 
   // The live session generation. See `createSessionGuard`: it is what stops
   // an obsolete callback from enqueuing a read or settling an operation that
@@ -234,6 +266,16 @@ function BillingPage() {
   }
 
   async function saveProfile() {
+    const epoch = session.epoch();
+    const workspace = getState();
+    if (
+      !userId ||
+      savingProfile ||
+      !sessionCurrent(epoch) ||
+      !workspace.hydrated ||
+      workspace.userId !== userId
+    )
+      return;
     setSavingProfile(true);
     try {
       const newMarket = billingCountry ? deriveBillingMarket(billingCountry) : undefined;
@@ -263,8 +305,11 @@ function BillingPage() {
         updatedAt: new Date().toISOString(),
       });
       await saveWorkspaceNow();
-      setSavedCountry(billingCountry || undefined);
-      setProfileSaveFailed(false);
+      if (!sessionCurrent(epoch)) return;
+      if (getConfirmedBillingCountry(userId) !== (billingCountry || undefined)) {
+        toast.error(t("billingScreen.saveFailed"));
+        return;
+      }
       // The saved billing country decides which catalogue a preview is priced
       // from, so an unconfirmed preview no longer applies. The verified
       // current money and any dispatched intent are untouched.
@@ -272,10 +317,9 @@ function BillingPage() {
       toast.success(t("billing.profileSaved"));
       if (needsReview) toast.message(t("billing.marketReview"));
     } catch {
-      setProfileSaveFailed(true);
-      toast.error(t("billingScreen.saveFailed"));
+      if (sessionCurrent(epoch)) toast.error(t("billingScreen.saveFailed"));
     } finally {
-      setSavingProfile(false);
+      if (sessionCurrent(epoch)) setSavingProfile(false);
     }
   }
 
@@ -339,9 +383,16 @@ function BillingPage() {
     }
   }
 
-  async function openCheckout(planId: PlanId) {
-    if (!userId || savingProfile) return;
-    if (profileSaveFailed || !savedCountry || savedCountry !== billingCountry) {
+  async function openCheckout(planId: PaidPlanId) {
+    if (!userId || savingProfile || checkoutBusy || !sessionCurrent(session.epoch())) return;
+    // A profile write or account change may have landed since this click handler rendered.
+    if (
+      getConfirmedBillingCountry(userId) !== billingCountry ||
+      getState().billingProfile?.billingMarketNeedsReview
+    )
+      return;
+    if (reviewFor(planId) !== "ready") {
+      if (countryStatus === "ready") return;
       toast.error(t("billingScreen.reason.billingCountry"), {
         description: t("billing.saveProfile"),
       });
@@ -359,11 +410,21 @@ function BillingPage() {
           newId: newIntentId,
           create: (request) =>
             createStripeLifecycleCheckoutFn({
-              data: { ...request, planId: request.planId as SellablePlanId },
+              data: {
+                ...request,
+                planId: request.planId as SellablePlanId,
+                expectedUserId: userId,
+                expectedCountry: billingCountry.trim().toUpperCase(),
+                expectedMode: testCheckout ? "test" : "live",
+              },
             }),
         });
         if (!sessionCurrent(epoch)) return;
         if (answer.ok) window.location.assign(answer.checkoutUrl);
+        else if (answer.reason === "checkout_context_changed") {
+          setLifecycle(null);
+          toast.error(c("continuity.status.unavailable"));
+        }
         // The price on screen follows the form; checkout charges the SAVED country.
         else if (
           answer.reason === "currency_changed" ||
@@ -651,25 +712,24 @@ function BillingPage() {
         : null;
   const handoffPlan = handoff && handoff.userId === userId ? handoff.plan : null;
 
-  const handoffState = handoffPlan
-    ? savingProfile
-      ? "loading"
-      : profileSaveFailed
-        ? "unsavedCountry"
-        : billingHandoffReview({
-            plan: handoffPlan,
-            summary,
-            summaryLoading: commercial.summaryPhase !== "unavailable",
-            mode,
-            savedCountry,
-            formCountry: billingCountry,
-          })
-    : null;
+  const handoffState = handoffPlan ? reviewFor(handoffPlan) : null;
   const handoffVars = handoffPlan ? { plan: PLAN_META[handoffPlan].name } : undefined;
   const savedCountryOption = COUNTRY_OPTIONS.find((option) => option.code === savedCountry);
   const savedCountryName = savedCountryOption
     ? billingCountryLabel(savedCountryOption, locale, t)
     : (savedCountry ?? "");
+  const checkoutNotice =
+    checkoutAvailable && checkoutSummary?.access !== "free"
+      ? checkoutSummary?.access === "paid"
+        ? c("continuity.review.paidAlready")
+        : c(summaryLoading ? "continuity.status.loading" : "continuity.status.unavailable")
+      : countryStatus !== "ready" && countryStatus !== "loading"
+        ? c(`continuity.review.${countryStatus}`, { country: savedCountryName })
+        : null;
+  const paidDescription =
+    [paidPlanNotice ? "paid-plan-hold" : "", checkoutNotice ? "paid-checkout-hold" : ""]
+      .filter(Boolean)
+      .join(" ") || undefined;
   const returnMessages = checkoutReturnMessages(
     returnSearch,
     summary?.provider === "stripe" && verifiedPaid,
@@ -867,8 +927,12 @@ function BillingPage() {
             </Field>
           ) : null}
           <Field label={t("billing.billingCountry")}>
-            <Select value={billingCountry || undefined} onValueChange={changeBillingCountry}>
-              <SelectTrigger>
+            <Select
+              value={billingCountry || undefined}
+              onValueChange={changeBillingCountry}
+              disabled={checkoutBusy || savingProfile}
+            >
+              <SelectTrigger aria-label={t("billing.billingCountry")}>
                 <SelectValue placeholder="—" />
               </SelectTrigger>
               <SelectContent>
@@ -899,7 +963,7 @@ function BillingPage() {
           <p className="mt-3 text-xs text-amber-600">{t("billing.marketReview")}</p>
         ) : null}
         <div className="mt-5 flex justify-end">
-          <Button type="button" onClick={saveProfile} disabled={savingProfile}>
+          <Button type="button" onClick={saveProfile} disabled={savingProfile || checkoutBusy}>
             {savingProfile ? "…" : t("billing.saveProfile")}
           </Button>
         </div>
@@ -918,7 +982,7 @@ function BillingPage() {
       </p>
       {/* Why the Free choice is not offered, when it is not. The handler
           holds either way; this says so beside the disabled control. */}
-      {summary && !freeChoiceAllowed ? (
+      {summary && summary.access !== "free" && !freeChoiceAllowed ? (
         <p role="status" className="mt-1 max-w-3xl text-xs text-muted-foreground">
           {t(commercialReasonKey(summary.heldReason ?? "operation_unavailable"))}
         </p>
@@ -928,8 +992,10 @@ function BillingPage() {
           {t("billingScreen.commercial.freeIsCancellation")}
         </p>
       ) : null}
-      {!billingCountry ? (
-        <p className="mt-1 text-sm text-muted-foreground">{t("billing.selectCountryFirst")}</p>
+      {checkoutNotice ? (
+        <p id="paid-checkout-hold" role="status" className="mt-1 text-sm text-muted-foreground">
+          {checkoutNotice}
+        </p>
       ) : null}
       <div className="mt-4 grid plan-cards">
         {PLAN_IDS.map((pid) => {
@@ -982,11 +1048,9 @@ function BillingPage() {
                   disabled={
                     pid === "freePreview"
                       ? !freeChoiceAllowed
-                      : !checkoutAvailable || checkoutBusy || savingProfile
+                      : checkoutBusy || reviewFor(pid) !== "ready"
                   }
-                  aria-describedby={
-                    pid !== "freePreview" && paidPlanNotice ? "paid-plan-hold" : undefined
-                  }
+                  aria-describedby={pid !== "freePreview" ? paidDescription : undefined}
                   onClick={(event) => void choosePlan(pid, event.currentTarget)}
                 >
                   {pid === "freePreview" || mode === "live"

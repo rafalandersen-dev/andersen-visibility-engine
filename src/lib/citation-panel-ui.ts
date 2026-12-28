@@ -324,6 +324,12 @@ export function lockIssues(panel: PanelProtocol, nowMs: number): string[] {
   return issues;
 }
 
+/** The single discovery lock is project-wide. A newer draft, a new panel ID,
+ * or a different surface never replaces a locked version in the history. */
+export function hasDiscoveryLock(history: readonly PanelProtocol[]): boolean {
+  return history.some((panel) => panel.kind === "discovery" && panel.status === "locked");
+}
+
 /** Latest stored version per panel id (the head the owner edits/locks), newest first. */
 export function panelHeads(panels: readonly PanelProtocol[]): PanelProtocol[] {
   const heads = new Map<string, PanelProtocol>();

@@ -32,6 +32,7 @@ import type { OnboardingLanguage } from "./types";
 
 const state = vi.hoisted(() => ({
   owner: false,
+  confirmedCountry: "PL" as string | null,
   locale: "en" as OnboardingLanguage,
   buttons: [] as { label: string; disabled?: boolean; click?: () => unknown }[],
   portal: vi.fn(),
@@ -62,6 +63,13 @@ vi.mock("@/i18n", () => ({
   useAppLanguage: () => state.locale,
 }));
 vi.mock("@/lib/store", () => ({
+  useConfirmedBillingCountry: () => state.confirmedCountry,
+  getConfirmedBillingCountry: () => state.confirmedCountry,
+  getState: () => ({
+    hydrated: true,
+    userId: "00000000-0000-4000-8000-0000000000u1",
+    billingProfile: { billingCountry: "PL" },
+  }),
   useStore: (select: (s: unknown) => unknown) =>
     select({
       projects: [],
@@ -166,11 +174,21 @@ const mutations = () => [
 beforeEach(() => {
   vi.clearAllMocks();
   state.owner = false;
+  state.confirmedCountry = "PL";
   state.locale = "en";
   state.buttons = [];
   state.panelProps = null;
   state.portal.mockResolvedValue({ configured: false });
   state.summary.mockResolvedValue({ ok: false, reason: "billing_read_unavailable" });
+});
+
+it("shows a failed profile save on remount even when the optimistic country is populated", () => {
+  state.confirmedCountry = null;
+  const warning = continuityText("en", "continuity.review.saveFailed");
+  expect(shows(render(), warning)).toBe(true);
+  state.confirmedCountry = "PL";
+  expect(shows(render(), warning)).toBe(false);
+  expect(state.checkout).not.toHaveBeenCalled();
 });
 
 describe("the public paid hold is intact in all four active languages", () => {

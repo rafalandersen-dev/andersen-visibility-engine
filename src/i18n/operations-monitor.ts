@@ -1,5 +1,8 @@
 export const taskLabels = {
   en: {
+    auditRetries: "Site audit attempts marked Retry",
+    auditRetryHint:
+      "Included in website checks. The retry label alone cannot confirm a previous request or an extra charge.",
     title: "AI usage by task",
     hint: "This month across all accounts. Each retry counts separately. A reservation can exist before a call starts. Costs may remain unknown after a result, including a failure.",
     unavailable: "Task totals unavailable. Refresh to check the full month.",
@@ -23,6 +26,9 @@ export const taskLabels = {
     other: "Other",
   },
   pl: {
+    auditRetries: "Próby audytu oznaczone jako ponowne",
+    auditRetryHint:
+      "Wliczone w analizę strony. Sama etykieta nie potwierdza wcześniejszego zlecenia ani dodatkowej opłaty.",
     title: "Użycie AI według zadań",
     hint: "Bieżący miesiąc na wszystkich kontach. Każda ponowna próba liczy się osobno. Rezerwacja może powstać przed wysłaniem zlecenia. Koszt może pozostać nieznany nawet po otrzymaniu wyniku lub błędu.",
     unavailable: "Brak pełnego zestawienia zadań. Odśwież dane za cały miesiąc.",
@@ -46,6 +52,9 @@ export const taskLabels = {
     other: "Pozostałe",
   },
   sv: {
+    auditRetries: "Webbplatsgranskningar märkta som nya försök",
+    auditRetryHint:
+      "Ingår i webbplatskontrollerna. Märkningen i sig bekräftar varken ett tidigare anrop eller en extra avgift.",
     title: "AI-användning per uppgift",
     hint: "Den här månaden för alla konton. Varje nytt försök räknas separat. Ett belopp kan reserveras innan ett anrop skickas. Kostnaden kan vara okänd även efter ett svar eller ett fel.",
     unavailable: "Uppgiftssummor saknas. Uppdatera för att kontrollera hela månaden.",
@@ -69,6 +78,9 @@ export const taskLabels = {
     other: "Övrigt",
   },
   da: {
+    auditRetries: "Webstedstjek markeret som nye forsøg",
+    auditRetryHint:
+      "Indgår i kontrol af websteder. Markeringen alene bekræfter hverken et tidligere kald eller en ekstra udgift.",
     title: "AI-forbrug pr. opgave",
     hint: "Denne måned for alle konti. Hvert nyt forsøg tæller separat. Et beløb kan reserveres, før et kald sendes. Prisen kan stadig være ukendt efter et svar eller en fejl.",
     unavailable: "Opgaveoversigten er ikke tilgængelig. Opdater for at kontrollere hele måneden.",

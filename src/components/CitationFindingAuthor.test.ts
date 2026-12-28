@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { PanelProtocol } from "@/lib/citation-panel";
+import { discoveryLockCopy } from "@/i18n/discovery-lock";
 
 type Q = {
   data?: unknown;
@@ -18,6 +19,7 @@ type Q = {
 };
 const h = vi.hoisted(() => ({
   queries: {} as Record<string, unknown>,
+  language: "en" as keyof typeof discoveryLockCopy,
   // The live workspace session the author's `sessionCurrent()` reads; default is the signed-in owner.
   session: {
     userId: "00000000-0000-4000-8000-000000000001" as string | null,
@@ -33,6 +35,7 @@ vi.mock("@/lib/store", () => ({
 }));
 // The key is echoed, followed by the interpolation values so raw stored data (instants, versions) can be asserted.
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => h.language,
   useT: () => (key: string, vars?: Record<string, string | number>) =>
     vars ? `${key} ${Object.values(vars).join(" ")}` : key,
 }));
@@ -259,6 +262,122 @@ describe("panel draft/lock surface", () => {
       data: { prompt: q.text, language: "sv-SE" },
     })),
     answers: [],
+  });
+  const lockedDiscovery: PanelProtocol = {
+    ...discoveryDraft,
+    version: 2,
+    status: "locked",
+    approval: lockedPanel.approval,
+  };
+  const laterDraft: PanelProtocol = { ...discoveryDraft, version: 3 };
+  function renderReview(
+    panels: PanelProtocol[],
+    review: PanelProtocol,
+    refreshing = false,
+    coverage?: PanelProtocol[],
+  ) {
+    const key = `${review.panelId}:${review.version}`;
+    h.queries = {
+      "citation-protocol": {
+        ...ok({ panels, brandRuns: [], answers: [] }),
+        isFetching: refreshing,
+      },
+      "answer-evidence": prompts,
+      ...(coverage && {
+        "citation-coverage": ok({
+          panels: coverage,
+          brandRuns: [],
+          captures: [],
+          reports: [],
+          erasedSlots: [],
+          erasureOverflow: 0,
+        }),
+      }),
+    };
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-01T10:00:00Z"));
+    try {
+      return renderToStaticMarkup(
+        createElement(CitationPanelProtocolPanel, {
+          ...props,
+          seed: { clientName: "Acme", market: "SE", language: "sv-SE" },
+          initialView: { lockCandidate: key, inspect: key },
+        }),
+      );
+    } finally {
+      now.mockRestore();
+    }
+  }
+  it.each(["en", "pl", "sv", "da"] as const)(
+    "keeps a newer draft inspectable and editable, never lockable, behind a historical discovery lock in %s",
+    (lang) => {
+      h.language = lang;
+      try {
+        const html = renderReview([laterDraft, lockedDiscovery, discoveryDraft], laterDraft);
+        expect(html).toContain(discoveryLockCopy[lang].notice);
+        expect(html).toContain(discoveryLockCopy[lang].draftOnly);
+        expect(html).toContain("citationAuthoring.panels.edit");
+        expect(html).toContain("citationAuthoring.panels.new");
+        expect(html).toContain(tenQuestions[9].text);
+        expect(html).not.toContain("citationAuthoring.panels.reviewLock");
+        expect(html).not.toContain("citationAuthoring.panels.lockConfirmTitle");
+        expect(html).not.toContain('role="region"');
+      } finally {
+        h.language = "en";
+      }
+    },
+  );
+  it("does not offer a parallel discovery lock under a different id or surface, even with multiple historical locks", () => {
+    const second = { ...discoveryDraft, panelId: draftPanel.panelId, surface: draftPanel.surface };
+    for (const history of [
+      [lockedDiscovery],
+      [lockedDiscovery, { ...lockedDiscovery, version: 4 }],
+    ]) {
+      const html = renderReview([...history, second], second);
+      expect(html).toContain(discoveryLockCopy.en.notice);
+      expect(html).not.toContain("citationAuthoring.panels.reviewLock");
+      expect(html).not.toContain("citationAuthoring.panels.lockConfirmTitle");
+    }
+  });
+  it("closes a pending review if either scoped read learns of an existing lock", () => {
+    const external = { ...lockedDiscovery, panelId: draftPanel.panelId };
+    for (const html of [
+      renderReview([discoveryDraft], discoveryDraft, false, [external]),
+      renderReview([discoveryDraft, external], discoveryDraft, false, []),
+    ]) {
+      expect(html).toContain(discoveryLockCopy.en.notice);
+      expect(html).not.toContain("citationAuthoring.panels.lockConfirmTitle");
+      expect(html).not.toContain("citationAuthoring.panels.reviewLock");
+    }
+  });
+  it("permits a first discovery lock alongside a locked brand panel or another draft", () => {
+    const html = renderReview(
+      [lockedPanel, discoveryDraft, { ...discoveryDraft, panelId: draftPanel.panelId }],
+      discoveryDraft,
+    );
+    expect(html).not.toContain("data-discovery-lock");
+    expect(html).toMatch(
+      /<button(?![^>]* disabled="")[^>]*>citationAuthoring\.panels\.lock<\/button>/,
+    );
+  });
+  it("a discovery lock leaves brand approvals independent", () => {
+    const html = renderReview([lockedDiscovery, draftPanel], draftPanel);
+    expect(html).toContain(discoveryLockCopy.en.notice);
+    expect(html).toMatch(
+      /<button(?![^>]* disabled="")[^>]*>citationAuthoring\.panels\.lock<\/button>/,
+    );
+    expect(html).toContain("citationAuthoring.panels.reviewLock");
+  });
+  it("blocks confirmation while refreshing and never transfers approval to another version", () => {
+    const waiting = renderReview([discoveryDraft], discoveryDraft, true);
+    expect(waiting).toMatch(
+      /<button[^>]*disabled=""[^>]*>citationAuthoring\.panels\.lock<\/button>/,
+    );
+    expect(waiting).toMatch(
+      /<button[^>]*disabled=""[^>]*>citationAuthoring\.panels\.reviewLock<\/button>/,
+    );
+    const changed = renderReview([discoveryDraft, laterDraft], discoveryDraft);
+    expect(changed).not.toContain("citationAuthoring.panels.lockConfirmTitle");
+    expect(changed).toContain("citationAuthoring.panels.reviewLock");
   });
   it("review-and-lock shows every stored question (text + prompt revision), languages, true mode/model/search, session, location and the schedule; no auto-lock", () => {
     h.queries = {

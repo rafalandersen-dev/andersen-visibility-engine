@@ -211,7 +211,7 @@ const FLOW_STAGES: PipelineStage[] = [
 function PlanPage() {
   const t = useT();
   const locale = useAppLanguage();
-  const search = Route.useSearch();
+  const routeSearch = Route.useSearch();
   const navigate = useNavigate();
   const activeProjectId = useStore((state) => state.activeProjectId);
   const hydrated = useStore((state) => state.hydrated);
@@ -231,10 +231,81 @@ function PlanPage() {
     state.discoverySuggestions.filter((item) => item.projectId === activeProjectId),
   );
   const project = projects.find((item) => item.id === activeProjectId) ?? projects[0];
-  const [query, setQuery] = useState(search.q ?? "");
+  // Today hands off an explicit search in the URL. Keep that value across Plan
+  // navigation until the user edits it. Plan's own filter stays in memory.
+  const scope =
+    hydrated && userId && user?.id === userId && activeProjectId
+      ? JSON.stringify([userId, activeProjectId])
+      : undefined;
+  const [filter, setFilter] = useState<{
+    scope?: string;
+    value?: string;
+    source?: string;
+    clearing?: string;
+  }>({
+    scope,
+    source: routeSearch.q,
+  });
+  const switched = Boolean(scope && filter.scope && filter.scope !== scope);
+  // TanStack may still supply a previous match while the replacement loads.
+  // Ignore exactly its stale project-specific fields until the match changes.
+  const handoff =
+    routeSearch.q !== undefined ||
+    routeSearch.selected ||
+    routeSearch.scheduleAsset ||
+    routeSearch.copyFix
+      ? JSON.stringify([
+          routeSearch.q,
+          routeSearch.selected,
+          routeSearch.scheduleAsset,
+          routeSearch.copyFix,
+        ])
+      : undefined;
+  const clearing = handoff !== undefined && filter.clearing === handoff;
+  const incoming = routeSearch.q !== undefined && routeSearch.q !== filter.source;
+  const localQuery = switched ? "" : incoming ? undefined : filter.value;
+  const query = scope ? (localQuery ?? routeSearch.q ?? "") : "";
+  const search: typeof routeSearch =
+    switched || clearing
+      ? { view: routeSearch.view, scale: routeSearch.scale, day: routeSearch.day }
+      : localQuery === undefined
+        ? routeSearch
+        : { ...routeSearch, q: undefined };
   useEffect(() => {
-    setQuery(search.q ?? "");
-  }, [search.q]);
+    if (!scope) return;
+    if (switched) {
+      // Switching in the project picker keeps the route mounted. Do not copy
+      // the previous project's search or selection into the new workspace.
+      setFilter({ scope, value: "", source: routeSearch.q, clearing: handoff });
+      if (handoff !== undefined) {
+        navigate({
+          to: "/app/plan",
+          search: { view: routeSearch.view, scale: routeSearch.scale, day: routeSearch.day },
+          replace: true,
+          resetScroll: false,
+        });
+      }
+    } else if (
+      filter.scope !== scope ||
+      filter.source !== routeSearch.q ||
+      (filter.clearing && !clearing)
+    ) {
+      setFilter({ scope, source: routeSearch.q, value: incoming ? undefined : filter.value });
+    }
+  }, [scope, switched, filter, routeSearch, incoming, navigate, handoff, clearing]);
+  function editQuery(value: string) {
+    setFilter({ scope, value, source: routeSearch.q, clearing: clearing ? handoff : undefined });
+    if (search.q !== undefined) {
+      // Remove the old handoff once, including on clear. Never write typed text
+      // into a URL or let the replacement reset the edited filter.
+      navigate({
+        to: "/app/plan",
+        search: { ...search, q: undefined },
+        replace: true,
+        resetScroll: false,
+      });
+    }
+  }
   const [showArchived, setShowArchived] = useState(false);
   // Seeded demo rows must be disclosed in place, not only in the beta notes.
   const showSampleBanner = useStore(hasSampleData);
@@ -653,7 +724,7 @@ function PlanPage() {
   function setView(next: PlanView) {
     navigate({
       to: "/app/plan",
-      search: { view: next, scale, day: search.day, selected: undefined },
+      search: { view: next, scale, day: search.day, selected: undefined, q: search.q },
       replace: true,
     });
   }
@@ -661,7 +732,7 @@ function PlanPage() {
   function selectOpportunity(id?: string) {
     navigate({
       to: "/app/plan",
-      search: { view, scale, day: search.day, selected: id },
+      search: { view, scale, day: search.day, selected: id, q: search.q },
       replace: true,
     });
   }
@@ -792,7 +863,7 @@ function PlanPage() {
             query={query}
             showArchived={showArchived}
             onView={setView}
-            onQuery={setQuery}
+            onQuery={editQuery}
             onToggleArchived={() => setShowArchived((value) => !value)}
           />
           {stale && (
@@ -911,8 +982,22 @@ function PlanPage() {
               opportunity={selected}
               linkedAsset={assetsByOpportunity.get(selected.id)}
               onClose={() => selectOpportunity(undefined)}
+              onChangeDate={(assetId) =>
+                navigate({
+                  to: "/app/plan",
+                  search: { view: "calendar", scheduleAsset: assetId, q: search.q },
+                })
+              }
               onCreateContent={() => setContentOpportunityId(selected.id)}
-              onOpenEditor={(assetId) => navigate({ to: "/app/editor", search: { id: assetId } })}
+              onOpenEditor={(assetId) =>
+                navigate({
+                  to: "/app/editor",
+                  search:
+                    selected.pipeline === "live" && selected.updateAt
+                      ? { id: assetId, panel: "publish" }
+                      : { id: assetId },
+                })
+              }
               onOpenInsights={() => navigate({ to: "/app/analytics" })}
             />
           ) : null}
@@ -2062,6 +2147,7 @@ function OpportunityDrawer({
   linkedAsset,
   onClose,
   onCreateContent,
+  onChangeDate,
   onOpenEditor,
   onOpenInsights,
 }: {
@@ -2069,6 +2155,7 @@ function OpportunityDrawer({
   linkedAsset?: ContentAsset;
   onClose: () => void;
   onCreateContent: () => void;
+  onChangeDate: (assetId: string) => void;
   onOpenEditor: (assetId: string) => void;
   onOpenInsights: () => void;
 }) {
@@ -2081,7 +2168,6 @@ function OpportunityDrawer({
     };
   }, []);
   const t = useT();
-  const navigate = useNavigate();
   const locale = useAppLanguage();
   const homepageAction = savedAuditAction(opportunity);
   const [scheduleOpen, setScheduleOpen] = useState(false);
@@ -2090,6 +2176,7 @@ function OpportunityDrawer({
   );
   const score = linkedAsset?.qualityScore;
   const stage = opportunity.pipeline;
+  const updateAt = stage === "live" ? scheduledUpdateAt(linkedAsset) : undefined;
   const flowIndex = FLOW_STAGES.indexOf(stage);
   const inFlow = flowIndex >= 0;
 
@@ -2170,11 +2257,11 @@ function OpportunityDrawer({
         const goLiveAt =
           linkedAsset?.scheduledPublishAt && stage === "armed"
             ? linkedAsset.scheduledPublishAt
-            : scheduledUpdateAt(linkedAsset);
+            : updateAt;
         return goLiveAt ? (
           <p className="mt-4 flex items-center gap-2 text-sm text-muted-foreground">
             <CalendarBlank size={18} />
-            {scheduledUpdateAt(linkedAsset) ? `${t("plan.goesLive")} · ` : ""}
+            {updateAt ? `${t("flow.update")} · ` : ""}
             {new Intl.DateTimeFormat(locale, {
               day: "numeric",
               month: "long",
@@ -2213,16 +2300,13 @@ function OpportunityDrawer({
             <FileText size={16} /> {t("today.review")}
           </Button>
         ) : null}
-        {stage === "armed" && linkedAsset && (
-          <Button
-            variant="outline"
-            onClick={() =>
-              navigate({
-                to: "/app/plan",
-                search: { view: "calendar", scheduleAsset: linkedAsset.id },
-              })
-            }
-          >
+        {updateAt && linkedAsset && (
+          <Button onClick={() => onOpenEditor(linkedAsset.id)}>
+            <CalendarBlank size={16} /> {t("flow.reviewSlot")}
+          </Button>
+        )}
+        {(stage === "armed" || updateAt) && linkedAsset && (
+          <Button variant="outline" onClick={() => onChangeDate(linkedAsset.id)}>
             <CalendarBlank size={16} />
             {t("today.changeDate")}
           </Button>

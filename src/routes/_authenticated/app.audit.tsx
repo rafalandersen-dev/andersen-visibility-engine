@@ -6,6 +6,7 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { useAuth } from "@/lib/auth";
 import { useStore } from "@/lib/store";
 import type { AuditCategory, AuditFinding } from "@/lib/types";
 import {
@@ -14,7 +15,7 @@ import {
   createOpportunitiesFromTopFixes,
 } from "@/lib/mock-ai";
 import { Gauge, Loader2, Sparkles, AlertTriangle, Check, Plus, RefreshCw } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useT } from "@/i18n";
 
@@ -42,10 +43,15 @@ const CATEGORY_ORDER: AuditCategory[] = [
 
 function AuditPage() {
   const t = useT();
+  const { user } = useAuth();
+  const ownerId = useStore((s) => s.userId);
   const activeProjectId = useStore((s) => s.activeProjectId);
   return (
     <AppShell title={t("auditScreen.title")} description={t("auditScreen.subtitle")}>
-      <ProjectAudit key={activeProjectId} projectId={activeProjectId} />
+      <ProjectAudit
+        key={JSON.stringify([user?.id, ownerId, activeProjectId])}
+        projectId={activeProjectId}
+      />
     </AppShell>
   );
 }
@@ -59,7 +65,13 @@ function ProjectAudit({ projectId }: { projectId: string }) {
   const [editedWebsite, setEditedWebsite] = useState<string>();
   const websiteUrl = editedWebsite ?? project?.websiteUrl ?? "";
   const [running, setRunning] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ target: string; message: string } | null>(null);
+  const target = websiteUrl.trim() || project?.websiteUrl?.trim() || "";
+  const error = failure?.target === target ? failure.message : null;
+  useEffect(() => {
+    // The saved URL may change independently of the input, even during a request.
+    if (failure && failure.target !== target) setFailure(null);
+  }, [failure, target]);
   const [busyFindingId, setBusyFindingId] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
 
@@ -83,16 +95,16 @@ function ProjectAudit({ projectId }: { projectId: string }) {
     [audit],
   );
 
-  async function runAudit() {
-    if (!project) return;
+  async function runAudit(retryIntent = false) {
+    if (!project || running || (retryIntent && !error)) return;
     setRunning(true);
-    setError(null);
+    setFailure(null);
     try {
-      await runSiteAudit(projectId, websiteUrl);
+      await runSiteAudit(projectId, websiteUrl, retryIntent);
       toast.success(t("auditScreen.complete"));
     } catch (e) {
       const msg = e instanceof Error ? e.message : t("auditScreen.failed");
-      setError(msg);
+      setFailure({ target, message: msg });
       toast.error(msg);
     } finally {
       setRunning(false);
@@ -160,7 +172,10 @@ function ProjectAudit({ projectId }: { projectId: string }) {
               className="mt-1.5 max-w-xl"
               placeholder="https://yourbusiness.com"
               value={websiteUrl}
-              onChange={(e) => setEditedWebsite(e.target.value)}
+              onChange={(e) => {
+                setEditedWebsite(e.target.value);
+                setFailure(null);
+              }}
               disabled={running}
             />
             <p className="mt-1.5 text-xs text-muted-foreground">
@@ -170,7 +185,7 @@ function ProjectAudit({ projectId }: { projectId: string }) {
               })}
             </p>
           </div>
-          <Button onClick={runAudit} disabled={running}>
+          <Button onClick={() => runAudit()} disabled={running}>
             {running ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : audit ? (
@@ -189,7 +204,7 @@ function ProjectAudit({ projectId }: { projectId: string }) {
           <AlertTriangle className="mx-auto h-7 w-7 text-amber-500" strokeWidth={1.5} />
           <div className="mt-2 font-display text-lg">{t("auditScreen.incomplete")}</div>
           <p className="mt-1 text-sm text-muted-foreground max-w-md mx-auto">{error}</p>
-          <Button className="mt-4" variant="outline" onClick={runAudit}>
+          <Button className="mt-4" variant="outline" onClick={() => runAudit(true)}>
             <RefreshCw className="h-4 w-4" /> {t("evidenceScreen.retry")}
           </Button>
         </div>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useT } from "@/i18n";
+import { useAppLanguage, useT } from "@/i18n";
+import { discoveryLockCopy } from "@/i18n/discovery-lock";
 import { Button } from "./ui/button";
 import { ManualCaptureEntry } from "./ManualCaptureEntry";
 import { readAnswerEvidenceFn } from "@/lib/answer-evidence.functions";
@@ -17,6 +18,7 @@ import {
   currentPanelVersion,
   emptyPanelDraftForm,
   formFromPanel,
+  hasDiscoveryLock,
   lockIssues,
   panelCoverageEntries,
   panelHeads,
@@ -190,6 +192,7 @@ export function CitationPanelProtocolPanel({
 }) {
   const t = useT();
   const qc = useQueryClient();
+  const guidance = discoveryLockCopy[useAppLanguage()];
   const scope = { projectId, expectedOwnerId: ownerId };
   const reviewHeadingId = useId();
   const reviewHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -216,6 +219,10 @@ export function CitationPanelProtocolPanel({
   });
   const panels = useMemo(() => protocol.data?.panels ?? [], [protocol.data]);
   const heads = useMemo(() => panelHeads(panels), [panels]);
+  // Both reads are scoped to this owner and project. A lock is permanent, so a
+  // newer result from either read rules out a second lock even during refresh.
+  const discoveryLocked = hasDiscoveryLock(panels) || hasDiscoveryLock(coverage.data?.panels ?? []);
+  const blocked = (panel: PanelProtocol) => panel.kind === "discovery" && discoveryLocked;
   const prompts: PromptChoice[] = useMemo(
     () =>
       (evidence.data?.prompts ?? []).map((p) => ({
@@ -237,21 +244,18 @@ export function CitationPanelProtocolPanel({
   const editing = editingState.identity === identity ? editingState.editing : null;
   const setEditing = (next: { panelId: string; expected: number; form: PanelDraftForm } | null) =>
     setEditingState({ identity, editing: next });
-  const [lockState, setLockState] = useState<{
-    identity: string;
-    candidate: PanelProtocol | null;
-    /** Test seam: a "panelId:version" resolved against the loaded heads until the owner acts. */
-    seedKey: string | null;
-  }>({ identity, candidate: null, seedKey: initialView?.lockCandidate ?? null });
+  // Keep the reviewed identity, never an old copy of a draft. A refresh can
+  // reveal a newer head or another panel's lock. Never switch approval to it.
+  const [lockState, setLockState] = useState({
+    identity,
+    key: initialView?.lockCandidate ?? null,
+  });
   const lockCandidate =
-    lockState.identity === identity
-      ? (lockState.candidate ??
-        (lockState.seedKey
-          ? (heads.find((h) => panelKey(h) === lockState.seedKey && h.status === "draft") ?? null)
-          : null))
-      : null;
+    lockState.identity === identity && lockState.key
+      ? heads.find((p) => panelKey(p) === lockState.key && p.status === "draft" && !blocked(p))
+      : undefined;
   const setLockCandidate = (next: PanelProtocol | null) =>
-    setLockState({ identity, candidate: next, seedKey: null });
+    setLockState({ identity, key: next ? panelKey(next) : null });
   // Which stored head is expanded read-only (locked or draft); independent of the lock review.
   const [inspectKey, setInspectKey] = useState<string | null>(initialView?.inspect ?? null);
   const [busy, setBusy] = useState(false);
@@ -270,6 +274,7 @@ export function CitationPanelProtocolPanel({
     tone: "ok" | "error";
     key: string;
     vars?: Record<string, string | number>;
+    failedDiscoveryLock?: boolean;
   } | null>(null);
   // A saved draft or a new lock changes which versions are locked, so both reads are refreshed together.
   const refresh = () =>
@@ -335,7 +340,11 @@ export function CitationPanelProtocolPanel({
     }
   }
   async function lock() {
-    if (!lockCandidate || busy) return;
+    if (!lockCandidate || busy || protocol.isFetching || protocol.isError) return;
+    if (lockIssues(lockCandidate, Date.now()).length) {
+      setLockCandidate(null);
+      return;
+    }
     setBusy(true);
     setMsg(null);
     const startedFor = identity;
@@ -354,7 +363,14 @@ export function CitationPanelProtocolPanel({
       await refresh();
     } catch {
       if (liveIdentity.current !== startedFor) return;
-      setMsg({ tone: "error", key: "citationAuthoring.panels.lockFailed" });
+      // Another tab may have locked the project since the last read.
+      // Refresh both histories without ever retrying the approval.
+      setMsg({
+        tone: "error",
+        key: "citationAuthoring.panels.lockFailed",
+        failedDiscoveryLock: lockCandidate.kind === "discovery",
+      });
+      await refresh();
     } finally {
       setBusy(false);
     }
@@ -382,13 +398,22 @@ export function CitationPanelProtocolPanel({
         <p className="text-sm text-muted-foreground">{t("citationAuthoring.common.loading")}</p>
       ) : (
         <>
+          {discoveryLocked && (
+            <p
+              role="status"
+              data-discovery-lock
+              className="rounded-lg border border-border bg-muted/40 p-3 text-sm"
+            >
+              {guidance.notice}
+            </p>
+          )}
           {heads.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t("citationAuthoring.panels.empty")}</p>
           ) : (
             <ul className="space-y-2">
               {heads.map((p) => {
-                const lockable = p.status === "draft";
-                const why = lockable ? lockIssues(p, Date.now()) : [];
+                const draft = p.status === "draft";
+                const why = draft && !blocked(p) ? lockIssues(p, Date.now()) : [];
                 return (
                   <li
                     key={`${p.panelId}:${p.version}`}
@@ -428,7 +453,7 @@ export function CitationPanelProtocolPanel({
                           ? t("citationAuthoring.panels.hideDetail")
                           : t("citationAuthoring.panels.inspect")}
                       </Button>
-                      {lockable ? (
+                      {draft ? (
                         <>
                           <Button
                             size="sm"
@@ -438,13 +463,19 @@ export function CitationPanelProtocolPanel({
                           >
                             {t("citationAuthoring.panels.edit")}
                           </Button>
-                          <Button
-                            size="sm"
-                            disabled={busy || why.length > 0}
-                            onClick={() => setLockCandidate(p)}
-                          >
-                            {t("citationAuthoring.panels.reviewLock")}
-                          </Button>
+                          {blocked(p) ? (
+                            <span className="text-xs text-muted-foreground">
+                              {guidance.draftOnly}
+                            </span>
+                          ) : (
+                            <Button
+                              size="sm"
+                              disabled={busy || protocol.isFetching || why.length > 0}
+                              onClick={() => setLockCandidate(p)}
+                            >
+                              {t("citationAuthoring.panels.reviewLock")}
+                            </Button>
+                          )}
                         </>
                       ) : null}
                     </div>
@@ -492,7 +523,13 @@ export function CitationPanelProtocolPanel({
               </p>
               <PanelDetailView panel={lockCandidate} />
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" disabled={busy} onClick={lock}>
+                <Button
+                  size="sm"
+                  disabled={
+                    busy || protocol.isFetching || lockIssues(lockCandidate, Date.now()).length > 0
+                  }
+                  onClick={lock}
+                >
                   {t("citationAuthoring.panels.lock")}
                 </Button>
                 <Button
@@ -518,6 +555,11 @@ export function CitationPanelProtocolPanel({
                 void saveDraft();
               }}
             >
+              {discoveryLocked && editing.form.kind === "discovery" && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {guidance.draftOnly}
+                </p>
+              )}
               <fieldset className="grid gap-3 sm:grid-cols-2" disabled={busy}>
                 <label className="text-sm">
                   {t("citationAuthoring.panels.kind")}
@@ -876,7 +918,7 @@ export function CitationPanelProtocolPanel({
           )}
         </>
       )}
-      {msg ? (
+      {msg && !(msg.failedDiscoveryLock && discoveryLocked) ? (
         <p className={`text-xs ${msg.tone === "ok" ? "text-emerald-600" : "text-destructive"}`}>
           {t(msg.key, msg.vars)}
         </p>
