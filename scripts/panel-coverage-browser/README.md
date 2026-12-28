@@ -7,7 +7,7 @@ Loopback-only, synthetic-data fixture for the read-only **Coverage of approved p
 - the real `panelCoverageEntries`, `panelHeads`, `lockIssues` and `buildPanelDraft` helpers;
 - the central i18n catalogs, React Query and the compiled `src/styles.css`.
 
-It is keyed by owner + project exactly as the citation-review route keys it. The synthetic replacements are the two server-function modules (`protocol-functions.js`, `answer-functions.js`) and the store's interface-language read (`store.js`).
+It is keyed by owner + project exactly as the citation-review route keys it. The synthetic replacements are the two server-function modules (`protocol-functions.js`, `answer-functions.js`) and the store's interface-language read (`store.js`). This harness omits the manual capture dialog. Its separate router and session checks live in `scripts/manual-capture-browser`.
 
 ## Build and open
 
@@ -24,15 +24,15 @@ Open `http://127.0.0.1:8769/?locale=en&variant=ready`, adding `&check=1` for the
 
 ## Dataset (`ready`, project p) — every number is written out in `entry.jsx`
 
-| Version                               | Expected display                                                                                                                                                      |
-| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Discovery D v1 (locked)               | planned 40; observed 3; deleted 1; never observed 36; outcomes complete 1 / failed 1 / off-protocol 2 (4 ≠ 3 on purpose); extra saved 2; extra deleted 1; unmatched 2 |
-| Discovery D v2 (locked)               | observed 5; deleted 2; never observed **unknown**; cause-neutral incomplete note; unmatched 1                                                                         |
-| Discovery D v3 (draft head, lockable) | not in coverage; shown by the existing authoring list                                                                                                                 |
-| Brand B v1 (locked)                   | run approved 2026-09-02: allowance 5, used **2**, saved now 0, deleted 1. No planned grid, no 0/0, no money                                                           |
-| Global                                | 4 deleted records unmatched to any version (separate note)                                                                                                            |
+| Version                     | Expected display                                                                                                                                                      |
+| --------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Discovery D v1 (locked)     | planned 40; observed 3; deleted 1; never observed 36; outcomes complete 1 / failed 1 / off-protocol 2 (4 ≠ 3 on purpose); extra saved 2; extra deleted 1; unmatched 2 |
+| Discovery D v2 (locked)     | observed 5; deleted 2; never observed **unknown**; cause-neutral incomplete note; unmatched 1                                                                         |
+| Discovery D v3 (draft head) | The draft is visible and editable. A previous discovery lock prevents another approval.                                                                               |
+| Brand B v1 (locked)         | run approved 2026-09-02: allowance 5, used **2**, saved now 0, deleted 1. No planned grid, no 0/0, no money                                                           |
+| Global                      | 4 deleted records unmatched to any version (separate note)                                                                                                            |
 
-Project q has one discovery version with observed 7.
+Project q has one discovery version with seven observed slots. Project r starts with a fresh discovery draft and no locked version.
 
 ## Scripted check (`check=1`)
 
@@ -43,7 +43,8 @@ Project q has one discovery version with observed 7.
 - **Brand panel:** the brand-run line, its authoritative use, and no grid, 0/0 or money.
 - **Overflow:** the global overflow note.
 - **Disclosure:** the native details disclosure opens and closes.
-- **Lock:** Review and lock, then Approve and lock on draft v3, using the real lock review. Coverage is read again and becomes D v4 (observed 0, never observed 40), D v2, D v1, B v1. The write audit must be exactly one `lockCitationPanelFn` call with `{projectId: "p", expectedOwnerId, panelId: D, expectedVersion: 3}`.
+- **Existing locks** keep the draft editable and prevent a second discovery approval. Opening a new draft retains the Discovery choice and shows the restriction.
+- **First approval** uses a separate synthetic project r. A refresh replaces the draft under review with v2 and requires fresh review. The only write locks that v2 draft, producing v3 with zero observed and 40 outstanding slots.
 - **Failed refresh:** a coverage refresh fails with numbers cached. The panel shows the error and no numbers, then recovers on a good read.
 - **Project switch:** switching to project q never shows project p rows, then shows q's own version. Switching back restores p.
 

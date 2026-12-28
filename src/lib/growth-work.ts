@@ -1,4 +1,5 @@
 import type { ContentAsset, Opportunity } from "./types";
+import { isOnCalendar } from "./workspace-schedule";
 import { isDropped, linkedAssetFor, pipelineStage } from "./pipeline";
 
 /** Same execution truth as Plan. Legacy "approved" is never a publication. */
@@ -10,11 +11,12 @@ export function growthWork(opportunities: Opportunity[], content: ContentAsset[]
     asset: byOpportunity.get(item.id),
     stage: pipelineStage({ opportunity: item, asset: byOpportunity.get(item.id) }),
   }));
-  // An orphan/archived opportunity does not cancel a queue entry. Keep EVERY
-  // armed asset visible until the publishing service actually cancels it.
+  // Match Plan's calendar independently of the opportunity's visibility. A live
+  // article can have a pending update without becoming a first publication again.
   const scheduled = content
-    .filter((asset) => pipelineStage({ asset }) === "armed")
-    .sort((a, b) => (a.scheduledPublishAt ?? "").localeCompare(b.scheduledPublishAt ?? ""));
+    .filter(isOnCalendar)
+    .filter((asset) => Number.isFinite(Date.parse(asset.scheduledPublishAt!)))
+    .sort((a, b) => Date.parse(a.scheduledPublishAt!) - Date.parse(b.scheduledPublishAt!));
   const published =
     content.filter((asset) => pipelineStage({ asset }) === "live").length +
     rows.filter((row) => row.stage === "live_missing").length;

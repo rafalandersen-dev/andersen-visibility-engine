@@ -4,7 +4,8 @@
  *
  * Bundles the ACTUAL CitationPanelProtocolPanel (authoring + coverage) and its helpers with React Query and the
  * central i18n catalogs. The store's interface-language read and the answer-evidence and citation-protocol
- * server-function modules are replaced; Supabase and `.server.ts` modules are refused at build time. Output
+ * server-function modules and the separate manual capture dialog are replaced. Supabase and server modules
+ * are refused at build time. Output
  * defaults to /tmp/milo-panel-coverage-browser-20261030 (MILO_BROWSER_OUT overrides it). */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -40,6 +41,7 @@ function makeOutDir() {
 const esbuild = require(path.join(root, "node_modules/esbuild"));
 const replaced = {
   "lib/store.ts": "store.js",
+  "components/ManualCaptureEntry.tsx": "manual-placeholder.jsx",
   "lib/answer-evidence.functions.ts": "answer-functions.js",
   "lib/citation-protocol.functions.ts": "protocol-functions.js",
 };
@@ -84,6 +86,7 @@ async function main() {
     (p) =>
       p.includes("integrations/supabase") ||
       p.includes(".server.") ||
+      p.endsWith("src/components/ManualCaptureEntry.tsx") ||
       p.endsWith("answer-evidence.functions.ts") ||
       p.endsWith("citation-protocol.functions.ts"),
   );

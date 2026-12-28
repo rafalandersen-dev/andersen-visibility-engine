@@ -180,6 +180,82 @@ describe("Workspace integration", () => {
       "Ready for next week",
     );
   });
+  const liveUpdate = {
+    ...draft,
+    status: "Approved",
+    title: "Refresh the service page",
+    livePublishStatus: "published",
+    scheduledPublishAt: "2099-12-28T09:00:00Z",
+    scheduledPublishStatus: "pending",
+    scheduledPublishedUpdate: { queueId: "q", versionHash: "v", identity: "i" },
+  };
+  it.each(["en", "pl", "sv", "da"] as const)(
+    "identifies a scheduled live update in %s without duplicating it or implying a first publication",
+    (locale) => {
+      fixture.locale = locale;
+      fixture.state.content = [
+        liveUpdate,
+        { ...liveUpdate, id: "foreign", projectId: "b", title: "Other project" },
+      ];
+      const html = today();
+      const hero = html.match(/class="milo-cockpit-hero".*?<\/section>/s)?.[0] ?? "";
+      expect(hero).toContain(translate(locale, "flow.update"));
+      expect(hero).toContain(translate(locale, "pipeline.stage.live"));
+      expect(hero).toContain(translate(locale, "workspace.deviceTime"));
+      expect(hero).toContain(translate(locale, "flow.reviewSlot"));
+      expect(hero).not.toContain(translate(locale, "pipeline.action.viewImpact"));
+      expect(hero).not.toContain(translate(locale, "today.next"));
+      expect(html).toContain("view=calendar&amp;scheduleAsset=draft01");
+      expect(html).toContain("editor?id=draft01&amp;panel=publish");
+      expect(html).not.toContain('class="milo-next-row group"');
+      expect(html).not.toContain(translate(locale, "today.emptyTitle"));
+      expect(html).not.toContain("Other project");
+      expect(html).toContain(
+        '<strong class="text-foreground">1</strong>' + translate(locale, "today.scheduled"),
+      );
+      expect(html).toContain(
+        '<strong class="text-foreground">1</strong>' + translate(locale, "today.published"),
+      );
+    },
+  );
+  it("keeps live updates distinct in the remaining calendar when a failed send takes priority", () => {
+    fixture.state.content = [
+      { ...draft, id: "failed", title: "Check this failure", livePublishStatus: "failed" },
+      {
+        ...draft,
+        id: "launch",
+        title: "Publish first article",
+        scheduledPublishStatus: "pending",
+        scheduledPublishAt: "2099-12-28T08:30:00-03:00",
+      },
+      liveUpdate,
+    ];
+    const html = today();
+    expect(html.match(/class="milo-cockpit-hero".*?<\/section>/s)?.[0]).toContain(
+      "editor?id=failed",
+    );
+    const rows = html.match(/class="milo-next-row group".*?<\/a>/gs) ?? [];
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toContain(liveUpdate.title);
+    expect(rows[0]).toContain(translate("en", "flow.update"));
+    expect(rows[0]).toContain(translate("en", "pipeline.stage.live"));
+    expect(rows[1]).toContain("Publish first article");
+    expect(rows[1]).toContain(translate("en", "pipeline.stage.armed"));
+    expect(rows[1]).not.toContain(translate("en", "flow.update"));
+  });
+  it("keeps a blocked update visible as requiring attention", () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-25T10:00:00Z"));
+      fixture.state.content = [{ ...liveUpdate, scheduledPublishAt: "2026-12-28T08:00:00Z" }];
+      const hero = today().match(/class="milo-cockpit-hero".*?<\/section>/s)?.[0] ?? "";
+      expect(hero).toContain(translate("en", "today.attention"));
+      expect(hero).toContain(translate("en", "flow.update"));
+      expect(hero).not.toContain(translate("en", "flow.next"));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it("opens rescheduling for the exact version, with the time basis identified", () => {
     fixture.state.content = [
       {

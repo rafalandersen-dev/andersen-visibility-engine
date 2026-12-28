@@ -43,6 +43,46 @@ describe("Today uses Plan's execution truth", () => {
     expect(work.scheduled).toHaveLength(39);
     expect(work.published).toBe(5);
   });
+  it("counts a scheduled change once without losing the live article, even with no active opportunity", () => {
+    const update = asset({
+      scheduledPublishAt: "2099-12-28T11:00:00+05:00",
+      scheduledPublishStatus: "pending",
+      livePublishStatus: "published",
+      scheduledPublishedUpdate: { queueId: "q", versionHash: "v", identity: "i" },
+    });
+    const firstPost = asset({
+      id: "a2",
+      scheduledPublishAt: "2099-12-28T07:00:00Z",
+      scheduledPublishStatus: "pending",
+    });
+    const active = growthWork([opportunity()], [update]);
+    expect(active.rows[0].stage).toBe("live");
+    expect(active.published).toBe(1);
+    expect(active.scheduled).toEqual([update]);
+    const archived = growthWork([opportunity({ status: "archived" })], [firstPost, update]);
+    expect(archived.scheduled).toEqual([update, firstPost]);
+    expect(archived.published).toBe(1);
+  });
+  it("excludes unbound, failed, held, malformed and stale live updates from the queue", () => {
+    const live = asset({
+      livePublishStatus: "published",
+      scheduledPublishStatus: "pending",
+      scheduledPublishAt: "2099-12-28T09:00:00Z",
+      scheduledPublishedUpdate: { queueId: "q", versionHash: "v", identity: "i" },
+    });
+    const work = growthWork(
+      [],
+      [
+        { ...live, id: "unbound", scheduledPublishedUpdate: undefined },
+        { ...live, id: "failed", scheduledPublishStatus: "failed" },
+        { ...live, id: "held", scheduledPublishStatus: "review_required" },
+        { ...live, id: "broken", scheduledPublishAt: "not-a-date" },
+        { ...live, id: "stale", scheduledPublishAt: "2001-12-28T09:00:00Z" },
+      ],
+    );
+    expect(work.scheduled).toHaveLength(0);
+    expect(work.published).toBe(5);
+  });
   it("preserves armed orphans and archived work but excludes failed/overdue entries", () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date("2026-09-06T12:00:00Z"));

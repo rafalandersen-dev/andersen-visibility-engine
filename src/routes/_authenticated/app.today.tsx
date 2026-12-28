@@ -67,6 +67,7 @@ function Dashboard() {
   const focus = todayFocus(
     state.opportunities.filter((item) => item.projectId === active.id),
     content,
+    work,
   );
   const next = focus?.asset;
   const tasks = upNext(
@@ -113,10 +114,11 @@ function Dashboard() {
     project: active,
   });
   // The slot still exists if the connector is blocked. Do not promise delivery.
+  const update = focus?.stage === "live";
+  const scheduled = focus?.stage === "armed" || update;
   const focusLabel =
-    focus?.stage === "armed" &&
-    !risks.some((risk) => risk.kind === "armed" && risk.assetId === next?.id)
-      ? t("today.next")
+    scheduled && !risks.some((risk) => risk.kind === "armed" && risk.assetId === next?.id)
+      ? t(update ? "flow.next" : "today.next")
       : t("today.attention");
   const date = (value: string, options: Intl.DateTimeFormatOptions) =>
     new Intl.DateTimeFormat(locale, options).format(new Date(value));
@@ -176,11 +178,12 @@ function Dashboard() {
               <h2>{next?.title ?? focus.item?.title}</h2>
               <StageChip stage={focus.stage} />
               <dl className="mt-3 space-y-1 text-sm text-[#4c5961]">
-                {focus.stage === "armed" && next?.scheduledPublishAt && (
+                {scheduled && next?.scheduledPublishAt && (
                   <div className="flex gap-2">
                     <CalendarBlank size={18} className="shrink-0" />
                     <dt className="sr-only">{t("plan.date")}</dt>
                     <dd>
+                      {update && <span className="font-medium">{t("flow.update")} · </span>}
                       {date(next.scheduledPublishAt!, {
                         weekday: "long",
                         day: "numeric",
@@ -194,7 +197,7 @@ function Dashboard() {
                 <div className="flex flex-wrap gap-x-2">
                   <dt className="sr-only">{t("onboarding.contentLanguage")}</dt>
                   <dd>{languageName(next?.language ?? projectContentLanguage(active))}</dd>
-                  {focus.stage === "armed" && (
+                  {scheduled && (
                     <dd>
                       · {t("workspace.deviceTime")} · {timezone}
                     </dd>
@@ -207,8 +210,11 @@ function Dashboard() {
                   className="h-auto min-h-11 max-w-full whitespace-normal rounded-full px-5 py-2.5 text-center"
                 >
                   {next ? (
-                    <Link to="/app/editor" search={{ id: next.id }}>
-                      {t(nextAction(focus.stage))}
+                    <Link
+                      to="/app/editor"
+                      search={update ? { id: next.id, panel: "publish" } : { id: next.id }}
+                    >
+                      {t(update ? "flow.reviewSlot" : nextAction(focus.stage))}
                       <ArrowRight size={17} />
                     </Link>
                   ) : (
@@ -218,7 +224,7 @@ function Dashboard() {
                     </Link>
                   )}
                 </Button>
-                {focus.stage === "armed" && next && (
+                {scheduled && next && (
                   <Button
                     asChild
                     variant="ghost"
@@ -371,13 +377,16 @@ function Dashboard() {
                       {asset.title}
                     </strong>
                     <span className="mt-1 block text-xs text-muted-foreground">
+                      {asset.livePublishStatus === "published" && (
+                        <span className="font-medium">{t("flow.update")} · </span>
+                      )}
                       {languageName(asset.language ?? projectContentLanguage(active))} ·{" "}
                       {date(asset.scheduledPublishAt!, { hour: "2-digit", minute: "2-digit" })} ·{" "}
                       {timezone}
                     </span>
                   </span>
                   <span className="milo-next-status">
-                    <StageChip stage="armed" />
+                    <StageChip stage={asset.livePublishStatus === "published" ? "live" : "armed"} />
                   </span>
                   <CaretRight size={17} className="text-muted-foreground" />
                 </Link>
