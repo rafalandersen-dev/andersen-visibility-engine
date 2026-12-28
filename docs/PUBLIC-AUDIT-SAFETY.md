@@ -1,8 +1,15 @@
 # Public Audit Worker Safety Contract
 
-**Status as of 27 December 2026** — Private verification completed and staging
-disabled. The public scanner remains on hold under issue #43. See the
-[release review](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md).
+**28 December 2026 · Public scanner live and verified**
+
+Released `dfb37af316976905329981a9d174ef453b207544`. Only the two exact
+`/api/public-audit` routes on milogrowth.com and www.milogrowth.com are public.
+The production Access rule covers previews only. Preview and workers.dev URLs
+are disabled. Review this scope before adding any further routes. Turnstile
+and the origin checks remain active. Private staging is offline with its test
+bindings removed. The isolated production database has hourly cleanup enabled.
+See the [production checks](DECISION-LOG.md#public-scanner-release) and the
+[private test record](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-28.md).
 
 ## Boundary
 

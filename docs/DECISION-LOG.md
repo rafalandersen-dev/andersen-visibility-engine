@@ -1,5 +1,24 @@
 > **Current planning source — 2026-09-07:** [../product/ROADMAP.md](../product/ROADMAP.md), [../product/CURRENT_STATE.md](../product/CURRENT_STATE.md) and the [scope reconciliation](../product/PLAN_REVIEW_2026_09_07.md) supersede the historical state/priority labels below. Preserve existing implementation contracts; do not infer current runtime flags, approvals or missing features from this older snapshot.
 
+## Public scanner release
+
+**28 December 2026 · Verified in production**
+
+The Product Lead approved release of the free audit and the change to preview-only
+Access on the dedicated production Worker. Codex integrated and published the
+[reviewed app](https://github.com/rafalandersen-dev/andersen-visibility-engine/commit/dfb37af316976905329981a9d174ef453b207544) at
+`dfb37af316976905329981a9d174ef453b207544`. The [live build](https://milogrowth.com/api/app-version)
+reported `1798456666886` with source fingerprint
+`7d3d331c349bf023282a5da3e63f55b939c906e56ee2ec234f32992b4c98746f`.
+
+- [Main checks](https://github.com/rafalandersen-dev/andersen-visibility-engine/actions/runs/52283525914) passed on Bun 1.3.3 and 1.4.0 with 10,795 tests per version, type checks and production builds.
+- Following Lovable support guidance, only the root and www web bindings changed to proxy mode. The 11 other DNS records matched their original values. Both HTTPS hosts worked and www preserved the audit path when redirecting to the primary site.
+- The initial API checks reached a staff login. After narrowing Access, [both exact routes](https://github.com/rafalandersen-dev/andersen-visibility-engine/actions/runs/52283506781/attempts/2) returned HTTP 400 and bounded JSON with `invalid_request`, no redirect and `no-store` on an empty JSON object. No other routes are attached. Public Worker aliases remain disabled. Staging retains its own Access policy and is offline.
+- Two fresh Turnstile checks for the same synthetic homepage produced one generated report in 4,878 ms and a cache hit in 167 ms. The report ID, creation time, eight scores and explanations matched. The weighted score recalculated to 2/100 for the example.org placeholder. Expiry was 24 hours after storage.
+- The isolated database recorded two attempts, one report, one fetch and one AI claim. The production Gemini project showed one request. The cap remains SEK 5 per month with auto-reload off. The hourly cleanup job was active with a successful recent run. See the [private test](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-28.md) for refusal at request six.
+- Both sampled application log entries contained a result, event metadata and a 12-character client prefix. No raw address, submitted URL, page content or token appeared in the sampled application fields. This check covers the application payload only.
+- Verified the public audit form, browser-only checker, notices, signed-in workspace and billing entry. The business test checkout remained unpaid. Verification of a paid webhook, subscription and plan access awaits the first genuine order. The broader commercial launch decision is unchanged.
+
 # Decision Log — 2026‑07 Product Audit & Strategy
 
 Records what was decided, rejected, or postponed and why. **Last revised:** 2026‑07‑21. Cross‑refs: `ROADMAP.md`, `TARGET-ARCHITECTURE.md`, `PRODUCT-AUDIT-2026-07.md`, `AGENCY-BENCHMARK-SEMPIRE.md`, `ARTICLE-STUDIO-3.0.md`.
