@@ -279,3 +279,57 @@ it.each([
     expect((await ownerOperations("owner"))?.tasks).toBeNull();
   },
 );
+
+it("counts a retry marker once in website checks and exposes only its exact subset", async () => {
+  const { receipts } = taskFixture();
+  receipts.data.forEach((row, i) => {
+    row.operation =
+      i === 0 ? "generateAuditFn" : i === 4 ? "scanWebsiteCore" : "generateAuditFn.retry";
+  });
+  const out = await ownerOperations("owner");
+  expect(out?.tasks).toHaveLength(1);
+  expect(out?.tasks?.[0]).toMatchObject({
+    category: "website",
+    attempts: 6,
+    failed: 2,
+    settled: 2,
+    reserved: 2_000_000,
+    spent: 937,
+    auditRetries: { attempts: 4, settled: 1, spent: 937, reserved: 1_500_000 },
+  });
+  expect(out?.coverage).toMatchObject({ balanced: true, requests: 6 });
+  expect(JSON.stringify(out)).not.toMatch(/generateAuditFn|private_ref/);
+});
+it("keeps a marked retry with no verified amount apart from one with confirmed zero", async () => {
+  const { receipts } = taskFixture();
+  receipts.data[0].operation = "generateAuditFn.retry";
+  const task = async () =>
+    (await ownerOperations("owner"))?.tasks?.find((t) => t.category === "website");
+  expect((await task())?.auditRetries).toEqual({
+    attempts: 1,
+    settled: 0,
+    spent: null,
+    reserved: 500000,
+  });
+  receipts.data[4].operation = "generateAuditFn.retry";
+  expect((await task())?.auditRetries).toEqual({
+    attempts: 2,
+    settled: 1,
+    spent: 0,
+    reserved: 500000,
+  });
+  receipts.count++;
+  expect((await ownerOperations("owner"))?.tasks).toBeNull();
+});
+it("never guesses retries from ordinary checks, similar labels or repeated references", async () => {
+  const { receipts } = taskFixture();
+  receipts.data.forEach((row, i) => {
+    row.operation = i === 0 ? "generateAuditFn.retry-extra" : "generateAuditFn";
+  });
+  const tasks = (await ownerOperations("owner"))?.tasks;
+  expect(tasks?.map((t) => [t.category, t.attempts])).toEqual([
+    ["website", 5],
+    ["other", 1],
+  ]);
+  expect(tasks?.some((t) => t.auditRetries)).toBe(false);
+});

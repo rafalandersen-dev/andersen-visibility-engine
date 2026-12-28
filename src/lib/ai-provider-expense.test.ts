@@ -88,6 +88,27 @@ afterEach(() => {
 });
 
 describe("native provider money admission", () => {
+  it.each(["generateAuditFn", "generateAuditFn.retry"])(
+    "passes %s through the normal bounded reservation and honors a permit refusal",
+    async (operation) => {
+      mocks.rpc.mockResolvedValue({
+        data: [{ allowed: false, reason: "permit_invalid", period: "2026-09" }],
+        error: null,
+      });
+      await expect(
+        generateBudgetedText({ ...context, operation }, "Fixture", 7000),
+      ).rejects.toMatchObject({ reason: "permit_invalid" });
+      expect(mocks.rpc).toHaveBeenCalledExactlyOnceWith(
+        "reserve_ai_expense",
+        expect.objectContaining({
+          p_operation: operation,
+          p_user: context.userId,
+          p_ceiling: NATIVE_TEXT_RESERVE_MICROUSD,
+        }),
+      );
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
   it("does not reserve or dispatch when a durable runner is already cancelled", async () => {
     const controller = new AbortController();
     controller.abort();
