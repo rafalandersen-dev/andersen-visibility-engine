@@ -24,11 +24,16 @@ const h = vi.hoisted(() => ({
   search: {} as Search,
   navigate: vi.fn<(options: Nav) => void>(),
   controls: {} as Controls,
-  filter: undefined as string | undefined,
+  filter: undefined as unknown,
+  project: "p",
+  owner: "owner",
+  hydrated: true,
+  asset: undefined as Record<string, unknown> | undefined,
+  drawer: undefined as ReactNode,
   mounted: false,
   firstState: false,
   firstEffect: false,
-  lastQ: undefined as string | undefined,
+  lastInputs: undefined as unknown[] | undefined,
   effect: undefined as (() => void) | undefined,
 }));
 vi.mock("@tanstack/react-router", async (original) => ({
@@ -40,10 +45,10 @@ vi.mock("@/lib/store", () => ({
   useStore: (select: (store: unknown) => unknown) =>
     select({
       projects: [{ id: "p", name: "Synthetic" }],
-      activeProjectId: "p",
-      hydrated: true,
-      userId: "owner",
-      content: [],
+      activeProjectId: h.project,
+      hydrated: h.hydrated,
+      userId: h.owner,
+      content: h.asset ? [h.asset] : [],
       discoverySuggestions: [],
       opportunities: ["Blue & green", "Yellow", "Elsewhere"].map((title, i) => ({
         title,
@@ -55,7 +60,7 @@ vi.mock("@/lib/store", () => ({
     }),
   hasSampleData: () => false,
 }));
-vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: h.owner } }) }));
 vi.mock("@/hooks/useScheduleRefresh", () => ({ useScheduleRefresh: () => ({ stale: false }) }));
 vi.mock("@/lib/schedule.functions", () => ({ scheduleContentPublishFn: vi.fn() }));
 vi.mock("@/lib/mock-ai", () => ({}));
@@ -73,6 +78,7 @@ vi.mock("@/components/AppShell", () => ({
         child.props.onCreateContent
       ) {
         Object.assign(h.controls, child.props);
+        if (child.props.onCreateContent) h.drawer = child;
       }
       Children.forEach(child.props.children as ReactNode, visit);
     };
@@ -89,10 +95,10 @@ vi.mock("react", async (original) => {
     useState(initial?: unknown) {
       if (!h.firstState) return real.useState(initial);
       h.firstState = false;
-      if (!h.mounted) h.filter = initial as string | undefined;
+      if (!h.mounted) h.filter = initial;
       return [
         h.filter,
-        (value: string | undefined) => {
+        (value: unknown) => {
           h.filter = value;
         },
       ];
@@ -100,8 +106,8 @@ vi.mock("react", async (original) => {
     useEffect(effect: () => void, deps: unknown[]) {
       if (!h.firstEffect) return;
       h.firstEffect = false;
-      if (!h.mounted || deps[0] !== h.lastQ) h.effect = effect;
-      h.lastQ = deps[0] as string | undefined;
+      if (!h.mounted || deps.some((v, i) => v !== h.lastInputs?.[i])) h.effect = effect;
+      h.lastInputs = deps;
     },
   };
 });
@@ -109,6 +115,7 @@ function render() {
   const pass = () => {
     h.firstState = h.firstEffect = true;
     h.controls = {} as Controls;
+    h.drawer = undefined;
     renderToStaticMarkup(createElement(Route.options.component as ComponentType));
     h.mounted = true;
   };
@@ -132,7 +139,11 @@ function follow() {
 }
 beforeEach(() => {
   h.mounted = false;
-  h.lastQ = undefined;
+  h.lastInputs = undefined;
+  h.project = "p";
+  h.owner = "owner";
+  h.hydrated = true;
+  h.asset = undefined;
   h.effect = undefined;
   h.navigate.mockClear();
 });
@@ -206,6 +217,61 @@ describe("Plan search handoff", () => {
     expect(follow().query).toBe("");
     h.mounted = false;
     expect(visit(h.search).query).toBe("");
+  });
+  it.each(["owner", "project"] as const)("clears a private filter when the %s changes", (field) => {
+    visit({ view: "list" }).onQuery("Yellow");
+    expect(render().query).toBe("Yellow");
+    h[field] = "other";
+    expect(render().query).toBe("");
+    h[field] = field === "project" ? "p" : "owner";
+    expect(render().query).toBe("");
+    expect(h.navigate).not.toHaveBeenCalled();
+  });
+  it("retains a deep link during hydration but drops it on a project switch", () => {
+    h.hydrated = false;
+    visit(initial);
+    h.hydrated = true;
+    expect(render().query).toBe(q);
+    h.project = "other";
+    expect(render().query).toBe("");
+    expect(h.navigate.mock.lastCall![0]).toMatchObject({ replace: true, resetScroll: false });
+    expect(ids(follow())).toEqual(["2"]);
+    expect(h.search.q).toBeUndefined();
+  });
+  it("offers review and change date for a scheduled update, and never for a plain live page", () => {
+    h.asset = {
+      id: "asset",
+      opportunityId: "0",
+      projectId: "p",
+      title: q,
+      markdown: "Draft",
+      status: "Approved",
+      livePublishStatus: "published",
+      scheduledPublishAt: "2099-12-28T07:00:00Z",
+      scheduledPublishStatus: "pending",
+      scheduledPublishedUpdate: { queueId: "q", versionHash: "v", identity: "i" },
+    };
+    const controls = visit({ ...initial, selected: "0" });
+    expect(h.drawer).toBeDefined();
+    const update = renderToStaticMarkup(h.drawer);
+    expect(update).toMatch(/Review schedule|flow.reviewSlot/);
+    expect(update).toMatch(/Change date|today.changeDate/);
+    controls.onOpenEditor("asset");
+    expect(h.navigate.mock.lastCall![0]).toEqual({
+      to: "/app/editor",
+      search: { id: "asset", panel: "publish" },
+    });
+    controls.onChangeDate("asset");
+    expect(h.navigate.mock.lastCall![0].search).toEqual({
+      view: "calendar",
+      scheduleAsset: "asset",
+      q,
+    });
+    h.asset.scheduledPublishedUpdate = undefined;
+    render();
+    const plain = renderToStaticMarkup(h.drawer);
+    expect(plain).not.toMatch(/Review schedule|flow.reviewSlot|Change date|today.changeDate/);
+    expect(plain).toMatch(/View impact|planScreen.action.impact/);
   });
   it("typing directly on Plan never writes the filter to the URL", () => {
     visit({ view: "list" }).onQuery("Yellow");

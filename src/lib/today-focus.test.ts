@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { linkedAssetFor } from "./pipeline";
 import { todayFocus } from "./today-focus";
 import type { ContentAsset, Opportunity } from "./types";
 
@@ -61,6 +62,13 @@ describe("Today selects real next work without mutating it", () => {
     );
     expect(result).toMatchObject({ asset: { id: "first" }, stage: "armed" });
   });
+  it("flags a pending asset with an invalid time instead of announcing a schedule", () => {
+    const malformed = asset({ ...armed, scheduledPublishAt: "invalid" });
+    expect(todayFocus([opportunity()], [malformed])).toMatchObject({
+      stage: "needs_fixing",
+      asset: malformed,
+    });
+  });
   it("selects the earliest actual publication time across offset formats and keeps scheduled updates live", () => {
     const first = asset({ ...armed, scheduledPublishAt: "2099-12-28T10:00:00+04:00" });
     const later = asset({ ...armed, id: "later", scheduledPublishAt: "2099-12-28T07:00:00Z" });
@@ -69,6 +77,11 @@ describe("Today selects real next work without mutating it", () => {
       livePublishStatus: "published" as const,
       scheduledPublishedUpdate: { queueId: "q", versionHash: "v", identity: "i" },
     };
+    expect(linkedAssetFor(opportunity(), [later, first])).toBe(first);
+    expect(linkedAssetFor(opportunity(), [later, update])).toBe(update);
+    expect(
+      linkedAssetFor(opportunity(), [asset({ ...armed, scheduledPublishAt: "invalid" }), later]),
+    ).toBe(later);
     expect(todayFocus([opportunity()], [later, first])).toMatchObject({
       stage: "armed",
       asset: first,
