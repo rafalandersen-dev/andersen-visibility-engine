@@ -901,6 +901,25 @@ it.skipIf(!bin)(
           ).toBe("0");
         }
       }
+      // A committed increment at the final available slot excludes the waiter.
+      // Rolling it back leaves that slot for the waiter, without changing the
+      // account-wide bucket for the same key and period.
+      sql(readFileSync("supabase/migrations/20260708190000_oauth_rate_limits.sql", "utf8"));
+      for (const end of ["COMMIT", "ROLLBACK"] as const) {
+        const key = tag();
+        const tick = "'2026-01-01 00:00:00+00'::timestamptz";
+        sql(`INSERT INTO public.oauth_rate_limits(bucket,key,window_start,count)
+          VALUES('mcp','${key}',${tick},41),('project_mcp','${key}',${tick},119)`);
+        const increment = op(`public.bump_rate_limit('project_mcp','${key}',${tick})`);
+        expect(await race(increment, increment, undefined, end)).toEqual({
+          first: "120",
+          second: end === "COMMIT" ? "121" : "120",
+        });
+        expect(
+          sql(`SELECT count FROM public.oauth_rate_limits WHERE key='${key}' ORDER BY bucket`),
+        ).toBe(end === "COMMIT" ? "41\n121" : "41\n120");
+      }
+
       // Same psql session is required for the install receipt. Exercise a
       // complete teardown with the owner helpers while retaining legacy data.
       sql("CREATE DATABASE teardown_fixture TEMPLATE template0;");
