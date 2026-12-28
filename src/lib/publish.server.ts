@@ -258,7 +258,7 @@ async function runConnectorPublish(
   project: Project,
   userId: string,
   knownInternalPaths: string[],
-  scheduledClaim: { queueId: string; workspaceRevision: number },
+  scheduledClaim: { queueId: string; workspaceRevision: number; claimedAt?: string | null },
   actor?: { actorId: string; initiator: "interactive" | "scheduler" },
 ) {
   const { assertAssetSourcesCurrent } = await import("./source-publication.server");
@@ -302,6 +302,7 @@ export async function publishAssetServerSide(
     actor?: { actorId: string; initiator: "interactive" | "scheduler" };
     /** Both fields come from the same atomic claim. A workspace mirror cannot supply them. */
     queueId: string;
+    claimedAt?: string | null;
     approvedVersionHash: string | null;
     approvedUpdate: boolean | null;
   },
@@ -387,7 +388,7 @@ export async function publishAssetServerSide(
       project,
       userId,
       activeInternalPaths,
-      { queueId: options.queueId, workspaceRevision: row.rev },
+      { queueId: options.queueId, workspaceRevision: row.rev, claimedAt: options.claimedAt },
       options.actor,
     );
   })();
