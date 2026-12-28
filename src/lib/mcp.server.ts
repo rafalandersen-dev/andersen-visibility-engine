@@ -169,18 +169,26 @@ interface McpTool {
 const projectId = { type: "string", description: "Milo project id (from list_projects)" };
 const obj = (props: Record<string, unknown>, required: string[] = []) => ({ type: "object", properties: props, required });
 
+function validReadId(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && id === id.trim();
+}
+
 function resolveProject(ws: Workspace, args: Record<string, unknown>): Project | undefined {
-  const id = typeof args.projectId === "string" ? args.projectId : "";
-  return ws.projects.find((p) => p.id === id) ?? (ws.projects.length === 1 ? ws.projects[0] : undefined);
+  // Omission is convenient in a single-project workspace. An explicit selection
+  // must still resolve exactly once, even after a project is removed.
+  const matches = "projectId" in args ? ws.projects.filter((p) => p.id === args.projectId) : ws.projects;
+  return matches.length === 1 && validReadId(matches[0].id) ? matches[0] : undefined;
 }
 
 const TOOLS: McpTool[] = [
   {
     name: "list_projects",
     description: "List the user's Milo Growth projects (id, business, website, connector, market, language).",
-    inputSchema: obj({}),
-    run: (ws) =>
-      ws.projects.map((p) => ({
+    inputSchema: obj({ projectId }),
+    run: (ws, args) => {
+      const match = resolveProject(ws, args);
+      const projects = "projectId" in args ? (match ? [match] : []) : ws.projects;
+      return projects.map((p) => ({
         id: p.id,
         name: p.name,
         businessName: p.businessName,
@@ -189,7 +197,8 @@ const TOOLS: McpTool[] = [
         market: p.market,
         primaryLanguage: p.primaryLanguage,
         setupComplete: p.setupComplete ?? false,
-      })),
+      }));
+    },
   },
   {
     name: "get_project_brief",
@@ -272,11 +281,16 @@ const TOOLS: McpTool[] = [
   {
     name: "get_content",
     description: "Get one content asset in full: meta title/description, outline, markdown body, FAQ, internal links, and the full Milo Score breakdown if evaluated.",
-    inputSchema: obj({ contentId: { type: "string", description: "Content asset id (from list_content)" } }, ["contentId"]),
+    inputSchema: obj({ projectId, contentId: { type: "string", description: "Content asset id (from list_content)" } }, ["contentId"]),
     run: (ws, args) => {
-      const id = typeof args.contentId === "string" ? args.contentId : "";
-      const c = ws.content.find((x) => x.id === id);
-      if (!c) return { error: "Content not found. Call list_content." };
+      const matches = ws.content.filter((asset) => asset.id === args.contentId);
+      const c = matches.length === 1 ? matches[0] : undefined;
+      if (
+        !c ||
+        !resolveProject(ws, { projectId: c.projectId }) ||
+        ("projectId" in args && c.projectId !== args.projectId)
+      )
+        return { error: "Content not found. Call list_content." };
       return {
         id: c.id,
         title: c.title,
@@ -1711,6 +1725,12 @@ export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hoo
       // Same registry-view gating as the 1A writes: flag off ⇒ unknown tool.
       if (!writeEnabled) return rpcError(id, -32602, `Unknown tool: ${name}`);
       if (!toolAllowed(name, grant.scopes)) return rpcError(id, -32002, "Insufficient scope for this tool.");
+      if (name === "list_pending_actions" && (
+        msg.params?.arguments === null ||
+        typeof args !== "object" ||
+        Array.isArray(args) ||
+        ("projectId" in args && !validReadId(args.projectId))
+      )) return rpcError(id, -32010, "Invalid project selection.");
       return dispatchPendingTool(grant, id, name, args, hooks);
     }
 
@@ -1719,10 +1739,22 @@ export async function handleMcpMessage(grant: McpGrant, msg: JsonRpcMessage, hoo
     // Valid token but missing scope → JSON-RPC error, not 401. Message is
     // deliberately generic (does not reveal which scope would be needed).
     if (!toolAllowed(name, grant.scopes)) return rpcError(id, -32002, "Insufficient scope for this tool.");
+    if (
+      msg.params?.arguments === null ||
+      typeof args !== "object" ||
+      Array.isArray(args) ||
+      ("projectId" in args && !validReadId(args.projectId)) ||
+      (name === "get_content" && !validReadId(args.contentId))
+    )
+      return rpcError(id, -32602, "Invalid project or content selection.");
     try {
       const ws = await loadWorkspace(grant.userId);
       const out = tool.run(ws, args);
-      return result(id, { content: [{ type: "text", text: JSON.stringify(out, null, 2) }] });
+      const failed = out !== null && typeof out === "object" && "error" in out;
+      return result(id, {
+        content: [{ type: "text", text: JSON.stringify(out, null, 2) }],
+        ...(failed ? { isError: true } : {}),
+      });
     } catch {
       return result(id, { content: [{ type: "text", text: "Milo could not complete that request." }], isError: true });
     }

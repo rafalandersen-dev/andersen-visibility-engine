@@ -1,7 +1,7 @@
 import { AppShell } from "@/components/AppShell";
 import { ClaudeConnectorCard } from "@/components/ClaudeConnectorCard";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { useAuth } from "@/lib/auth";
@@ -13,7 +13,6 @@ import {
   type ConsentView,
 } from "@/lib/oauth.functions";
 import { Bot, Check, Lightbulb, Loader2, Lock, PenLine, ShieldCheck, X } from "lucide-react";
-import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/app/connect")({
   validateSearch: z.object({ req: z.string().optional() }),
@@ -44,65 +43,6 @@ function ConnectPage() {
   const t = useT();
   const { user } = useAuth();
   const { req } = Route.useSearch();
-  const [view, setView] = useState<ConsentView | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [busy, setBusy] = useState<"allow" | "cancel" | null>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-    if (!req) {
-      setView({ ok: false, reason: "not_found" });
-      setLoading(false);
-      return;
-    }
-    getConsentRequestFn({ data: { req } })
-      .then((v) => !cancelled && setView(v))
-      .catch(() => !cancelled && setView({ ok: false, reason: "error" }))
-      .finally(() => !cancelled && setLoading(false));
-    return () => {
-      cancelled = true;
-    };
-  }, [req]);
-
-  async function onAllow() {
-    if (!req) return;
-    setBusy("allow");
-    try {
-      const res = await approveOAuthConsentFn({ data: { req } });
-      if (res.ok && res.redirectUrl) {
-        window.location.assign(res.redirectUrl);
-        return;
-      }
-      toast.error(t("connect.error.generic"));
-      setBusy(null);
-    } catch {
-      toast.error(t("connect.error.generic"));
-      setBusy(null);
-    }
-  }
-
-  async function onCancel() {
-    if (!req) return;
-    setBusy("cancel");
-    try {
-      const res = await denyOAuthConsentFn({ data: { req } });
-      if (res.ok && res.redirectUrl) {
-        window.location.assign(res.redirectUrl);
-        return;
-      }
-      toast.message(t("connect.error.generic"));
-      setBusy(null);
-    } catch {
-      toast.error(t("connect.error.generic"));
-      setBusy(null);
-    }
-  }
-
-  // Anything beyond read scopes changes the framing of the whole request (intro, pilot note).
-  const elevated = (view?.ok ? (view.scopes ?? []) : []).some(
-    (s) => s.kind === "write" || s.kind === "propose",
-  );
-
   if (!req)
     return (
       <AppShell
@@ -119,6 +59,73 @@ function ConnectPage() {
         </div>
       </AppShell>
     );
+
+  if (!user) return null;
+  return (
+    <ConsentPage
+      key={JSON.stringify([user.id, req])}
+      expectedOwnerId={user.id}
+      email={user.email}
+      req={req}
+    />
+  );
+}
+
+function ConsentPage({
+  expectedOwnerId,
+  email,
+  req,
+}: {
+  expectedOwnerId: string;
+  email?: string;
+  req: string;
+}) {
+  const t = useT();
+  const active = useRef(false);
+  const deciding = useRef(false);
+  const [view, setView] = useState<ConsentView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState<"allow" | "cancel" | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    active.current = true;
+    getConsentRequestFn({ data: { req, expectedOwnerId } })
+      .then((v) => !cancelled && setView(v))
+      .catch(() => !cancelled && setView({ ok: false, reason: "error" }))
+      .finally(() => !cancelled && setLoading(false));
+    return () => {
+      active.current = false;
+      cancelled = true;
+    };
+  }, [req, expectedOwnerId]);
+
+  async function decide(action: "allow" | "cancel") {
+    if (!active.current || deciding.current || !view?.ok || !view.reviewVersion) return;
+    deciding.current = true;
+    setBusy(action);
+    try {
+      const data = { req, expectedOwnerId, reviewVersion: view.reviewVersion };
+      const res =
+        action === "allow"
+          ? await approveOAuthConsentFn({ data })
+          : await denyOAuthConsentFn({ data });
+      if (!active.current) return;
+      if (res.ok && res.redirectUrl) {
+        window.location.assign(res.redirectUrl);
+        return;
+      }
+      setView({ ok: false, reason: res.reason });
+    } catch {
+      if (!active.current) return;
+      setView({ ok: false, reason: "error" });
+    }
+  }
+
+  // Anything beyond read scopes changes the framing of the whole request (intro, pilot note).
+  const elevated = (view?.ok ? (view.scopes ?? []) : []).some(
+    (s) => s.kind === "write" || s.kind === "propose",
+  );
 
   return (
     <div className="min-h-screen flex items-center justify-center bg-background px-6 py-12">
@@ -150,10 +157,10 @@ function ConnectPage() {
                   </span>
                 </div>
               ) : null}
-              {user?.email ? (
+              {email ? (
                 <div>
                   <span className="text-muted-foreground">{t("connect.account")}: </span>
-                  <span className="font-mono text-foreground/90">{user.email}</span>
+                  <span className="font-mono text-foreground/90">{email}</span>
                 </div>
               ) : null}
             </div>
@@ -297,7 +304,7 @@ function ConnectPage() {
             })()}
 
             <div className="mt-7 flex flex-wrap gap-3">
-              <Button onClick={onAllow} disabled={busy !== null}>
+              <Button onClick={() => decide("allow")} disabled={busy !== null}>
                 {busy === "allow" ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
@@ -305,7 +312,7 @@ function ConnectPage() {
                 )}
                 {t("connect.allow")}
               </Button>
-              <Button variant="outline" onClick={onCancel} disabled={busy !== null}>
+              <Button variant="outline" onClick={() => decide("cancel")} disabled={busy !== null}>
                 {busy === "cancel" ? (
                   <Loader2 className="h-4 w-4 animate-spin" />
                 ) : (
@@ -331,7 +338,9 @@ function ErrorState({ reason }: { reason?: string }) {
         ? "connect.error.used"
         : reason === "invalid_client"
           ? "connect.error.client"
-          : "connect.error.notFound";
+          : reason === "error" || reason === "unavailable" || reason === "request_changed"
+            ? "connect.error.generic"
+            : "connect.error.notFound";
   return (
     <div className="text-center py-6">
       <Lock className="mx-auto h-6 w-6 text-muted-foreground" />

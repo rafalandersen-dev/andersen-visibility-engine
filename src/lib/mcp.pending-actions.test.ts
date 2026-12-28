@@ -245,6 +245,14 @@ describe("list/get — own-proposal visibility", () => {
     }
   });
 
+  it("rejects malformed project filters instead of returning every visible proposal", async () => {
+    for (const projectId of [false, 0, null, "", " ", " synergy", [], {}]) {
+      const out = await call(gA(), "list_pending_actions", { projectId });
+      expect(errOf(out)?.code).toBe(-32010);
+      expect(JSON.stringify(out)).not.toContain("synergy");
+    }
+  });
+
   it("filters by projectId/status/type and bounds limit", async () => {
     expect(payloadOf(await call(gA(), "list_pending_actions", { projectId: "synergy" })).count).toBe(2);
     expect(payloadOf(await call(gA(), "list_pending_actions", { projectId: "other" })).count).toBe(0);

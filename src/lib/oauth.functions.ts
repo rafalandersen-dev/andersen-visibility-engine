@@ -19,62 +19,70 @@ export interface ConsentView {
   ok: boolean;
   reason?: string;
   clientName?: string;
+  reviewVersion?: string;
   scopes?: { scope: string; label: string; kind: "read" | "offline" | "write" | "propose" }[];
 }
 
-const reqInput = (input: unknown) => z.object({ req: z.string() }).parse(input);
+const ownerInput = z.object({ expectedOwnerId: z.string().uuid() }).strict();
+const requestInput = ownerInput.extend({ req: z.string().uuid() });
+const decisionInput = requestInput.extend({ reviewVersion: z.string().regex(/^[0-9a-f]{64}$/) });
 
 export const getConsentRequestFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(reqInput)
-  .handler(async ({ data }): Promise<ConsentView> => {
-    const oauth = await import("./oauth.server");
-    if (!oauth.isOAuthEnabled()) return { ok: false, reason: "not_found" };
-    const request = await oauth.getAuthorizationRequest(data.req);
-    const client = request ? await oauth.getOAuthClient(String(request.client_id ?? "")) : null;
-    const c = oauth.classifyConsentRequest(request, client, Date.now());
+  .inputValidator((input: unknown) => requestInput.parse(input))
+  .handler(async ({ data, context }): Promise<ConsentView> => {
+    if (context.userId !== data.expectedOwnerId) return { ok: false, reason: "not_found" };
+    const { reviewPendingConsent } = await import("./oauth-consent.server");
+    const c = await reviewPendingConsent(data.req, context.userId);
     if (!c.ok) return { ok: false, reason: c.reason };
+    const oauth = await import("./oauth.server");
     return {
       ok: true,
-      clientName: client?.client_name ?? undefined,
+      clientName: c.clientName,
+      reviewVersion: c.reviewVersion,
       scopes: oauth.scopeConsentItems(c.normalized.scope),
     };
   });
 
 export const approveOAuthConsentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(reqInput)
-  .handler(async ({ data, context }): Promise<{ ok: boolean; redirectUrl?: string; reason?: string }> => {
-    const oauth = await import("./oauth.server");
-    if (!oauth.isOAuthEnabled()) return { ok: false, reason: "not_found" };
+  .inputValidator((input: unknown) => decisionInput.parse(input))
+  .handler(
+    async ({ data, context }): Promise<{ ok: boolean; redirectUrl?: string; reason?: string }> => {
+      if (context.userId !== data.expectedOwnerId) return { ok: false, reason: "not_found" };
+      const { reviewPendingConsent } = await import("./oauth-consent.server");
+      const c = await reviewPendingConsent(data.req, context.userId);
+      if (!c.ok) return { ok: false, reason: c.reason };
+      if (data.reviewVersion !== c.reviewVersion) return { ok: false, reason: "request_changed" };
+      const oauth = await import("./oauth.server");
 
-    // Re-validate before issuing (defence in depth; issue helper re-checks too).
-    const request = await oauth.getAuthorizationRequest(data.req);
-    const client = request ? await oauth.getOAuthClient(String(request.client_id ?? "")) : null;
-    const c = oauth.classifyConsentRequest(request, client, Date.now());
-    if (!c.ok) return { ok: false, reason: c.reason };
+      const res = await oauth.issueAuthorizationCode(data.req, context.userId, {
+        loadRequest: async () => c.request,
+        consumeRequest: oauth.consumeAuthorizationRequest,
+        insertCode: oauth.insertAuthorizationCode,
+        generateCode: () => oauth.randomToken(),
+        hash: oauth.sha256Hex,
+        nowMs: Date.now(),
+      });
+      if (!res.ok) return { ok: false, reason: res.reason };
 
-    const res = await oauth.issueAuthorizationCode(data.req, context.userId, {
-      loadRequest: oauth.getAuthorizationRequest,
-      consumeRequest: oauth.consumeAuthorizationRequest,
-      insertCode: oauth.insertAuthorizationCode,
-      generateCode: () => oauth.randomToken(),
-      hash: oauth.sha256Hex,
-      nowMs: Date.now(),
-    });
-    if (!res.ok) return { ok: false, reason: res.reason };
-
-    await oauth.insertConsent(context.userId, c.normalized.clientId, c.normalized.scope);
-    await oauth.logOAuthEvent("consent_granted", { clientId: c.normalized.clientId, userId: context.userId });
-    return { ok: true, redirectUrl: res.redirectUrl };
-  });
+      await oauth.insertConsent(context.userId, c.normalized.clientId, c.normalized.scope);
+      await oauth.logOAuthEvent("consent_granted", {
+        clientId: c.normalized.clientId,
+        userId: context.userId,
+      });
+      return { ok: true, redirectUrl: res.redirectUrl };
+    },
+  );
 
 /** One connected-app card (display-safe fields only — see ConnectedAppView). */
 export type { ConnectedAppView } from "./oauth.server";
 
 export const getConnectedAppsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .handler(async ({ context }) => {
+  .inputValidator((input: unknown) => ownerInput.parse(input))
+  .handler(async ({ context, data }) => {
+    if (context.userId !== data.expectedOwnerId) throw new Error("owner_changed");
     const oauth = await import("./oauth.server");
     // Not flag-gated (see module docstring): grants stay visible after rollback.
     return { apps: await oauth.listGrantsForUser(context.userId) };
@@ -82,8 +90,11 @@ export const getConnectedAppsFn = createServerFn({ method: "POST" })
 
 export const revokeConnectedAppFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ clientId: z.string().min(1).max(300) }).parse(input))
+  .inputValidator((input: unknown) =>
+    ownerInput.extend({ clientId: z.string().min(1).max(300) }).parse(input),
+  )
   .handler(async ({ data, context }): Promise<{ ok: true }> => {
+    if (context.userId !== data.expectedOwnerId) throw new Error("owner_changed");
     const oauth = await import("./oauth.server");
     // Scoped to the caller's own grants; a client_id the user has no grants
     // for is a safe no-op (no cross-user reach, no existence leak).
@@ -98,18 +109,30 @@ export const revokeConnectedAppFn = createServerFn({ method: "POST" })
 
 export const denyOAuthConsentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator(reqInput)
-  .handler(async ({ data, context }): Promise<{ ok: boolean; redirectUrl?: string; reason?: string }> => {
-    const oauth = await import("./oauth.server");
-    if (!oauth.isOAuthEnabled()) return { ok: false, reason: "not_found" };
+  .inputValidator((input: unknown) => decisionInput.parse(input))
+  .handler(
+    async ({ data, context }): Promise<{ ok: boolean; redirectUrl?: string; reason?: string }> => {
+      if (context.userId !== data.expectedOwnerId) return { ok: false, reason: "not_found" };
+      const { reviewPendingConsent } = await import("./oauth-consent.server");
+      const c = await reviewPendingConsent(data.req, context.userId);
+      if (!c.ok) return { ok: false, reason: c.reason };
+      if (data.reviewVersion !== c.reviewVersion) return { ok: false, reason: "request_changed" };
+      const oauth = await import("./oauth.server");
 
-    const request = await oauth.getAuthorizationRequest(data.req);
-    const client = request ? await oauth.getOAuthClient(String(request.client_id ?? "")) : null;
-    const c = oauth.classifyConsentRequest(request, client, Date.now());
-    if (!c.ok) return { ok: false, reason: c.reason };
-
-    // Consume the request so it can never be approved after a denial.
-    await oauth.consumeAuthorizationRequest(data.req);
-    await oauth.logOAuthEvent("consent_denied", { clientId: c.normalized.clientId, userId: context.userId });
-    return { ok: true, redirectUrl: oauth.buildDenyRedirect(c.normalized.redirectUri, c.normalized.state) };
-  });
+      // Consume the request so it can never be approved after a denial.
+      try {
+        await oauth.consumeAuthorizationRequest(data.req);
+      } catch (error) {
+        if (error instanceof oauth.OAuthClaimError) return { ok: false, reason: error.reason };
+        throw error;
+      }
+      await oauth.logOAuthEvent("consent_denied", {
+        clientId: c.normalized.clientId,
+        userId: context.userId,
+      });
+      return {
+        ok: true,
+        redirectUrl: oauth.buildDenyRedirect(c.normalized.redirectUri, c.normalized.state),
+      };
+    },
+  );

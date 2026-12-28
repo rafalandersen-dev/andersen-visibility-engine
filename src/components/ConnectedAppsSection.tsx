@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useAuth } from "@/lib/auth";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   AlertDialog,
@@ -12,7 +13,11 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { useT } from "@/i18n";
-import { getConnectedAppsFn, revokeConnectedAppFn, type ConnectedAppView } from "@/lib/oauth.functions";
+import {
+  getConnectedAppsFn,
+  revokeConnectedAppFn,
+  type ConnectedAppView,
+} from "@/lib/oauth.functions";
 import { scopePillTone } from "@/lib/pending-actions.ui";
 import { Loader2, Unplug } from "lucide-react";
 import { toast } from "sonner";
@@ -28,15 +33,21 @@ const STATUS_STYLES: Record<ConnectedAppView["status"], string> = {
 };
 
 export function ConnectedAppsSection() {
+  const { user } = useAuth();
+  return user ? <OwnerApps key={user.id} expectedOwnerId={user.id} /> : null;
+}
+
+function OwnerApps({ expectedOwnerId }: { expectedOwnerId: string }) {
+  const active = useRef(false);
   const t = useT();
   const [apps, setApps] = useState<ConnectedAppView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
   const [revoking, setRevoking] = useState<string | null>(null);
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     try {
-      const res = await getConnectedAppsFn();
+      const res = await getConnectedAppsFn({ data: { expectedOwnerId } });
       setApps(res.apps);
       setLoadError(false);
     } catch {
@@ -44,20 +55,25 @@ export function ConnectedAppsSection() {
     } finally {
       setLoaded(true);
     }
-  }
+  }, [expectedOwnerId]);
 
   useEffect(() => {
-    refresh();
-  }, []);
+    active.current = true;
+    void refresh();
+    return () => {
+      active.current = false;
+    };
+  }, [refresh]);
 
   async function onRevoke(clientId: string) {
     setRevoking(clientId);
     try {
-      await revokeConnectedAppFn({ data: { clientId } });
+      await revokeConnectedAppFn({ data: { clientId, expectedOwnerId } });
+      if (!active.current) return;
       await refresh();
-      toast.success(t("claude.apps.revoked"));
+      if (active.current) toast.success(t("claude.apps.revoked"));
     } catch {
-      toast.error(t("claude.apps.revokeError"));
+      if (active.current) toast.error(t("claude.apps.revokeError"));
     } finally {
       setRevoking(null);
     }
@@ -68,20 +84,28 @@ export function ConnectedAppsSection() {
 
   return (
     <div className="mt-6">
-      <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-2">{t("claude.apps.title")}</div>
+      <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-2">
+        {t("claude.apps.title")}
+      </div>
       {loadError ? (
         <p className="text-xs text-muted-foreground">{t("claude.apps.loadError")}</p>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground mb-2 max-w-2xl">{t("claude.apps.subtitle")}</p>
+          <p className="text-xs text-muted-foreground mb-2 max-w-2xl">
+            {t("claude.apps.subtitle")}
+          </p>
           <ul className="space-y-1.5">
             {apps.map((app) => (
               <li key={app.clientId} className="rounded-md border border-border px-3 py-2.5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">{app.clientName || t("claude.apps.unnamed")}</span>
-                      <span className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide ${STATUS_STYLES[app.status]}`}>
+                      <span className="text-sm font-medium">
+                        {app.clientName || t("claude.apps.unnamed")}
+                      </span>
+                      <span
+                        className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide ${STATUS_STYLES[app.status]}`}
+                      >
                         {t(`claude.apps.status.${app.status}`)}
                       </span>
                     </div>
@@ -96,17 +120,25 @@ export function ConnectedAppsSection() {
                           }
                         >
                           {s.label}
-                          {s.scope.endsWith(".propose") ? <span className="ml-1 opacity-80">· {t("claude.apps.scope.needsApproval")}</span> : null}
+                          {s.scope.endsWith(".propose") ? (
+                            <span className="ml-1 opacity-80">
+                              · {t("claude.apps.scope.needsApproval")}
+                            </span>
+                          ) : null}
                         </span>
                       ))}
                     </div>
                     <div className="mt-1.5 text-xs text-muted-foreground">
-                      {t("claude.apps.connected")} {app.grantedAt ? app.grantedAt.slice(0, 10) : "—"} · {t("claude.lastUsed")}{" "}
-                      {app.latestTokenLastUsedAt ? app.latestTokenLastUsedAt.slice(0, 10) : t("claude.never")}
+                      {t("claude.apps.connected")}{" "}
+                      {app.grantedAt ? app.grantedAt.slice(0, 10) : "—"} · {t("claude.lastUsed")}{" "}
+                      {app.latestTokenLastUsedAt
+                        ? app.latestTokenLastUsedAt.slice(0, 10)
+                        : t("claude.never")}
                       {app.status === "active" && app.latestTokenExpiresAt ? (
                         <>
                           {" "}
-                          · {t("claude.apps.expires")} {app.latestTokenExpiresAt.slice(0, 16).replace("T", " ")}
+                          · {t("claude.apps.expires")}{" "}
+                          {app.latestTokenExpiresAt.slice(0, 16).replace("T", " ")}
                         </>
                       ) : null}
                     </div>
@@ -121,18 +153,26 @@ export function ConnectedAppsSection() {
                           className="shrink-0 text-muted-foreground hover:text-destructive"
                           disabled={revoking === app.clientId}
                         >
-                          {revoking === app.clientId ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Unplug className="h-3.5 w-3.5" />}
+                          {revoking === app.clientId ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          ) : (
+                            <Unplug className="h-3.5 w-3.5" />
+                          )}
                           {t("claude.apps.revoke")}
                         </Button>
                       </AlertDialogTrigger>
                       <AlertDialogContent>
                         <AlertDialogHeader>
                           <AlertDialogTitle>{t("claude.apps.revokeTitle")}</AlertDialogTitle>
-                          <AlertDialogDescription>{t("claude.apps.revokeBody")}</AlertDialogDescription>
+                          <AlertDialogDescription>
+                            {t("claude.apps.revokeBody")}
+                          </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => onRevoke(app.clientId)}>{t("claude.apps.revoke")}</AlertDialogAction>
+                          <AlertDialogAction onClick={() => onRevoke(app.clientId)}>
+                            {t("claude.apps.revoke")}
+                          </AlertDialogAction>
                         </AlertDialogFooter>
                       </AlertDialogContent>
                     </AlertDialog>

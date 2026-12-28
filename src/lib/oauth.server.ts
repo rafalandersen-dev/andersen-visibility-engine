@@ -457,6 +457,8 @@ type SelectChain = {
 type UpdateChain = {
   eq: (k: string, v: string) => UpdateChain;
   is: (k: string, v: null) => UpdateChain;
+  gt: (k: string, v: string) => UpdateChain;
+  select: (columns: string) => PromiseLike<{ data: Row[] | null; error: unknown }>;
 } & Promise<{ error: unknown }>;
 type Table = {
   select: (c: string) => SelectChain;
@@ -542,14 +544,46 @@ export async function getAuthorizationRequest(id: string): Promise<Row | null> {
   return data ?? null;
 }
 
-/** Mark a pending request consumed (only if not already). */
-export async function consumeAuthorizationRequest(id: string): Promise<void> {
-  const db = await admin();
-  await db
-    .from("oauth_authorization_requests")
-    .update({ consumed_at: new Date().toISOString() })
-    .eq("id", id)
-    .is("consumed_at", null);
+export class OAuthClaimError extends Error {
+  constructor(readonly reason: "already_used" | "unavailable") {
+    super("oauth_claim_" + reason);
+  }
+}
+
+// A concurrent decision can win after our pre-read. Only the UPDATE returning one
+// live row authorizes the next step. An uncertain write must never mint credentials.
+async function claimLiveRow(
+  table: "oauth_authorization_requests" | "oauth_authorization_codes",
+  key: string,
+): Promise<void> {
+  try {
+    const db = await admin();
+    const now = new Date().toISOString();
+    const column = table === "oauth_authorization_requests" ? "id" : "code_hash";
+    const { data, error } = await db
+      .from(table)
+      .update({ consumed_at: now })
+      .eq(column, key)
+      .is("consumed_at", null)
+      .gt("expires_at", now)
+      .select("id");
+    if (error || !Array.isArray(data)) throw new OAuthClaimError("unavailable");
+    if (data.length === 0) throw new OAuthClaimError("already_used");
+    if (
+      data.length !== 1 ||
+      typeof data[0]?.id !== "string" ||
+      !data[0].id.trim() ||
+      (column === "id" && data[0].id.toLowerCase() !== key.toLowerCase())
+    )
+      throw new OAuthClaimError("unavailable");
+  } catch (error) {
+    if (error instanceof OAuthClaimError) throw error;
+    throw new OAuthClaimError("unavailable");
+  }
+}
+
+export function consumeAuthorizationRequest(id: string): Promise<void> {
+  return claimLiveRow("oauth_authorization_requests", id);
 }
 
 export async function insertAuthorizationCode(row: Record<string, unknown>): Promise<void> {
@@ -569,14 +603,8 @@ export async function getAuthorizationCodeByHash(codeHash: string): Promise<Row 
   return data ?? null;
 }
 
-/** Mark an authorization code consumed (only if not already). */
-export async function consumeAuthorizationCode(codeHash: string): Promise<void> {
-  const db = await admin();
-  await db
-    .from("oauth_authorization_codes")
-    .update({ consumed_at: new Date().toISOString() })
-    .eq("code_hash", codeHash)
-    .is("consumed_at", null);
+export function consumeAuthorizationCode(codeHash: string): Promise<void> {
+  return claimLiveRow("oauth_authorization_codes", codeHash);
 }
 
 export async function insertAccessToken(row: Record<string, unknown>): Promise<void> {
@@ -813,7 +841,7 @@ export function buildAuthCodeRow(
 
 export type IssueCodeResult =
   | { ok: true; redirectUrl: string }
-  | { ok: false; reason: "not_found" | "already_used" | "expired" };
+  | { ok: false; reason: "not_found" | "already_used" | "expired" | "unavailable" };
 
 /**
  * Convert an APPROVED pending request into a single-use authorization code.
@@ -838,10 +866,14 @@ export async function issueAuthorizationCode(
   if (!req) return { ok: false, reason: "not_found" };
   if (req.consumed_at) return { ok: false, reason: "already_used" };
   const expiresAt = typeof req.expires_at === "string" ? Date.parse(req.expires_at) : 0;
-  if (!expiresAt || expiresAt < deps.nowMs) return { ok: false, reason: "expired" };
+  if (!expiresAt || expiresAt <= deps.nowMs) return { ok: false, reason: "expired" };
 
   // Consume first so a race cannot mint two codes from one request.
-  await deps.consumeRequest(requestId);
+  try {
+    await deps.consumeRequest(requestId);
+  } catch (error) {
+    return { ok: false, reason: error instanceof OAuthClaimError ? error.reason : "unavailable" };
+  }
 
   const code = deps.generateCode();
   const codeHash = await deps.hash(code);
@@ -1129,7 +1161,7 @@ export async function processTokenRequest(
   if (!codeRow) return badGrant;
   if (codeRow.consumed_at) return badGrant;
   const codeExp = typeof codeRow.expires_at === "string" ? Date.parse(codeRow.expires_at) : 0;
-  if (!codeExp || codeExp < deps.nowMs) return badGrant;
+  if (!codeExp || codeExp <= deps.nowMs) return badGrant;
   if (String(codeRow.client_id ?? "") !== params.client_id) return badGrant;
   if (String(codeRow.redirect_uri ?? "") !== params.redirect_uri) return badGrant;
   // resource binding: if the request supplied one it must equal the code's
@@ -1142,7 +1174,12 @@ export async function processTokenRequest(
   if (!pkceOk) return err("invalid_grant", "PKCE verification failed.");
 
   // ---- consume (single-use) then issue ----
-  await deps.consumeCode(codeHash);
+  try {
+    await deps.consumeCode(codeHash);
+  } catch (error) {
+    if (error instanceof OAuthClaimError && error.reason === "already_used") return badGrant;
+    return err("server_error", "Could not issue a token.", 500);
+  }
 
   // Since commit 6, offline_access is kept: it drives refresh-token issuance
   // inside issuePair and appears in the response scope.
@@ -1673,7 +1710,7 @@ export function classifyConsentRequest(
   if (!requestRow) return { ok: false, reason: "not_found" };
   if (requestRow.consumed_at) return { ok: false, reason: "already_used" };
   const exp = typeof requestRow.expires_at === "string" ? Date.parse(requestRow.expires_at) : 0;
-  if (!exp || exp < nowMs) return { ok: false, reason: "expired" };
+  if (!exp || exp <= nowMs) return { ok: false, reason: "expired" };
   if (!client || client.disabled_at) return { ok: false, reason: "invalid_client" };
   return {
     ok: true,
