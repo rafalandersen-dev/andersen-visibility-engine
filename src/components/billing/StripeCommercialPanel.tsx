@@ -23,6 +23,7 @@
  * readers are not shown untranslated copy.
  */
 import { useId } from "react";
+import { reductionTaxReviewCopy } from "@/i18n/stripe-commercial";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -199,7 +200,9 @@ export function CommercialConfirmation({
           ) : null}
           {quotePhase === "failed" ? (
             <p role="alert" className="text-sm text-destructive">
-              {t(commercialReasonKey(quoteReason))}
+              {quoteReason === "reduction_tax_review"
+                ? reductionTaxReviewCopy[locale]
+                : t(commercialReasonKey(quoteReason))}
             </p>
           ) : null}
           {quotePhase === "ready" && quote ? (
@@ -494,7 +497,9 @@ export function StripeCommercialPanel({
           ) : null}
           {intent.reason ? (
             <p role="alert" className="mt-1 text-sm text-destructive">
-              {t(commercialReasonKey(intent.reason))}
+              {intent.reason === "reduction_tax_refused"
+                ? reductionTaxReviewCopy[locale]
+                : t(commercialReasonKey(intent.reason))}
             </p>
           ) : null}
           {intent.terms && intent.terms.planId ? (
@@ -508,7 +513,7 @@ export function StripeCommercialPanel({
           {/* The waiting sentence belongs to a request whose projection is
               still unverified. Repeating it after a read has confirmed the
               change would be a notice that never ends. */}
-          {intentVerified(state) ? null : (
+          {intentVerified(state) || intent.reason === "reduction_tax_refused" ? null : (
             <p className="mt-1 text-xs text-muted-foreground">
               {t("billingScreen.commercial.pendingProjection")}
             </p>

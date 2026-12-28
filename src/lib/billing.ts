@@ -6,6 +6,8 @@
  * COUNTRY — never by the public display region, app language or target market.
  */
 
+import { z } from "zod";
+
 export type PlanId = "freePreview" | "starter" | "growth" | "pro" | "agency";
 export type AddOnId = "assistedSetup" | "monthlyCare";
 export type CustomerType = "business" | "consumer";
@@ -412,8 +414,8 @@ export function getPlanLimitsFor(sub?: SubscriptionPlan): PlanLimits {
 }
 /** Non-owner project cap from the mirrored entitlement (soft UI gate). The database
  * triggers enforce the same map from the authoritative plan (20261114130000). */
-export function projectLimitFor(sub?: SubscriptionPlan): number {
-  return getPlanLimitsFor(isActivePaid(sub) ? sub : undefined).maxProjects;
+export function projectLimitFor(sub?: SubscriptionPlan, now = new Date()): number {
+  return getPlanLimitsFor(isActivePaid(sub, now) ? sub : undefined).maxProjects;
 }
 
 /** Agency white-label branding (applied to the monthly proof report). */
@@ -428,12 +430,25 @@ export function isAgencyPlan(sub?: SubscriptionPlan): boolean {
   return isActivePaid(sub) && sub?.planId === "agency";
 }
 
-/** True for a genuinely active paid/manual plan (not free preview). */
-export function isActivePaid(sub?: SubscriptionPlan): boolean {
+// Use the same offset-bearing timestamps as the capacity reader. Date.parse alone
+// can turn an impossible calendar date into a later, apparently valid grant.
+const periodEnd = z.string().datetime({ offset: true });
+export function periodEndMillis(value: unknown): number {
+  const result = periodEnd.safeParse(value);
+  return result.success ? Date.parse(result.data) : NaN;
+}
+
+/** Check the mirrored plan at the moment of use, including a tab left open over renewal. */
+export function isActivePaid(sub?: SubscriptionPlan, now = new Date()): boolean {
   if (!sub) return false;
   const active =
     sub.status === "active" || sub.status === "manualBeta" || sub.status === "manualComped";
-  return active && sub.planId !== "freePreview";
+  return (
+    active &&
+    PLAN_IDS.includes(sub.planId) &&
+    sub.planId !== "freePreview" &&
+    (sub.currentPeriodEnd === undefined || periodEndMillis(sub.currentPeriodEnd) > now.getTime())
+  );
 }
 
 /**

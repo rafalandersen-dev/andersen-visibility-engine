@@ -1821,6 +1821,84 @@ describe("B-F1 — a contradictory or unreadable proration marker holds the PREP
   );
 });
 
+describe("Reduction tax preflight against the subscription read", () => {
+  const taxed = { enabled: true, liability: { type: "self" }, disabled_reason: null };
+  const hold = { ok: false, reason: "reduction_tax_review" };
+  it.each([
+    ["automatic tax", { automatic_tax: taxed }],
+    ["tax mode missing", { automatic_tax: undefined }],
+    ["unknown tax field", { automatic_tax: { enabled: false, new_setting: null } }],
+    ["explicit manual rates", { default_tax_rates: ["txr_synthetic"] }],
+  ] as const)(
+    "holds plan and seat previews with %s before any POST or durable quote",
+    async (_label, over) => {
+      await seedOwner({ planId: "pro", seats: 3 });
+      subscriptionQueue = [
+        proWithSeatsSubscription(NOW_S, 3, over),
+        proWithSeatsSubscription(NOW_S, 3, over),
+      ];
+      expect(await prepare({ planId: "growth", seats: 0 })).toEqual(hold);
+      expect(await prepare({ planId: "pro", seats: 2, quoteId: QUOTE_B })).toEqual(hold);
+      expect(rpcNames()).not.toContain("stripe_commercial_issue_quote");
+      expect(providerPosts()).toEqual([]);
+    },
+  );
+
+  it.each([false, true])(
+    "rechecks a changed tax setting on confirmation (prepared=%s)",
+    async (prepared) => {
+      await prepareReduction();
+      if (prepared)
+        await beginDirect({
+          kind: "plan_change",
+          quote: QUOTE,
+          plan: "growth",
+          seats: 0,
+          direction: "decrease",
+          prorationDate: PERIOD_END,
+          selection: DECREASE_SELECTION,
+        });
+      calls = [];
+      rpcTrace = [];
+      subscriptionQueue = [proWithSeatsSubscription(NOW_S, 3, { automatic_tax: taxed })];
+      expect(await confirmReduction()).toEqual({ ok: false, reason: "reduction_tax_refused" });
+      expect(rpcNames()).not.toContain("stripe_commercial_consume_quote");
+      expect(rpcNames()).not.toContain("stripe_commercial_advance_operation");
+      expect(providerPosts()).toEqual([]);
+      if (prepared) {
+        expect(rpcArgs("stripe_commercial_finish_operation")[0]).toMatchObject({
+          p_expected_state: "prepared",
+          p_state: "refused",
+        });
+        expect(await operationRow()).toMatchObject({
+          state: "refused",
+          schedule_id: null,
+          reduction_dispatch_payload: null,
+          refusal_code: "reduction_tax_refused",
+        });
+      } else {
+        expect(rpcNames()).not.toContain("stripe_commercial_begin_operation");
+      }
+    },
+  );
+
+  it("does not prevent an increase or cancellation on a taxed subscription", async () => {
+    await seedOwner();
+    const active = growthSubscription(NOW_S, { automatic_tax: taxed });
+    const cancelled = { ...active, cancel_at_period_end: true, cancel_at: PERIOD_END };
+    subscriptionQueue = [active, active, cancelled];
+    routes["POST /v1/subscriptions/" + COMMERCIAL_SUBSCRIPTION] = () => json(cancelled);
+    expect(await prepare()).toMatchObject({ ok: true, direction: "increase" });
+    expect(
+      await requestSubscriptionCancellation(
+        { userId: COMMERCIAL_OWNER, operationId: OPERATION, mode: "test" },
+        deps(),
+      ),
+    ).toMatchObject({ ok: true, cancelAtPeriodEnd: true });
+    expect(postsTo("/v1/subscription_schedules")).toEqual([]);
+  });
+});
+
 describe("A2 — a stale prepared worker cannot close a dispatched operation", () => {
   it("rejects A's refusal after B dispatched, and leaves B's operation open", async () => {
     await prepareReduction();
@@ -2598,6 +2676,21 @@ describe("A6 — cancel and reverse against real SQL", () => {
   });
 
   const reduced = growthSubscription(NOW_S, { schedule: "sub_sched_1" });
+
+  it("keeps a spent schedule attached when the new reduction cannot support tax", async () => {
+    await scheduleReduction();
+    const taxed = { ...reduced, automatic_tax: { enabled: true, liability: null } };
+    subscriptionQueue = [taxed, taxed];
+    expect(await prepare({ planId: "starter", seats: 0, quoteId: QUOTE_B })).toEqual({
+      ok: false,
+      reason: "reduction_tax_review",
+    });
+    expect(await prepare({ planId: "starter", seats: 1, quoteId: QUOTE_B })).toEqual({
+      ok: false,
+      reason: "mixed_change_held",
+    });
+    expect(providerPosts()).toEqual([]);
+  });
 
   it("detaches a reduction already in force, then quotes the next change", async () => {
     await scheduleReduction();
@@ -5267,6 +5360,166 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
         await onePaidPlan();
       },
     );
+
+    it("reconciles taxed renewals, a decline, recovery and cancellation without reviving access on replay", async () => {
+      // These totals are invented fixture amounts. No tax rate, jurisdiction
+      // or amount is inferred by the app. A real paid invoice remains a live check.
+      const tax = 137;
+      const total = amount + tax;
+      const taxed = {
+        automatic_tax: { enabled: true, status: "complete" },
+        subtotal: amount,
+        total,
+        amount_due: total,
+        amount_paid: total,
+        total_taxes: [{ amount: tax, tax_behavior: "exclusive", type: "tax_rate_details" }],
+      };
+      const firstInvoice = { ...invoice, ...taxed };
+      const starting = { ...paid, automatic_tax: { enabled: true }, latest_invoice: firstInvoice };
+      await open();
+      routes[`GET /v1/invoices/${invoice.id}`] = () => json(firstInvoice);
+      liveRoutes(starting);
+      expect(await (await deliverFirstPayment(events.checkout)).json()).toEqual({
+        ok: true,
+        applied: "applied_grant",
+      });
+      await onePaidPlan();
+      const periods = [PERIOD_END, PERIOD_END + 30 * 86400, PERIOD_END + 61 * 86400];
+      const renewal = (n: number, paidAt: number | null) => {
+        const bill = livePaidInvoice(periods[n], {
+          ...taxed,
+          id: "in_cycle" + n,
+          currency,
+          billing_reason: "subscription_cycle",
+          status: paidAt === null ? "open" : "paid",
+          amount_paid: paidAt === null ? 0 : total,
+          amount_remaining: paidAt === null ? total : 0,
+          status_transitions: { paid_at: paidAt },
+        });
+        routes[`GET /v1/invoices/${bill.id}`] = () => json(bill);
+        const snapshot = {
+          ...starting,
+          status: paidAt === null ? "past_due" : "active",
+          latest_invoice: bill,
+          items: {
+            ...starting.items,
+            data: [
+              {
+                ...starting.items.data[0],
+                current_period_start: periods[n],
+                current_period_end: periods[n + 1],
+              },
+            ],
+          },
+        };
+        liveRoutes(snapshot);
+        return snapshot;
+      };
+      const sendAt = async (item: ReturnType<typeof event>, at: number) => {
+        const raw = JSON.stringify(item);
+        const response = await receiveStripeWebhook(
+          new Request("https://billing.test/api/public/webhooks/stripe", {
+            method: "POST",
+            body: raw,
+            headers: { "stripe-signature": sign(raw, at) },
+          }),
+          { env, now: at * 1000, fetch: mocks.fetch as unknown as typeof fetch },
+        );
+        const result = await response.json();
+        expect({ status: response.status, result }).toMatchObject({
+          status: 200,
+          result: { ok: true },
+        });
+        return result;
+      };
+      const settle = async (
+        item: ReturnType<typeof event>,
+        at: number,
+        status: string,
+        grants: boolean,
+      ) => {
+        expect(await sendAt(item, at)).toEqual({
+          ok: true,
+          applied: grants ? "applied_grant" : "applied_no_grant",
+        });
+        expect(await liveSubscriptionRow()).toMatchObject({ plan_id: planId, status });
+        expect(await entitlementRow()).toMatchObject({ plan_id: grants ? planId : "freePreview" });
+        const reads = calls.length;
+        expect(await sendAt(item, at + 1)).toEqual({ ok: true, duplicate: true });
+        expect(calls).toHaveLength(reads);
+      };
+
+      const first = renewal(0, periods[0]).latest_invoice;
+      const paidRenewal = event("evt_cyclePaid", "invoice.paid", "invoice", first.id, periods[0]);
+      await settle(paidRenewal, periods[0], "active", true);
+      expect(projectionArgs().at(-1)).toMatchObject({
+        p_period_end: new Date(periods[1] * 1000).toISOString(),
+        p_invoice_paid: true,
+        p_grants: true,
+      });
+      const decline = renewal(1, null).latest_invoice;
+      const failed = event(
+        "evt_cycleFail",
+        "invoice.payment_failed",
+        "invoice",
+        decline.id,
+        periods[1],
+      );
+      await settle(failed, periods[1], "past_due", false);
+      expect(projectionArgs().at(-1)).toMatchObject({ p_invoice_paid: false, p_grants: false });
+      const recoveredAt = periods[1] + 3600;
+      const recovered = renewal(1, recoveredAt);
+      expect(recovered.latest_invoice.id).toBe(decline.id);
+      const recovery = event(
+        "evt_cycleRecovered",
+        "invoice.paid",
+        "invoice",
+        decline.id,
+        recoveredAt,
+      );
+      await settle(recovery, recoveredAt, "active", true);
+      expect(projectionArgs().at(-1)).toMatchObject({
+        p_period_end: new Date(periods[2] * 1000).toISOString(),
+        p_invoice_paid: true,
+        p_grants: true,
+      });
+      expect(await sendAt(failed, recoveredAt + 2)).toEqual({ ok: true, duplicate: true });
+      expect(await entitlementRow()).toMatchObject({ plan_id: planId, status: "active" });
+
+      const canceled = {
+        ...recovered,
+        status: "canceled",
+        canceled_at: periods[2],
+        ended_at: periods[2],
+      };
+      liveRoutes(canceled);
+      await settle(
+        event(
+          "evt_cycleDeleted",
+          "customer.subscription.deleted",
+          "subscription",
+          COMMERCIAL_SUBSCRIPTION_LIVE,
+          periods[2],
+        ),
+        periods[2],
+        "canceled",
+        false,
+      );
+      expect(await sendAt(recovery, periods[2] + 2)).toEqual({ ok: true, duplicate: true });
+      // A late first delivery about the older paid invoice must reread the
+      // canceled subscription. A new event ID cannot resurrect access.
+      const delayed = event("evt_cycleDelayed", "invoice.paid", "invoice", first.id, periods[0]);
+      await settle(delayed, periods[2] + 4, "canceled", false);
+      expect(await entitlementRow()).toMatchObject({ plan_id: "freePreview" });
+      expect(await receipts()).toHaveLength(6);
+      for (const row of await receipts())
+        expect(row).toMatchObject({ status: "applied", attempts: 0 });
+      expect(providerPosts().map((c) => c.path)).toEqual([
+        "/v1/customers",
+        "/v1/checkout/sessions",
+      ]);
+      expect(sqlErrors).toEqual([]);
+    });
 
     it.each(["provider unavailable", "invoice still open"])(
       "holds a completed checkout with %s and reconciles on replay",

@@ -43,6 +43,7 @@ import {
   readSubscriptionSchedule,
   readUpdateInvoiceIdentity,
   reductionPayloadEqual,
+  reductionTaxSupported,
   refundConsumesFunds,
   refundReleasesReservation,
   resolveRefundableAllocation,
@@ -4056,6 +4057,41 @@ describe("confirming an increase: exact invoice provenance and exact applied sel
   });
 });
 
+describe("subscription tax evidence for reductions", () => {
+  const sub = proWithSeatsSubscription(NOW_S, 3);
+
+  it("accepts explicitly disabled automatic tax and empty defaults and item rates", () => {
+    expect(reductionTaxSupported(sub)).toBe(true);
+    expect(reductionTaxSupported({ ...sub, automatic_tax: { enabled: false } })).toBe(true);
+  });
+
+  it.each([
+    undefined,
+    null,
+    false,
+    {},
+    { enabled: true },
+    { enabled: "false" },
+    { enabled: false, liability: { type: "self" } },
+    { enabled: false, disabled_reason: "requires_location_inputs" },
+    { enabled: false, new_tax_field: null },
+  ])("holds unknown, malformed or active automatic tax settings %j", (automatic_tax) => {
+    expect(reductionTaxSupported({ ...sub, automatic_tax })).toBe(false);
+  });
+
+  it("requires a complete item list and empty manual rates on every item and the subscription", () => {
+    expect(reductionTaxSupported({ ...sub, items: { ...sub.items, has_more: true } })).toBe(false);
+    expect(reductionTaxSupported({ ...sub, items: { ...sub.items, data: [] } })).toBe(false);
+    for (const rates of [undefined, null, ["txr_synthetic"]]) {
+      expect(reductionTaxSupported({ ...sub, default_tax_rates: rates })).toBe(false);
+      const data = sub.items.data.map((item, index) =>
+        index === 1 ? { ...item, tax_rates: rates } : item,
+      );
+      expect(reductionTaxSupported({ ...sub, items: { ...sub.items, data } })).toBe(false);
+    }
+  });
+});
+
 describe("confirming a reduction: durable two-step dispatch and read-only recovery", () => {
   const decreaseRpc = (over: Record<string, unknown> = {}) => ({
     stripe_commercial_current_subscription: [
@@ -4086,6 +4122,20 @@ describe("confirming a reduction: durable two-step dispatch and read-only recove
       payload: JSON.parse(JSON.stringify(expectedReductionPayload())),
       ...over,
     });
+
+  it("can settle a previously dispatched reduction read-only after subscription tax changes", async () => {
+    seedCaptured();
+    rpcTable(decreaseRpc());
+    subscriptionQueue = [
+      proWithSeatsSubscription(NOW_S, 3, {
+        automatic_tax: { enabled: true, liability: { type: "self" } },
+        schedule: "sub_sched_1",
+      }),
+    ];
+    expect(await confirmDecrease()).toMatchObject({ ok: true, state: "scheduled" });
+    expect(providerPosts()).toEqual([]);
+    expect(operations.get(OPERATION)?.state).toBe("applied");
+  });
 
   it("CAPTURES the complete terms atomically BEFORE the first phases POST", async () => {
     decreaseState();
