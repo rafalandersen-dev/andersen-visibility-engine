@@ -579,6 +579,22 @@ describe("finding author surface", () => {
       "citation-findings": ok({ findings: [] }),
     };
   };
+  it("leaves identity unclear and blocks acceptance until the owner confirms the business", () => {
+    withAnswer();
+    const edit = authoringReducer(reviewedState(null), { type: "back" });
+    const render = (initialState: AuthoringState) =>
+      renderToStaticMarkup(createElement(CitationFindingAuthor, { ...props, initialState }));
+    const option = (html: string, value: string) =>
+      html.match(new RegExp('<option[^>]*value="' + value + '"[^>]*>'))?.[0];
+    const html = render(edit);
+    expect(option(html, "ambiguous")).toContain("selected");
+    expect(option(html, "accepted")).toContain("disabled");
+    const confirmed = render(
+      authoringReducer(edit, { type: "edit", patch: { entityMatch: "confirmed" } }),
+    );
+    expect(option(confirmed, "confirmed")).toContain("selected");
+    expect(option(confirmed, "accepted")).not.toContain("disabled");
+  });
   it("review stage renders the FROZEN reviewed record and the save for version 1", () => {
     withAnswer();
     const html = renderToStaticMarkup(

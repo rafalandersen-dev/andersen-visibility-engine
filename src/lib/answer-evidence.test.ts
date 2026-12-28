@@ -155,6 +155,39 @@ describe("supplied answer evidence", () => {
     expect(rows[1].analysis.mention).toBeNull();
     expect(rows[2].analysis.ownCitation).toBeNull();
   });
+  it.each([true, false])("ignores stale %s results where the capture is ineligible", (value) => {
+    const failed = row(1, { status: "failed", rawAnswer: "", failure: "Unavailable" });
+    const truncated = row(2, { status: "truncated", failure: "Cut off" });
+    const partial = row(3, { citationsComplete: false });
+    for (const sample of [failed, truncated]) sample.analysis.mention = value;
+    for (const sample of [failed, truncated, partial]) sample.analysis.ownCitation = value;
+    const [g] = evidenceCohorts([failed, truncated, partial], "2026-08-01", "2026-09-01");
+    expect(g).toMatchObject({
+      total: 3,
+      mentionSamples: 1,
+      mentions: 1,
+      citationSamples: 0,
+      ownCitations: 0,
+      eligibleAnswerIds: [],
+    });
+  });
+  it("distinguishes unknown v1 measurements from a complete measured zero", () => {
+    const unknown = row(1);
+    unknown.analysis.mention = null;
+    unknown.analysis.ownCitation = null;
+    const zero = row(2, { rawAnswer: "Someone else", citations: [] });
+    const [g] = evidenceCohorts([unknown, zero], "2026-08-01", "2026-09-01");
+    expect(g).toMatchObject({
+      total: 2,
+      mentionSamples: 1,
+      mentions: 0,
+      citationSamples: 1,
+      ownCitations: 0,
+      eligibleAnswerIds: [unknown.id, zero.id],
+    });
+    // Domain coverage still measures supplied URLs independently of saved analysis.
+    expect(g.domains[0].presentAnswerIds).toEqual([unknown.id]);
+  });
   it("never pools separate samples with unknown model versions", () => {
     const groups = evidenceCohorts(
       [

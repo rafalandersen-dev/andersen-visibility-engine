@@ -764,7 +764,7 @@ export function CitationFindingAuthor({
                       upd({ entityMatch: e.target.value as FindingDraft["entityMatch"] })
                     }
                   >
-                    {(["confirmed", "ambiguous", "not_this_business"] as const).map((v) => (
+                    {(["ambiguous", "confirmed", "not_this_business"] as const).map((v) => (
                       <option key={v} value={v}>
                         {t(`citationAuthoring.entity.${v}`)}
                       </option>
@@ -1441,7 +1441,11 @@ export function CitationFindingAuthor({
                     onChange={(e) => upd({ decision: e.target.value as Finding["decision"] })}
                   >
                     {(["needs_second_review", "accepted", "dismissed"] as const).map((v) => (
-                      <option key={v} value={v}>
+                      <option
+                        key={v}
+                        value={v}
+                        disabled={v === "accepted" && draft.entityMatch !== "confirmed"}
+                      >
                         {t(`citationReview.decision.${v}`)}
                       </option>
                     ))}

@@ -218,6 +218,15 @@ export function evidenceQuality(input: AnswerEvidence): EvidenceQuality {
   if (input.status === "truncated") return "truncated";
   return input.citationsComplete ? "eligible" : "incompleteCitations";
 }
+/** Saved booleans cannot override capture quality. Preserve unknowns and the original evidence. */
+export function evidenceMeasurements({ input, analysis }: Pick<EvidenceRow, "input" | "analysis">) {
+  const quality = evidenceQuality(input);
+  return {
+    quality,
+    mention: input.status === "complete" ? analysis.mention : null,
+    ownCitation: quality === "eligible" ? analysis.ownCitation : null,
+  };
+}
 /** One declared domain of a cohort. `presentAnswerIds` ⊆ the cohort's `eligibleAnswerIds` (its x of n). */
 export type DomainCoverage = {
   host: string;
@@ -317,16 +326,16 @@ export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string)
       domains: declaredDomains(r.prompt).map((d) => ({ ...d, presentAnswerIds: [] })),
     };
     g.total++;
-    if (r.analysis.mention !== null) {
+    const { quality, mention, ownCitation } = evidenceMeasurements(r);
+    if (mention !== null) {
       g.mentionSamples++;
-      if (r.analysis.mention) g.mentions++;
+      if (mention) g.mentions++;
     }
-    if (r.analysis.ownCitation !== null) {
+    if (ownCitation !== null) {
       g.citationSamples++;
-      if (r.analysis.ownCitation) g.ownCitations++;
+      if (ownCitation) g.ownCitations++;
     }
     g.answerIds.push(r.id);
-    const quality = evidenceQuality(r.input);
     g.quality[quality].push(r.id);
     if (quality === "eligible") {
       g.eligibleAnswerIds.push(r.id);

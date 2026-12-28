@@ -97,7 +97,7 @@ export function newFindingDraft(findingId: string, family: Finding["family"]): F
     answerId: null,
     sourceId: null,
     natives: [],
-    entityMatch: "confirmed",
+    entityMatch: "ambiguous",
     answerComplete: true,
     citationsComplete: true,
     observation: "",
@@ -549,7 +549,24 @@ export function authoringReducer(state: AuthoringState, action: AuthoringAction)
     case "edit": {
       if (!state.draft) return state;
       // A field change invalidates the reviewed payload (a new review mints a new instant); the token is untouched.
-      return { ...state, draft: { ...state.draft, ...action.patch }, reviewed: null, issues: [] };
+      const draft = { ...state.draft, ...action.patch };
+      // A human match belongs to the selected evidence and business, never to its replacement.
+      if (
+        draft.answerId !== state.draft.answerId ||
+        draft.sourceId !== state.draft.sourceId ||
+        (draft.scope !== state.draft.scope &&
+          JSON.stringify(draft.scope) !== JSON.stringify(state.draft.scope)) ||
+        (draft.natives !== state.draft.natives &&
+          JSON.stringify(draft.natives) !== JSON.stringify(state.draft.natives))
+      )
+        draft.entityMatch = "ambiguous";
+      if (
+        state.draft.entityMatch === "confirmed" &&
+        draft.entityMatch !== "confirmed" &&
+        draft.decision === "accepted"
+      )
+        draft.decision = "needs_second_review";
+      return { ...state, draft, reviewed: null, issues: [] };
     }
     case "review": {
       if (!state.draft) return state;

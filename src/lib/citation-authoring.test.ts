@@ -20,7 +20,7 @@ import {
   staleSelections,
   type AuthoringState,
 } from "./citation-authoring";
-import { findingSchema } from "./citation-finding";
+import { findingSchema, isCompetitorOnlyCitationGap } from "./citation-finding";
 
 const owner = "00000000-0000-4000-8000-000000000001";
 const ANSWER = "10000000-0000-4000-8000-000000000001";
@@ -71,6 +71,8 @@ describe("draftToFinding — exact findingSchema records for both families", () 
     ]);
     expect(out.finding.review).toEqual({ reviewer: owner, reviewedAt: now });
     expect(out.finding.decision).toBe("needs_second_review");
+    expect(out.finding.entityMatch).toBe("ambiguous");
+    expect(isCompetitorOnlyCitationGap(out.finding)).toBe(false);
     expect(out.finding.support[0]).toMatchObject({
       answerCapturedAt: capturedAt,
       sourceCapturedAt: "2026-09-10T09:30:00Z",
@@ -103,6 +105,7 @@ describe("draftToFinding — exact findingSchema records for both families", () 
     const out = draftToFinding(d, owner, now, capturedAt);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
+    expect(out.finding.entityMatch).toBe("ambiguous");
     expect(out.finding.accuracy[0]).toMatchObject({
       factKind: "price",
       status: "outdated_now",
@@ -202,8 +205,7 @@ describe("draftToFinding — exact findingSchema records for both families", () 
     const d = newFindingDraft("60000000-0000-4000-8000-000000000004", "citation_source");
     d.scope = scope;
     d.answerId = ANSWER;
-    d.observation = "x";
-    d.entityMatch = "ambiguous";
+    d.observation = "A namesake appears in a different city.";
     d.decision = "accepted";
     const out = draftToFinding(d, owner, now, capturedAt);
     expect(out.ok).toBe(false);
@@ -432,6 +434,51 @@ describe("authoring state machine (component interaction contract, no DOM)", () 
   const start = (draft = ready()) =>
     authoringReducer(initialAuthoringState(identity), { type: "startNew", draft });
 
+  it("keeps a saved confirmation and dated fact on edits, but requires fresh confirmation for new evidence", () => {
+    const d = ready();
+    d.entityMatch = "confirmed";
+    d.decision = "accepted";
+    d.accuracy = [
+      {
+        ...emptyAccuracy(),
+        claimSpan: "price",
+        fact: { factRowId: FACT_ROW, factId: FACT, factVersion: 2, factKind: "price" },
+      },
+    ];
+    const built = draftToFinding(d, owner, now, capturedAt);
+    if (!built.ok) throw new Error(built.issues.join());
+    const draft = draftFromRecord(built.finding, scope, { id: HEAD_V1, version: 1 });
+    const state = authoringReducer(initialAuthoringState(identity), { type: "startEdit", draft });
+    const edited = authoringReducer(state, { type: "edit", patch: { observation: "Updated." } });
+    expect(edited.draft).toMatchObject({
+      entityMatch: "confirmed",
+      decision: "accepted",
+      accuracy: d.accuracy,
+    });
+    for (const patch of [
+      { answerId: null },
+      { sourceId: SOURCE },
+      { scope: { ...scope, panelVersion: 3 } },
+      { natives: [{ id: RECORD, binding: null }] },
+    ]) {
+      const changed = authoringReducer(edited, { type: "edit", patch });
+      expect(changed.draft).toMatchObject({
+        entityMatch: "ambiguous",
+        decision: "needs_second_review",
+        accuracy: d.accuracy,
+        expectedHeadId: HEAD_V1,
+      });
+    }
+    const mismatch = authoringReducer(edited, {
+      type: "edit",
+      patch: { entityMatch: "not_this_business" },
+    });
+    expect(mismatch.draft).toMatchObject({
+      entityMatch: "not_this_business",
+      decision: "needs_second_review",
+    });
+    expect(built.finding.entityMatch).toBe("confirmed");
+  });
   it("freezes the reviewed payload: lost response + retry, busy/error re-renders and back/review resend the byte-identical record", () => {
     let s = reviewAt(start(), "2026-09-26T10:00:00.000Z");
     expect(s.stage).toBe("review");
