@@ -8,6 +8,7 @@ import {
   lockedScopes,
   panelCoverageEntries,
   panelHeads,
+  resolvePanelQuestions,
   questionIdFor,
   questionIdPrefix,
   stockholmLocalInstant,
@@ -181,7 +182,7 @@ describe("buildPanelDraft — exact P2 draft document", () => {
     expect("schedule" in out.draft).toBe(false);
     expect(out.draft.questions[0].id).toBe("AC-B01");
   });
-  it("reports schema issues instead of inventing values (unknown prompt keys are dropped, empty surface refused)", () => {
+  it("reports an unresolved prompt and an empty surface together", () => {
     const out = buildPanelDraft(
       form({ questionKeys: ["not:1"], surface: { ...form().surface, service: "" } }),
       PANEL,
@@ -192,6 +193,91 @@ describe("buildPanelDraft — exact P2 draft document", () => {
     if (out.ok) return;
     expect(out.issues.some((i) => i.startsWith("questions"))).toBe(true);
     expect(out.issues.some((i) => i.startsWith("surface.service"))).toBe(true);
+  });
+});
+
+describe("panel question revision binding", () => {
+  const fifth = { ...prompts[4], id: "abcdef12-0000-4000-8000-0000000000de", revision: 3 };
+  const library = prompts.map((p, index) => (index === 4 ? fifth : p));
+  const keys = library.map((p) => `${p.id}:${p.revision}`);
+  const select = (value: string) =>
+    form({ questionKeys: keys.map((k, i) => (i === 4 ? value : k)) });
+
+  it("keeps all ten positions when the library or stored UUID uses another case", () => {
+    const mixed = select(keys[4].toUpperCase());
+    const built = buildPanelDraft(mixed, PANEL, 0, library);
+    if (!built.ok) throw Error(built.issues.join(", "));
+    expect(built.draft.questions.map((q) => q.text)).toEqual(library.map((p) => p.text));
+    expect(built.draft.questions[4]).toMatchObject({
+      id: "AC-D05",
+      promptId: fifth.id,
+      promptRevision: 3,
+    });
+    const upper = library.map((p) => ({ ...p, id: p.id.toUpperCase() }));
+    const revised = buildPanelDraft(form({ questionKeys: keys }), PANEL, 1, upper);
+    if (!revised.ok) throw Error(revised.issues.join(", "));
+    expect(formFromPanel(revised.draft).questionKeys).toEqual(keys);
+    expect(revised.draft.questions[4].promptId).toBe(fifth.id.toUpperCase());
+    expect(mixed.questionKeys[4]).toBe(keys[4].toUpperCase());
+  });
+
+  it.each(["2", "03", "3.0", "3e0", "3 ", "3:more", "0", "1001"])(
+    "refuses revision %s without dropping a single binding",
+    (revision) => {
+      const selection = select(`${fifth.id}:${revision}`);
+      const result = buildPanelDraft(selection, PANEL, 0, library);
+      expect(result).toEqual({ ok: false, issues: ["questions.4: unavailable"] });
+      const choices = resolvePanelQuestions(selection, library);
+      expect(choices.valid).toBe(false);
+      expect(choices.rows).toHaveLength(10);
+      expect(choices.rows[4].issue).toBe("unavailable");
+    },
+  );
+
+  it("refuses absent, malformed or ambiguous library entries instead of substituting a revision", () => {
+    const selection = form({ questionKeys: keys });
+    const absent = library.filter((p) => p !== fifth);
+    for (const choices of [
+      absent,
+      [...absent, { ...fifth, revision: "3" as unknown as number }],
+      [...library, { ...fifth, id: fifth.id.toUpperCase(), text: "Unexpected second row" }],
+    ]) {
+      const resolved = resolvePanelQuestions(selection, choices);
+      expect(resolved.options).toHaveLength(9);
+      expect(resolved.valid).toBe(false);
+      expect(buildPanelDraft(selection, PANEL, 0, choices)).toEqual({
+        ok: false,
+        issues: ["questions.4: unavailable"],
+      });
+    }
+    expect(resolvePanelQuestions(selection, library).valid).toBe(true);
+  });
+
+  it("refuses a second spelling of a selected binding and a copied discovery question", () => {
+    const duplicate = keys.map((key, i) => (i === 8 ? keys[4].toUpperCase() : key));
+    for (const kind of ["discovery", "brand"] as const) {
+      expect(buildPanelDraft(form({ kind, questionKeys: duplicate }), PANEL, 0, library)).toEqual({
+        ok: false,
+        issues: ["questions.8: duplicate"],
+      });
+    }
+    const copied = library.map((p, i) => (i === 8 ? { ...p, text: fifth.text } : p));
+    expect(buildPanelDraft(form({ questionKeys: keys }), PANEL, 0, copied)).toEqual({
+      ok: false,
+      issues: ["questions.8: duplicate"],
+    });
+  });
+
+  it("ignores an intentional blank, keeps short brand drafts and binds two exact revisions independently", () => {
+    const second = { ...fifth, revision: 2, text: "Other saved version" };
+    const choice = form({ kind: "brand", questionKeys: [keys[4], "", fifth.id + ":2"] });
+    const result = buildPanelDraft(choice, PANEL, 0, [...library, second]);
+    if (!result.ok) throw Error(result.issues.join(", "));
+    expect(result.draft.questions.map((q) => q.promptRevision)).toEqual([3, 2]);
+    expect(result.draft.rounds).toBe(0);
+    expect(buildPanelDraft(form({ kind: "brand", questionKeys: [""] }), PANEL, 0, library).ok).toBe(
+      false,
+    );
   });
 });
 
@@ -232,14 +318,12 @@ describe("lock readiness and stored heads", () => {
     if (!past.ok) throw new Error("fixture");
     expect(lockIssues(past.draft, now)).toContain("scheduleProspective");
     expect(lockIssues(locked(), now)).toContain("notDraft");
-    const dup = buildPanelDraft(
-      form({ questionKeys: Array(10).fill(`${prompts[0].id}:1`) }),
-      PANEL,
-      0,
-      prompts,
-    );
-    if (!dup.ok) throw new Error("fixture");
-    expect(lockIssues(dup.draft, now)).toContain("distinctQuestions");
+    // A legacy stored draft can still have duplicate bindings, even though new saves reject them.
+    const duplicate = {
+      ...ready.draft,
+      questions: ready.draft.questions.map((q) => ({ ...q, promptId: prompts[0].id })),
+    };
+    expect(lockIssues(duplicate, now)).toContain("distinctQuestions");
   });
   it("heads, current version and lockable scopes come from the stored versions only", () => {
     const d1 = buildPanelDraft(form(), PANEL, 0, prompts);

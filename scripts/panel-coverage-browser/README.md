@@ -34,6 +34,12 @@ Open `http://127.0.0.1:8769/?locale=en&variant=ready`, adding `&check=1` for the
 
 Project q has one discovery version with seven observed slots. Project r starts with a fresh discovery draft and no locked version.
 
+## Draft question check (`?binding=1`)
+
+Open `http://127.0.0.1:8769/?binding=1&locale=en` to run a separate read-only check in any of the four locales. It edits project p’s ten-question draft and temporarily supplies a newer fifth revision to the in-memory prompt reader. It checks that the original stays selected with a warning and saving is disabled. Returning the same revision with an uppercase UUID restores the selection. Choosing a duplicate disables saving again until the fifth row is corrected.
+
+The script restores the fixture, checks the historical counts, cancels the edit and reports PASS or FAIL with the call log. It never submits the draft or runs the synthetic approval. The existing `check=1` flow is unchanged when `binding` is absent.
+
 ## Scripted check (`check=1`)
 
 **`ready`** asserts:

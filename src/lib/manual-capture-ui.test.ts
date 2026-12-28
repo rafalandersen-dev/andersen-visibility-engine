@@ -552,6 +552,74 @@ describe("capture time", () => {
   });
 });
 
+describe("collection window before saving", () => {
+  const assess = (p: PanelProtocol, round: number, over: Partial<ManualCaptureForm>) => {
+    const nowMs = Date.parse("2027-01-15T00:00:00Z");
+    const [version] = choicesFor([p], { nowMs });
+    const slot = version.slots.find((s) => s.questionId === "NO-D01" && s.round === round)!;
+    const out = buildManualCapture({ version, slot, form: form(over), answerCount: 2, nowMs });
+    if (!out.ok) throw Error(out.issues.join(","));
+    expect(out.frozen).not.toHaveProperty("outsideWeek");
+    expect(out.frozen).not.toHaveProperty("timing");
+    expect(Object.isFrozen(out.frozen)).toBe(true);
+    return out.outsideWeek;
+  };
+
+  it("uses the observation time even when entered months later", () => {
+    expect(assess(panel(1), 2, {})).toBe(false);
+    expect(assess(panel(1), 2, { capturedDate: "2026-09-21", capturedTime: "09:59:59" })).toBe(
+      false,
+    );
+    expect(assess(panel(1), 2, { capturedDate: "2026-09-21", capturedTime: "10:00:00" })).toBe(
+      true,
+    );
+    expect(
+      assess(panel(1), 2, {
+        capturedDate: "2026-09-21",
+        capturedTime: "04:00:00",
+        utcOffset: "-04:00",
+      }),
+    ).toBe(true);
+  });
+
+  it.each(["failed", "truncated"] as const)(
+    "warns without suppressing a late %s attempt",
+    (status) => {
+      expect(
+        assess(panel(1), 2, {
+          status,
+          failure: "Synthetic timeout",
+          rawAnswer: "",
+          capturedDate: "2026-09-22",
+        }),
+      ).toBe(true);
+    },
+  );
+  it.each([
+    ["2026-03-02", "2026-03-30", "+02:00", "+01:00"],
+    ["2026-10-01", "2026-10-29", "+01:00", "+02:00"],
+  ])(
+    "closes round four at the same local hour across daylight saving from %s",
+    (start, end, utcOffset, initialOffset) => {
+      const original = panel(1);
+      const first = Date.parse(start + "T10:00:00" + initialOffset);
+      const schedule = {
+        ...original.schedule!,
+        slots: original.schedule!.slots.map((slot) => ({
+          ...slot,
+          intendedAt: new Date(first + 7 * 86400000 * (slot.round - 1)).toISOString(),
+        })),
+      };
+      const p = panel(1, {
+        schedule,
+        approval: { approvedBy: OWNER, approvedAt: "2026-01-01T00:00:00Z" },
+      });
+      expect(assess(p, 4, { capturedDate: end, capturedTime: "09:59:59", utcOffset })).toBe(false);
+      expect(assess(p, 4, { capturedDate: end, capturedTime: "10:00:00", utcOffset })).toBe(true);
+    },
+  );
+});
+
 describe("building and freezing the payload", () => {
   const v = () => choicesFor([panel(1)])[0];
   const slot = () => v().slots.find((s) => s.questionId === "NO-D01" && s.round === 2)!;
@@ -749,7 +817,7 @@ describe("what responses prove (sticky uncertainty)", () => {
   it("classifies what leaving would lose", () => {
     expect(leaveKind({ phase: "editing" }, false)).toBe("none");
     expect(leaveKind({ phase: "editing" }, true)).toBe("unsent");
-    expect(leaveKind({ phase: "review", frozen }, true)).toBe("unsent");
+    expect(leaveKind({ phase: "review", frozen, timing: "inWindow" }, true)).toBe("unsent");
     expect(leaveKind(sending("first"), true)).toBe("sending");
     expect(leaveKind({ phase: "unconfirmed", frozen, note: "sent" }, true)).toBe("unconfirmed");
     expect(leaveKind({ phase: "confirmed", frozen, id: ID, via: "match" }, true)).toBe("none");

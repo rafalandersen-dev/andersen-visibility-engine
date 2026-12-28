@@ -399,6 +399,9 @@ async function runCheck() {
     );
   /** Exact importManualCaptureFn calls each case must make (written out here, not derived). */
   const EXPECTED_WRITES = {
+    "Switching version preserves or discards one observation": 0,
+    "Switching question preserves or discards one observation": 0,
+    "Switching round preserves or discards one observation": 0,
     "eligible rounds: occupied, deleted and future rounds are unavailable for a new original": 0,
     "incomplete occupancy, a deleted prompt or a failed read never offer a free round": 0,
     "Back and Continue keep every value; optional context is labelled, closed and unknown": 0,
@@ -406,6 +409,7 @@ async function runCheck() {
     "while open, the background (AppShell picker, navigation) is hidden and inert": 0,
     "router Back, programmatic navigation and search changes are blocked; Stay keeps the page": 0,
     "local refusal is 'not sent' with zero calls": 0,
+    "a capture at the next round requires a fresh acknowledgement on every review": 0,
     "a stored save confirms with the question, round, time and the saved record; a double click sends once": 1,
     "a resolved deviation reads as a plain label, not a code": 1,
     "a read failure or a new occupant between Review and the first Save blocks it and keeps the entry": 0,
@@ -695,6 +699,75 @@ async function runCheck() {
           `${el.tagName}:${el.textContent.trim().slice(0, 24)}:${Math.round(r.width)}x${Math.round(r.height)}`,
       );
 
+  for (const field of ["version", "question", "round"]) {
+    await step("Switching " + field + " preserves or discards one observation", async () => {
+      await fresh();
+      const second = "d0d0d0d0-0000-4000-8000-0000000000d2";
+      fixture.db.panels.push({ ...structuredClone(panel), panelId: second });
+      fixture.db.reports.push({
+        ...fixture.db.reports[0],
+        panelId: second,
+        observed: 0,
+        erased: 0,
+        recorded: 0,
+        neverObserved: 40,
+      });
+      await refetch("citation-protocol", "success");
+      await refetch("citation-coverage", "success");
+      await open();
+      const item = (k) => labelled(t("manualCapture." + k));
+      const choices = [...item("version").options].filter((o) => o.value);
+      eq(choices.length, 2, "two panels");
+      assert(choices[0].textContent !== choices[1].textContent, "different labels");
+      await choose(1);
+      await next();
+      setValue(item("status"), "complete");
+      setValue(item("rawAnswer"), "Answer only for the first observation");
+      setValue(item("citations"), "https://example.org/study-old");
+      await tick();
+      await back();
+      const first = item(field).value;
+      const target = field === "version" ? choices[1].value : field === "question" ? "NO-D03" : "2";
+      const move = async () => {
+        item(field).focus();
+        setValue(item(field), target);
+        await waitFor(
+          () => leaveDialog()?.dataset.manualCaptureLeave === "unsent",
+          "ask to discard on " + field,
+        );
+      };
+      await move();
+      await stay();
+      eq(item(field).value, first, "old pick intact");
+      await next();
+      eq(item("rawAnswer").value, "Answer only for the first observation", "old answer intact");
+      eq(item("citations").value, "https://example.org/study-old", "sources intact");
+      await back();
+      await move();
+      pointerClick(button(leaveDialog(), t("manualCapture.leave.discard")));
+      await waitFor(
+        () => !leaveDialog() && item(field)?.value === target,
+        "destination after discard",
+      );
+      await animationsDone();
+      assert(dialog()?.contains(document.activeElement), "focus returns to form");
+      if (field === "version") {
+        setValue(item("question"), "NO-D01");
+        await waitFor(() => item("round"), "round in new panel");
+      }
+      if (field !== "round") setValue(item("round"), "1");
+      await waitFor(() => dialog().querySelector("[data-approved-question]"), "new question");
+      const box = dialog().querySelector("[data-approved-question] input[type=checkbox]");
+      assert(!box.checked, "fresh affirmation required");
+      box.click();
+      await tick();
+      await next();
+      eq(item("rawAnswer").value, "", "empty answer");
+      eq(item("citations").value, "", "empty sources");
+      eq(imports().length, 0, "no write");
+    });
+  }
+
   await step(
     "eligible rounds: occupied, deleted and future rounds are unavailable for a new original",
     async () => {
@@ -917,6 +990,52 @@ async function runCheck() {
     eq(stepNo(), 1, "stays on step 1");
     eq(imports().length, 0, "no call");
   });
+
+  await step(
+    "a capture at the next round requires a fresh acknowledgement on every review",
+    async () => {
+      await fresh();
+      await open();
+      await fill(1);
+      const warning = () => dialog().querySelector("[data-capture-overrun]");
+      const acknowledgement = () =>
+        dialog().querySelector('input[type="checkbox"][data-accept-overrun]');
+      const save = () => button(dialog(), t("manualCapture.save"));
+      const edit = async () => {
+        button(dialog(), t("manualCapture.edit")).click();
+        await waitFor(() => stepNo() === 3, "back to the capture time");
+        assert(!warning() && !acknowledgement(), "overrun controls appear only on review");
+      };
+      const requireAcknowledgement = async () => {
+        await review();
+        assert(warning()?.textContent.trim(), "late capture warning on review");
+        assert(acknowledgement()?.checked === false, "fresh acknowledgement required");
+        assert(save()?.disabled === true, "Save blocked until acknowledged");
+      };
+      await review();
+      assert(!warning() && !acknowledgement(), "no overrun for a capture within round 1");
+      assert(save()?.disabled === false, "ordinary Save available within the window");
+      await edit();
+      // Keep round 1 selected. Its exclusive end is the next scheduled instant, even across DST.
+      // fill(1) set the UTC offset to +00:00.
+      const boundary = new Date(slotAt(0, 2)).toISOString();
+      setValue(dialog().querySelector('input[type="date"]'), boundary.slice(0, 10));
+      setValue(dialog().querySelector('input[type="time"]'), boundary.slice(11, 19));
+      await tick();
+      assert(!warning() && !acknowledgement(), "no warning while editing a late capture");
+      await requireAcknowledgement();
+      for (const checked of [true, false, true]) {
+        acknowledgement().click();
+        await waitFor(
+          () => acknowledgement()?.checked === checked && save()?.disabled === !checked,
+          "Save follows the acknowledgement",
+        );
+      }
+      await edit();
+      await requireAcknowledgement();
+      eq(imports().length, 0, "review and acknowledgement never send an observation");
+    },
+  );
 
   await step(
     "a stored save confirms with the question, round, time and the saved record; a double click sends once",

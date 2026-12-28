@@ -7,7 +7,9 @@
 //
 //   index.html?locale=en|pl|sv|da&variant=ready|loading|empty|error[&check=1]
 //
-// Without check=1 the page stays interactive. With check=1 a scripted check uses the real controls (including
+//   index.html?binding=1[&locale=en|pl|sv|da] for a read-only draft edit
+//
+// Without either option the page stays interactive. With check=1 a scripted check uses the real controls (including
 // one synthetic lock to prove the coverage refresh) and writes a JSON report to #results and
 // window.__panelCoverageReport.
 import React, { useState } from "react";
@@ -22,15 +24,17 @@ const params = new URLSearchParams(location.search);
 const locale = ["en", "pl", "sv", "da"].includes(params.get("locale"))
   ? params.get("locale")
   : "en";
-const variant = ["ready", "loading", "empty", "error"].includes(params.get("variant"))
-  ? params.get("variant")
-  : "ready";
+const binding = params.get("binding") === "1";
+const variant =
+  !binding && ["ready", "loading", "empty", "error"].includes(params.get("variant"))
+    ? params.get("variant")
+    : "ready";
 const check = params.get("check") === "1";
 fixture.locale = locale;
 fixture.variant = variant;
 document.documentElement.lang = locale;
 try {
-  localStorage.removeItem("milo.uiLocale");
+  if (!binding) localStorage.removeItem("milo.uiLocale");
 } catch {
   // Storage may be unavailable; the synthetic project language then decides.
 }
@@ -265,12 +269,12 @@ createRoot(document.getElementById("root")).render(
     <App />
   </QueryClientProvider>,
 );
-if (check) void runCheck();
+if (check || binding) void runCheck();
 
 // ---- scripted check ----------------------------------------------------------------------------------------
 async function runCheck() {
   const report = {
-    fixture: "panel-coverage",
+    fixture: binding ? "panel-prompt-binding" : "panel-coverage",
     locale,
     variant,
     viewport: { width: innerWidth, height: innerHeight },
@@ -283,6 +287,10 @@ async function runCheck() {
     report.calls = fixture.calls;
     window.__panelCoverageReport = report;
     out.textContent = JSON.stringify(report, null, 2);
+    if (binding && report.completed) {
+      out.prepend(report.passed ? "PASS\n" : "FAIL\n");
+      out.scrollIntoView({ block: "start" });
+    }
   };
   const tick = () => new Promise((r) => setTimeout(r, 30));
   async function waitFor(fn, what, ms = 5000) {
@@ -339,7 +347,92 @@ async function runCheck() {
   const buttonIn = (scope, text) =>
     [...scope.querySelectorAll("button")].find((b) => b.textContent.trim() === text);
 
-  if (variant === "loading") {
+  if (binding) {
+    await step(
+      "Draft retains ten exact revisions through stale and duplicate selections",
+      async () => {
+        const original = fixture.datasets.p;
+        const expected = prompts.map((p) => p.id + ":" + p.revision);
+        const save = () => document.querySelector("button[data-panel-save]");
+        const fifth = () => document.querySelector('select[data-panel-prompt="5"]');
+        const issue = () => fifth()?.closest("li")?.querySelector("[data-panel-binding-issue]");
+        const verifyRows = (keys, stage) => {
+          eq(
+            [...document.querySelectorAll("select[data-panel-prompt]")].map((s) => s.value),
+            keys,
+            stage,
+          );
+          eq(shown(D + ":1"), EXPECT[D + ":1"], "first history unchanged");
+          eq(shown(D + ":2"), EXPECT[D + ":2"], "second history unchanged");
+          const w = document.documentElement.scrollWidth;
+          if (w > innerWidth + 1) report.overflow.push({ step: stage, scrollWidth: w, innerWidth });
+        };
+        const blocked = async (reason) => {
+          await waitFor(
+            () => issue()?.dataset.panelBindingIssue === reason && save()?.disabled,
+            reason,
+          );
+          eq(fifth().getAttribute("aria-invalid"), "true", "invalid revision is announced");
+          eq(fifth().getAttribute("aria-describedby"), issue().id, "row explains its own problem");
+          assert(issue().textContent.trim(), "missing revision guidance");
+        };
+        const ready = () =>
+          save() && !save().disabled && !document.querySelector("[data-panel-binding-issue]");
+        const changeFifth = (value) => {
+          const input = fifth();
+          assert(input && !input.disabled, "fifth selection disabled");
+          input.value = value;
+          input.dispatchEvent(new Event("change", { bubbles: true }));
+        };
+        const refresh = () =>
+          client.invalidateQueries({ queryKey: ["answer-evidence", OWNER, "p"], exact: true });
+        await waitFor(
+          () => versions().length === 3 && buttonIn(document, t("citationAuthoring.panels.edit")),
+          "draft and coverage",
+        );
+        buttonIn(document, t("citationAuthoring.panels.edit")).click();
+        await waitFor(ready, "editable ten-question draft");
+        verifyRows(expected, "initial draft");
+        try {
+          // Replace only the in-memory library response. A newer revision cannot fill the old row.
+          fixture.datasets.p = {
+            ...original,
+            prompts: prompts.map((p, i) => (i === 4 ? { ...p, revision: 2 } : p)),
+          };
+          await refresh();
+          await blocked("unavailable");
+          assert(
+            fifth().selectedOptions[0]?.disabled,
+            "unavailable revision must remain the selected option",
+          );
+          verifyRows(expected, "missing revision");
+          fixture.datasets.p = {
+            ...original,
+            prompts: prompts.map((p, i) => (i === 4 ? { ...p, id: p.id.toUpperCase() } : p)),
+          };
+          await refresh();
+          await waitFor(ready, "same revision under uppercase UUID");
+          verifyRows(expected, "uppercase recovery");
+          changeFifth(expected[0]);
+          await blocked("duplicate");
+          verifyRows(
+            expected.map((key, i) => (i === 4 ? expected[0] : key)),
+            "duplicate revision",
+          );
+          changeFifth(expected[4]);
+          await waitFor(ready, "restored selection");
+          verifyRows(expected, "corrected selection");
+        } finally {
+          fixture.datasets.p = original;
+          await refresh();
+        }
+        await waitFor(ready, "original library");
+        buttonIn(save().closest("form"), t("citationAuthoring.common.cancel")).click();
+        await waitFor(() => !save(), "editor closed");
+        eq(writes(), [], "draft edit produced no writes");
+      },
+    );
+  } else if (variant === "loading") {
     await step("loading shows a status and no numbers; authoring still loads", async () => {
       await waitFor(() => area()?.dataset.panelCoverage === "loading", "coverage loading");
       await waitFor(

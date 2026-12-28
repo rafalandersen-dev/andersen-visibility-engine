@@ -1,7 +1,12 @@
 import { z } from "zod";
 import type { AnswerEvidence } from "./answer-evidence";
 import { evidenceUrl } from "./answer-evidence";
-import { discoveryScheduleValid, supportedInstantMs, type PanelProtocol } from "./citation-panel";
+import {
+  discoveryScheduleDeviations,
+  discoveryScheduleValid,
+  supportedInstantMs,
+  type PanelProtocol,
+} from "./citation-panel";
 import {
   canonicalUuid,
   parseManualCaptureInput,
@@ -475,7 +480,9 @@ export function buildManualCapture(input: {
   form: ManualCaptureForm;
   answerCount: number;
   nowMs: number;
-}): { ok: true; frozen: Readonly<AnswerEvidence> } | { ok: false; issues: ManualCaptureIssue[] } {
+}):
+  | { ok: true; frozen: Readonly<AnswerEvidence>; outsideWeek: boolean }
+  | { ok: false; issues: ManualCaptureIssue[] } {
   const { version, slot, form } = input;
   const issues: ManualCaptureIssue[] = [];
   if (slot.state !== "available") issues.push(slotIssue(slot.state));
@@ -594,7 +601,13 @@ export function buildManualCapture(input: {
     },
   };
   try {
-    return { ok: true, frozen: deepFreeze(parseManualCaptureInput(payload).input) };
+    const parsed = parseManualCaptureInput(payload);
+    // Compare the reported instant, never the day the owner entered it. Use the same
+    // Stockholm weekly boundaries as the saved evidence, including the final round.
+    const outsideWeek = discoveryScheduleDeviations(version.panel, parsed.captureContext).includes(
+      "capture_window_overrun",
+    );
+    return { ok: true, frozen: deepFreeze(parsed.input), outsideWeek };
   } catch (error) {
     // Name the field the stored schema refused, so the owner is sent to it; anything else stays generic.
     const mapped =
@@ -698,7 +711,11 @@ export function sameStoredInput(stored: unknown, frozen: unknown): boolean {
  * match; confirmed never goes back. Only local validation (before a call) can mean "not sent". */
 export type Submission =
   | { phase: "editing" }
-  | { phase: "review"; frozen: Readonly<AnswerEvidence> }
+  | {
+      phase: "review";
+      frozen: Readonly<AnswerEvidence>;
+      timing: "inWindow" | "late" | "acknowledged";
+    }
   | {
       phase: "sending";
       frozen: Readonly<AnswerEvidence>;

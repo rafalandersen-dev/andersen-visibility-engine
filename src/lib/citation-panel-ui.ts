@@ -3,6 +3,7 @@ import {
   DISCOVERY_ROUNDS,
   MAX_PANEL_QUESTIONS,
   discoveryScheduleValid,
+  panelQuestionSchema,
   panelProtocolSchema,
   type BrandRun,
   type PanelProtocol,
@@ -44,6 +45,50 @@ export interface PromptChoice {
   language: string;
 }
 
+function promptRevisionKey(id: string, revision: number) {
+  return `${canonicalUuid(id)}:${revision}`;
+}
+
+/** Keep every selected position while the prompt library changes. Only the explicit
+ * empty placeholder is optional. A missing or ambiguous revision is never replaced
+ * with the latest revision, or with the browser's first available option. */
+export function resolvePanelQuestions(
+  form: Pick<PanelDraftForm, "kind" | "questionKeys">,
+  prompts: readonly PromptChoice[],
+) {
+  const available = new Map<string, PromptChoice | null>();
+  for (const prompt of prompts) {
+    if (
+      !panelQuestionSchema.shape.promptId.safeParse(prompt.id).success ||
+      !panelQuestionSchema.shape.promptRevision.safeParse(prompt.revision).success
+    )
+      continue;
+    const key = promptRevisionKey(prompt.id, prompt.revision);
+    available.set(key, available.has(key) ? null : prompt);
+  }
+  const options = [...available].flatMap(([key, prompt]) => (prompt ? [{ key, prompt }] : []));
+  const selected = new Set<string>();
+  const texts = new Set<string>();
+  const rows = form.questionKeys.map((raw) => {
+    // Match the exact UUID:revision representation. Coercion would accept "01", "1.0", etc.
+    const key = raw.toLowerCase();
+    const prompt = available.get(key);
+    const duplicate =
+      selected.has(key) || (form.kind === "discovery" && !!prompt && texts.has(prompt.text));
+    selected.add(key);
+    if (prompt) texts.add(prompt.text);
+    const issue = !key
+      ? null
+      : !prompt
+        ? ("unavailable" as const)
+        : duplicate
+          ? ("duplicate" as const)
+          : null;
+    return { key, prompt, issue };
+  });
+  return { options, rows, valid: rows.some((row) => row.prompt) && !rows.some((row) => row.issue) };
+}
+
 /** The owner's editable draft form model (no ids/approval — those are derived/minted). */
 export interface PanelDraftForm {
   kind: PanelProtocol["kind"];
@@ -72,7 +117,7 @@ export interface PanelDraftForm {
     devicePermission: PanelProtocol["collection"]["devicePermission"];
     vpn: "unknown" | "yes" | "no";
   };
-  /** Prompt keys `${id}:${revision}` in panel order. */
+  /** Prompt keys `${id}:${revision}` in panel order. An empty string is an unselected row. */
   questionKeys: string[];
   /** Discovery only: the first intended weekly slot in Stockholm local wall-clock time. */
   firstSlot: { date: string; time: string };
@@ -231,21 +276,23 @@ export function buildPanelDraft(
   prompts: readonly PromptChoice[],
 ): { ok: true; draft: z.infer<typeof panelDraftSchema> } | { ok: false; issues: string[] } {
   const prefix = questionIdPrefix(form.client.name);
-  const byKey = new Map(prompts.map((p) => [`${p.id}:${p.revision}`, p]));
-  const questions = form.questionKeys
-    .map((key, index) => {
-      const p = byKey.get(key);
-      return p
-        ? {
+  const { rows } = resolvePanelQuestions(form, prompts);
+  const bindingIssues = rows.flatMap(({ issue }, index) =>
+    issue ? [`questions.${index}: ${issue}`] : [],
+  );
+  const questions = rows.flatMap(({ prompt }, index) =>
+    prompt
+      ? [
+          {
             id: questionIdFor(prefix, form.kind, index),
-            promptId: p.id,
-            promptRevision: p.revision,
-            text: p.text,
+            promptId: prompt.id,
+            promptRevision: prompt.revision,
+            text: prompt.text,
             language: form.questionLanguage.trim(),
-          }
-        : null;
-    })
-    .filter((q): q is NonNullable<typeof q> => q !== null);
+          },
+        ]
+      : [],
+  );
   const rounds = form.kind === "discovery" ? DISCOVERY_ROUNDS : 0;
   // A discovery first slot that names a nonexistent/ambiguous Stockholm time or an impossible date is refused
   // here with the round and reason (the owner must choose another hour); nothing is shifted to make it fit.
@@ -302,8 +349,12 @@ export function buildPanelDraft(
   if (!parsed.success)
     return {
       ok: false,
-      issues: parsed.error.issues.map((i) => `${i.path.join(".") || "panel"}: ${i.message}`),
+      issues: [
+        ...bindingIssues,
+        ...parsed.error.issues.map((i) => `${i.path.join(".") || "panel"}: ${i.message}`),
+      ],
     };
+  if (bindingIssues.length) return { ok: false, issues: bindingIssues };
   return { ok: true, draft: parsed.data };
 }
 
@@ -408,7 +459,7 @@ export function formFromPanel(panel: PanelProtocol): PanelDraftForm {
       devicePermission: panel.collection.devicePermission,
       vpn: panel.collection.vpn === null ? "unknown" : panel.collection.vpn ? "yes" : "no",
     },
-    questionKeys: panel.questions.map((q) => `${q.promptId}:${q.promptRevision}`),
+    questionKeys: panel.questions.map((q) => promptRevisionKey(q.promptId, q.promptRevision)),
     firstSlot,
   };
 }
