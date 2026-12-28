@@ -9,6 +9,7 @@ import {
 import { readWeeklyStages } from "./weekly-stage.server";
 import { schedulerDemand, schedulerCapacityNotifications } from "./scheduler-capacity";
 import { readGenerationCapacity } from "./generation-capacity.server";
+import { usagePeriod } from "./ai-usage.server";
 import { operationalEmailAllowedFor } from "./operational-email-gate";
 import type { Project, ContentAsset, Opportunity } from "./types";
 const identity = z.string().min(1).max(200);
@@ -218,7 +219,15 @@ export async function refreshOperationalNotifications(
     now,
   });
   if (demand.length) {
-    const capacity = await notificationOperation(readGenerationCapacity(userId, now, db));
+    // A stalled allowance check must leave publication and approval alerts
+    // available, just like a rejected read. Keep other source failures fatal.
+    const controller = new AbortController();
+    const capacity = await notificationOperation(
+      readGenerationCapacity(userId, now, db, controller.signal),
+    ).catch(() => {
+      controller.abort();
+      return { status: "unavailable", usagePeriod: usagePeriod(now) } as const;
+    });
     events.push(...schedulerCapacityNotifications(demand, capacity));
   }
   if (events.length > 500) throw new Error("notification_scan_too_large");

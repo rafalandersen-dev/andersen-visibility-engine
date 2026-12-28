@@ -19,12 +19,14 @@ const mocks = vi.hoisted(() => ({
   acquire: vi.fn(),
   assertLease: vi.fn(),
   releaseLease: vi.fn(),
+  mirror: vi.fn(),
   insert: vi.fn(),
   queue: vi.fn(),
   request: vi.fn<typeof fetch>(),
   http: false,
 }));
 vi.mock("./weekly-preparation.server", () => ({ readSchedulerControl: mocks.control }));
+vi.mock("./schedule-booking.server", () => ({ mirrorAutomaticBooking: mocks.mirror }));
 vi.mock("./scheduler-approval.server", () => ({
   armSchedulerPublication: async () => {
     const result = await mocks.insert();
@@ -377,12 +379,16 @@ describe("autopilot budget failures", () => {
     expect(result.projects[0]).toMatchObject({ generated: 1, armed: 1, held: 0 });
     expect(storedBeforeQueue).toHaveLength(1);
     expect(storedBeforeQueue[0].scheduledPublishAt).toBeUndefined();
-    expect((workspace.content as ContentAsset[])[0].scheduledPublishStatus).toBe("pending");
+    expect(mocks.mirror).toHaveBeenCalledExactlyOnceWith(
+      expect.any(String),
+      { projectId: "p1", assetId: storedBeforeQueue[0].id },
+      storedBeforeQueue[0].autoSchedulerPlannedAt,
+    );
     expect(mocks.mutate.mock.invocationCallOrder[0]).toBeLessThan(
       mocks.insert.mock.invocationCallOrder[0],
     );
     expect(mocks.insert.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.mutate.mock.invocationCallOrder[1],
+      mocks.mirror.mock.invocationCallOrder[0],
     );
   });
 

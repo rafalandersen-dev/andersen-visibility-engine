@@ -1,3 +1,4 @@
+import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
 import { copyTask } from "@/lib/homepage-task";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
 import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
@@ -650,11 +651,16 @@ function PlanPage() {
             savedTarget.dueAt !== calendarKey(proposed)))
       )
         throw new Error(t("flow.changed"));
+      const expectedAsset = await savedAssetKey(asset);
       const instant = check();
-      if (+instant !== +proposed) throw new Error(t("flow.changed"));
-      await scheduleContentPublishFn({
+      if (hasUnsavedWorkspaceChanges() || +instant !== +proposed)
+        throw new Error(t("flow.changed"));
+      const booked = await scheduleContentPublishFn({
         data: {
           assetId: dropIntent.asset.id,
+          projectId: project.id,
+          expectedRev: getState().rev,
+          expectedAsset,
           publishAt: instant.toISOString(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
@@ -664,12 +670,22 @@ function PlanPage() {
       if (sameView) showDay(instant);
       if (!(await refresh()) || !sameView) return;
       if (getState().userId !== actor || getState().activeProjectId !== project.id) return;
+      if (!confirmedSlot(getState().content, asset, booked)) {
+        toast.error(t("flow.changed"));
+        return;
+      }
       toast.success(
         t(dropIntent.reschedule ? "planScreen.publication.moved" : "planScreen.publication.armed", {
           date: formatDateTimeLocal(instant.toISOString(), locale),
         }),
       );
     } catch (error) {
+      if (
+        getWorkspaceSaveContext().epoch !== dropIntent.epoch ||
+        getState().userId !== actor ||
+        getState().activeProjectId !== project.id
+      )
+        return;
       // The target may already be durable even if arming was refused. Reopen against the latest state.
       if (opportunity && task && !getState().opportunities.includes(task)) {
         setDropIntent(null);
@@ -677,6 +693,25 @@ function PlanPage() {
           const day = calendarDate(dropTime.slice(0, 10));
           if (day) showDay(day);
         }
+      }
+      if (
+        error instanceof Error &&
+        (error.message === "schedule_changed" || error.message === "schedule_unconfirmed")
+      ) {
+        setDropIntent(null);
+        await refresh();
+        if (
+          getWorkspaceSaveContext().epoch === dropIntent.epoch &&
+          getState().activeProjectId === project.id
+        )
+          toast.error(
+            t(
+              error.message === "schedule_changed"
+                ? "flow.changed"
+                : "editorScreen.scheduleUnconfirmed",
+            ),
+          );
+        return;
       }
       toast.error(
         error instanceof Error && error.message === "publication_approval_required"

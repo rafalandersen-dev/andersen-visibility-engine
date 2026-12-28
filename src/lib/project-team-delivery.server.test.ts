@@ -113,6 +113,25 @@ describe("team notification delivery", () => {
     expect(await deliverOneTeamDigest(d, scope())).toBe("unknown");
     expect(d.send).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    { success: false },
+    { success: "false" },
+    { success: "true" },
+    { success: 1 },
+    { success: {} },
+    {},
+    null,
+  ])("records an unconfirmed response as unknown without retrying (case %#)", async (response) => {
+    const d = deps();
+    d.send.mockResolvedValueOnce(response as { success: boolean });
+    expect(await deliverOneTeamDigest(d, scope())).toBe("unknown");
+    expect(d.send).toHaveBeenCalledTimes(1);
+    expect(d.rpc).toHaveBeenLastCalledWith("finish_project_team_notification_delivery", {
+      p_id: id,
+      p_lease: id,
+      p_outcome: "unknown",
+    });
+  });
   it("does not resend after a lost success-record response", async () => {
     const d = deps();
     const original = d.rpc.getMockImplementation()!;

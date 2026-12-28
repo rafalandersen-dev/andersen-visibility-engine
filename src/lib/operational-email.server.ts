@@ -201,7 +201,7 @@ export async function deliverOneOperationalDigest(deps: OperationalEmailDependen
   try {
     const body = renderOperationalDigest(prepared.data);
     const result = await deps.send({ id: claim.id, ...target, ...body });
-    if (!result.success) throw new Error("transport_not_confirmed");
+    if (result?.success !== true) throw new Error("transport_not_confirmed");
   } catch {
     await finish("unknown");
     return "unknown" as const;
