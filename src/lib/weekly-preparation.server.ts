@@ -189,7 +189,7 @@ export async function readWeeklyPreparation(
     queue,
   });
   const { readWeeklyStages } = await import("./weekly-stage.server");
-  const { readWeeklySummary } = await import("./weekly-executor.server");
+  const { readWeeklySummary } = await import("./weekly-storage.server");
   const stages = await readWeeklyStages(scope, readiness.period);
   const summary = await readWeeklySummary(scope, readiness.period);
   readiness.missing = readiness.missing.filter((s) => !weeklyStageHold(s, stages));

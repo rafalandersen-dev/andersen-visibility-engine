@@ -1,6 +1,7 @@
 import { assertImageGenerationAllowed } from "./ai-usage.server";
 import { dispatchWeeklyBatch } from "./weekly-dispatch";
 import { z } from "zod";
+import { weeklyStorageRpc as rpc } from "./weekly-storage.server";
 import { weeklyStageHold } from "./weekly-readiness";
 import { localWeekStart } from "./weekly-preparation";
 import {
@@ -94,39 +95,6 @@ const scopeSchema = z
   .object({ ownerId: z.string().uuid(), projectId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/) })
   .strict();
 type Scope = z.infer<typeof scopeSchema>;
-async function rpc(name: string, args: Record<string, unknown> = {}) {
-  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  const db = supabaseAdmin as unknown as {
-    rpc(
-      name: string,
-      args: Record<string, unknown>,
-    ): PromiseLike<{ data: unknown; error: unknown }>;
-  };
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    const result = await Promise.race([
-      db.rpc(name, args),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error("weekly_storage_unavailable")), 10000);
-      }),
-    ]);
-    if (result.error) throw new Error("weekly_storage_unavailable");
-    return result.data;
-  } finally {
-    clearTimeout(timer);
-  }
-}
-export async function readWeeklySummary(scope: Scope, period: string) {
-  const raw = await rpc("read_weekly_preparation_summary", {
-    p_user: scope.ownerId,
-    p_project: scope.projectId,
-    p_period: period,
-  });
-  return z
-    .object({ summary: weeklySummarySchema, updatedAt: z.string().datetime({ offset: true }) })
-    .nullable()
-    .parse(raw);
-}
 async function snapshot(scope: Scope) {
   const row = await readWorkspaceRow(scope.ownerId);
   const project = (row?.data.projects as Project[] | undefined)?.find(
