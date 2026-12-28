@@ -3,7 +3,7 @@
  * staged aggregators rather than against the helper in isolation.
  *
  * What has to hold: every staged locale carries exactly one "manual capture"
- * batch holding exactly the 217 `manualCapture` keys at their reviewed English
+ * batch holding exactly the 219 `manualCapture` keys at their reviewed English
  * values; the batch has no key from another namespace; the recorded source
  * fingerprint is recomputed here; no other batch declares the namespace; and
  * nothing moves a staged locale into the runtime.
@@ -74,7 +74,10 @@ const ENGLISH_KEYS = Object.keys(ENGLISH).sort();
 
 describe("the staged manual-capture namespace is complete without inventing translations", () => {
   it("takes its fallback from the reviewed English manual-capture source itself", () => {
-    expect(ENGLISH_KEYS).toHaveLength(217);
+    expect(ENGLISH_KEYS).toHaveLength(219);
+    expect(ENGLISH_KEYS).toEqual(
+      expect.arrayContaining(["manualCapture.overrunAccept", "manualCapture.overrunEffect"]),
+    );
     expect(Object.keys(manualCaptureCopy.en).sort()).toEqual(ENGLISH_KEYS);
     for (const key of ENGLISH_KEYS)
       expect(manualCaptureCopy.en[key as keyof typeof manualCaptureCopy.en], key).toBe(

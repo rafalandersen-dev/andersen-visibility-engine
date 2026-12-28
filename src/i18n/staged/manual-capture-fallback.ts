@@ -22,7 +22,7 @@ export const STAGED_MANUAL_CAPTURE_FALLBACK_NOTE =
 
 /** Reviewed English `manualCapture` source fingerprint; recomputed by the staged suites. */
 export const STAGED_MANUAL_CAPTURE_SOURCE_HASH =
-  "074e44c7182f14f5be3ee5bcb1de232634cedb87695c16a67b9226ba383c5774";
+  "4730fb3fcc89e2d3581f2f505e99c6599cd6c746eadee5f34e0a4d04308afd9a";
 
 /** The one staged batch: a frozen null-prototype copy of the English source. */
 export function stagedManualCapture(): Readonly<Record<string, string>> {

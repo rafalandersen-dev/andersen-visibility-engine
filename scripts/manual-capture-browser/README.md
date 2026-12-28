@@ -76,7 +76,7 @@ Open `http://127.0.0.1:8770/?locale=en`, adding `&check=1` for the scripted repo
 - it settles a held request left by an earlier case (released as a refusal; its entry is already gone) and waits for reads in flight;
 - it signs the synthetic actor back in if a case ended signed out, resets the synthetic data, refetches, and asserts there is no entry, no pending request and no queued outcome.
 
-Each case declares its exact number of writes (`EXPECTED_WRITES`, 16 in total). `imports()` counts only the current case; the whole-run audit `fixture.calls` is never cleared. The report adds:
+Each of the 29 cases declares its exact number of writes in `EXPECTED_WRITES`. The full run expects 16 simulated saves and resends. `imports()` counts only the current case; the whole-run audit `fixture.calls` is never cleared. The report adds:
 
 - `ledger`: per case, expected and actual writes and its call range;
 - `totals`: case count, all writes, any call that is neither a read nor a write, and every store/auth call, with refusals listed;
@@ -104,6 +104,9 @@ Every entry is driven through the real step flow: step 1 (version, question, rou
    - a synthetic `beforeunload` is guarded while dirty and not after discard;
    - **Discard** proceeds.
 7. **Local refusal:** a missing question affirmation stops Continue on step 1, with zero calls.
+
+   **Weekly capture window.** A separate zero-write case reviews an observation inside round 1 with Save enabled and no warning. It keeps round 1 selected and changes the capture time to the exact start of round 2 in UTC. The warning (`[data-capture-overrun]`) appears only on Review. Checking and unchecking the native `[data-accept-overrun]` checkbox enables and disables Save. Returning through Edit and Review clears the acknowledgement and blocks Save again. This case never clicks Save.
+
 8. **Store:** Review shows the question number, round and text, the count of unknown optional details and the method. Saving gives one call for a double click. The audited payload checks:
    - owner scope;
    - the entered `…+00:00` time with seconds, in both fields;

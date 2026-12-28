@@ -16,7 +16,7 @@ const copyOf = (locale: string) => manualCaptureCopy[locale as "en"] as Record<s
 
 describe("manualCapture copy", () => {
   it("is its own namespace of the CG-03C messages", () => {
-    expect(keys).toHaveLength(217);
+    expect(keys).toHaveLength(219);
     for (const key of keys) expect(key.startsWith("manualCapture.")).toBe(true);
   });
 

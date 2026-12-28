@@ -47,7 +47,13 @@ vi.mock("@/lib/citation-protocol.functions", () => ({
   saveCitationPanelDraftFn: fns.saveCitationPanelDraftFn,
   lockCitationPanelFn: fns.lockCitationPanelFn,
 }));
-import { CitationPanelProtocolPanel, PanelCoverage } from "./CitationPanelProtocolPanel";
+import {
+  CitationPanelProtocolPanel,
+  PanelCoverage,
+  PanelQuestionFields,
+} from "./CitationPanelProtocolPanel";
+import { resolvePanelQuestions, type PromptChoice } from "@/lib/citation-panel-ui";
+import { panelQuestionCopy } from "@/i18n/panel-questions";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const DISCOVERY = "40000000-0000-4000-8000-0000000000d1";
@@ -103,6 +109,49 @@ beforeEach(() => {
   h.queries = {};
   h.options = [];
   for (const fn of Object.values(fns)) fn.mockClear();
+});
+
+describe("panel question editor", () => {
+  const prompts = Array.from({ length: 10 }, (_, i) => ({
+    id: "abcdef00-0000-4000-8000-0000000000" + String(i + 1).padStart(2, "0"),
+    revision: 3,
+    text: "Synthetic question " + (i + 1),
+    language: "en",
+  }));
+  const keys = prompts.map((p) => p.id + ":3");
+  const renderChoices = (questionKeys: string[], library: PromptChoice[] = prompts) =>
+    renderToStaticMarkup(
+      createElement(PanelQuestionFields, {
+        bindings: resolvePanelQuestions({ kind: "discovery", questionKeys }, library),
+        busy: false,
+        onChange: vi.fn(),
+      }),
+    );
+  it("shows a missing fifth revision in place, never the first prompt as a substitute", () => {
+    const html = renderChoices(
+      keys,
+      prompts.filter((_, i) => i !== 4),
+    );
+    expect(html.match(/<select /g)).toHaveLength(10);
+    const fifth = html.split('data-panel-prompt="5"')[1].split("</select>")[0];
+    expect(fifth).toContain('aria-invalid="true"');
+    expect(fifth).toContain("aria-describedby=");
+    expect(fifth).toMatch(new RegExp(`<option value="${keys[4]}" disabled="" selected=""`));
+    expect(html).toContain(panelQuestionCopy.en.unavailable);
+    expect(renderChoices(keys, []).match(/data-panel-binding-issue="unavailable"/g)).toHaveLength(
+      10,
+    );
+    expect(fns.saveCitationPanelDraftFn).not.toHaveBeenCalled();
+  });
+
+  it("canonicalises a mixed-case selection and flags only the second selection of the same revision", () => {
+    const html = renderChoices([keys[4].toUpperCase(), keys[4], ""]);
+    expect(html.match(/data-panel-binding-issue="duplicate"/g)).toHaveLength(1);
+    expect(html).toContain(panelQuestionCopy.en.duplicate);
+    expect(html).toContain(panelQuestionCopy.en.choose);
+    expect(html).not.toContain(panelQuestionCopy.en.unavailable);
+    expect(html.split(`value="${keys[4]}" selected=""`)).toHaveLength(3);
+  });
 });
 
 describe("panel coverage view (CG-03B)", () => {

@@ -87,6 +87,9 @@ const en = {
   "manualCapture.reviewStatus": "Result: {status}",
   "manualCapture.reviewCitations": "Source links: {count} · list complete: {complete}",
   "manualCapture.reviewMethod": "Entry method: {method}",
+  "manualCapture.overrunEffect":
+    "Saving this entry uses the slot. This observation will be excluded from the weekly comparison. Check the collection time and round before saving.",
+  "manualCapture.overrunAccept": "I want to keep this late observation in the record.",
   "manualCapture.reviewHelp":
     "Saving sends exactly this entry. To change anything, go back and edit before saving.",
   "manualCapture.save": "Save",
@@ -362,6 +365,9 @@ const pl: Copy = {
   "manualCapture.reviewStatus": "Wynik: {status}",
   "manualCapture.reviewCitations": "Linki źródeł: {count} · lista pełna: {complete}",
   "manualCapture.reviewMethod": "Sposób wprowadzenia: {method}",
+  "manualCapture.overrunEffect":
+    "Zapis zajmie miejsce w tej rundzie. Ta obserwacja zostanie pominięta w porównaniu tygodniowym. Sprawdź czas zebrania odpowiedzi i numer rundy.",
+  "manualCapture.overrunAccept": "Chcę zachować tę spóźnioną obserwację w historii.",
   "manualCapture.reviewHelp":
     "Zapis wysyła dokładnie ten wpis. Aby coś zmienić, wróć i edytuj przed zapisaniem.",
   "manualCapture.save": "Zapisz",
@@ -635,6 +641,9 @@ const sv: Copy = {
   "manualCapture.reviewStatus": "Resultat: {status}",
   "manualCapture.reviewCitations": "Källänkar: {count} · listan fullständig: {complete}",
   "manualCapture.reviewMethod": "Inmatningssätt: {method}",
+  "manualCapture.overrunEffect":
+    "När du sparar används platsen i omgången. Observationen tas inte med i veckojämförelsen. Kontrollera tidpunkten och omgången innan du sparar.",
+  "manualCapture.overrunAccept": "Jag vill behålla den här sena observationen i historiken.",
   "manualCapture.reviewHelp":
     "Spara skickar exakt den här posten. Gå tillbaka och redigera före sparning om något ska ändras.",
   "manualCapture.save": "Spara",
@@ -912,6 +921,9 @@ const da: Copy = {
   "manualCapture.reviewStatus": "Resultat: {status}",
   "manualCapture.reviewCitations": "Kildelinks: {count} · listen komplet: {complete}",
   "manualCapture.reviewMethod": "Indtastningsmåde: {method}",
+  "manualCapture.overrunEffect":
+    "Når du gemmer, bruges pladsen i runden. Observationen indgår ikke i den ugentlige sammenligning. Tjek tidspunkt og runde, før du gemmer.",
+  "manualCapture.overrunAccept": "Jeg vil beholde denne forsinkede observation i historikken.",
   "manualCapture.reviewHelp":
     "Gem sender præcis denne post. Gå tilbage og redigér før du gemmer, hvis noget skal ændres.",
   "manualCapture.save": "Gem",

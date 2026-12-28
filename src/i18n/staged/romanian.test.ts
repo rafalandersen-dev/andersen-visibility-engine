@@ -90,7 +90,7 @@ it("keeps staged Romanian outside runtime and assigns each authored key once", (
   const keys = RO_STAGED_BATCHES.flatMap((batch) => Object.keys(batch.copy));
   expect(new Set(keys).size).toBe(keys.length);
   expect(Object.keys(RO_STAGED_CATALOG).sort()).toEqual(keys.sort());
-  expect(keys).toHaveLength(5266);
+  expect(keys).toHaveLength(5268);
   expect(Object.isFrozen(RO_STAGED_CATALOG)).toBe(true);
 });
 it("covers the complete current English interface key set", () => {
@@ -141,7 +141,7 @@ it("does not copy English text into authored Romanian values", () => {
     Object.keys(UI_CATALOGS.en).filter((key) => key.split(".")[0] === "manualCapture"),
   );
   expect([...manualCapture].sort()).toEqual(Object.keys(manualCaptureCopy.en).sort());
-  expect(manualCapture.size).toBe(217);
+  expect(manualCapture.size).toBe(219);
   const nativeIntake = new Set(
     Object.keys(UI_CATALOGS.en).filter((key) => key.split(".")[0] === "nativeIntake"),
   );

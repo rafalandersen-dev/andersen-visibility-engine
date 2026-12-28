@@ -52,6 +52,7 @@ const wrap = "break-words [overflow-wrap:anywhere]";
 const action = "min-h-11 whitespace-normal";
 const summary = "min-h-11 cursor-pointer py-3 text-sm font-medium leading-5";
 
+type PickedSlot = { key: string; questionId: string; round: number };
 type Props = {
   projectId: string;
   ownerId: string;
@@ -174,6 +175,7 @@ function ManualCaptureDialog({
   const sessionCurrent = () => {
     const ctx = getWorkspaceSaveContext();
     return (
+      ownerId === bound.current.actor &&
       authId.current === bound.current.actor &&
       ctx.userId === bound.current.actor &&
       ctx.epoch === bound.current.epoch &&
@@ -205,13 +207,14 @@ function ManualCaptureDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [panels, captures, erasedSlots, reports, prompts, readsCurrent],
   );
-  const [pick, setPick] = useState<{ key: string; questionId: string; round: number } | null>(null);
+  const [pick, setPick] = useState<PickedSlot | null>(null);
   const [form, setForm] = useState<ManualCaptureForm>(emptyManualCaptureForm);
   const [step, setStep] = useState<1 | 2 | 3>(1);
   const [submission, setSubmission] = useState<Submission>({ phase: "editing" });
   const [issues, setIssues] = useState<ManualCaptureIssue[]>([]);
-  const [leaving, setLeaving] = useState(false);
+  const [leaving, setLeaving] = useState<"close" | { next: PickedSlot | null } | null>(null);
   const busy = useRef(false);
+  const returnFocus = useRef<Element | null>(null);
 
   const version = choices.find((v) => v.key === pick?.key) ?? null;
   const slot =
@@ -222,15 +225,27 @@ function ManualCaptureDialog({
   const guard = useRef(false);
   guard.current = kind !== "none";
 
-  function purge() {
+  function purge(next: PickedSlot | null = null) {
     entryId.current = crypto.randomUUID();
     busy.current = false;
     setForm(emptyManualCaptureForm());
-    setPick(null);
+    setPick(next);
     setStep(1);
     setIssues([]);
     setSubmission({ phase: "editing" });
-    setLeaving(false);
+    setLeaving(null);
+  }
+  // An answer and its collection details belong to exactly one panel version, question and round.
+  // Keep the entire old entry in place until the owner explicitly discards it.
+  function selectSlot(next: PickedSlot | null, source: HTMLSelectElement) {
+    if (!sessionCurrent() || submission.phase !== "editing" || leaving) return;
+    if (manualCaptureFormDirty({ ...form, affirmQuestion: false })) {
+      // Save the actual opener before the portalled alert or its cancel button can take focus.
+      returnFocus.current = source;
+      setLeaving({ next });
+      return;
+    }
+    purge(next);
   }
   // Session retired (signed out, another account, re-sign-in or project change): drop everything, never trap.
   const retired = !sessionCurrent();
@@ -256,24 +271,44 @@ function ManualCaptureDialog({
       onClosed();
       return;
     }
-    setLeaving(true);
+    setLeaving("close");
   }
   // Radix also reports Action/Cancel clicks as onOpenChange(false); only an Escape or dismissal means Stay there.
   const acted = useRef(false);
   const contentRef = useRef<HTMLDivElement>(null);
-  const returnFocus = useRef<Element | null>(null);
   function stay() {
     acted.current = true;
-    setLeaving(false);
+    setLeaving(null);
     if (blocker.status === "blocked") blocker.reset();
   }
   function leave() {
     acted.current = true;
     const fromRouter = blocker.status === "blocked";
+    if (leaving && leaving !== "close") {
+      const { next } = leaving;
+      // Recheck the requested destination after any refresh while the alert was open.
+      const target = choices.find((v) => v.key === next?.key);
+      const available =
+        !next ||
+        target?.slots.some(
+          (s) =>
+            (!next.questionId || s.questionId === next.questionId) &&
+            (!next.round || (s.round === next.round && s.state === "available")),
+        );
+      if (fromRouter || !sessionCurrent() || !readsCurrent || !available) {
+        stay();
+        setIssues(["slotUnavailable"]);
+        return;
+      }
+      purge(next);
+      return;
+    }
     purge();
     if (fromRouter) blocker.proceed();
     onClosed();
   }
+
+  if (retired) return null;
 
   const refreshReads = () =>
     Promise.all(
@@ -319,13 +354,19 @@ function ManualCaptureDialog({
       return;
     }
     setIssues([]);
-    setSubmission({ phase: "review", frozen: out.frozen });
+    setSubmission({
+      phase: "review",
+      frozen: out.frozen,
+      timing: out.outsideWeek ? "late" : "inWindow",
+    });
   }
 
   async function send(attempt: "first" | "resend") {
     if (busy.current || !sessionCurrent()) return;
     if (submission.phase !== "review" && submission.phase !== "unconfirmed") return;
+    if (attempt === "resend" && submission.phase !== "unconfirmed") return;
     if (attempt === "first") {
+      if (submission.phase !== "review" || submission.timing === "late") return;
       // A NEW original must still be eligible against the CURRENT scoped reads (a read may have failed, the
       // slot become occupied or the project reached capacity since Review). The reviewed entry is kept. An
       // exact resend of a frozen submission never re-runs this.
@@ -457,6 +498,30 @@ function ManualCaptureDialog({
       : iso;
   };
   const entered = () => `${form.capturedDate} ${form.capturedTime} (UTC${form.utcOffset})`;
+  const versionLabels = choices.map(({ panel }) => {
+    const label = t("manualCapture.versionOption", {
+      version: panel.version,
+      client: panel.client.name,
+      date: when(panel.approval!.approvedAt),
+    });
+    return choices.length > 1
+      ? `${label} · ${panel.client.market} · ${panel.surface.service}`
+      : label;
+  });
+  const versionLabel = (index: number) => {
+    const label = versionLabels[index];
+    if (versionLabels.indexOf(label) === versionLabels.lastIndexOf(label)) return label;
+    // Panel order can shift on refresh. Use a distinguishing suffix only for otherwise identical labels.
+    const id = canonicalUuid(choices[index].panel.panelId);
+    const suffix = id.slice(-8);
+    const collision = choices.some(
+      (v, i) =>
+        i !== index &&
+        versionLabels[i] === label &&
+        canonicalUuid(v.panel.panelId).endsWith(suffix),
+    );
+    return `${label} · #${collision ? id : suffix}`;
+  };
   const deviation = (code: string) =>
     MANUAL_CAPTURE_DEVIATION_CODES.has(code)
       ? t(`manualCapture.deviation.${code}`)
@@ -612,20 +677,16 @@ function ManualCaptureDialog({
                       className={field}
                       value={pick?.key ?? ""}
                       onChange={(e) => {
-                        setPick(
+                        selectSlot(
                           e.target.value ? { key: e.target.value, questionId: "", round: 0 } : null,
+                          e.target,
                         );
-                        set({ affirmQuestion: false });
                       }}
                     >
                       <option value="">{t("manualCapture.choose")}</option>
-                      {choices.map((v) => (
+                      {choices.map((v, index) => (
                         <option key={v.key} value={v.key}>
-                          {t("manualCapture.versionOption", {
-                            version: v.panel.version,
-                            client: v.panel.client.name,
-                            date: when(v.panel.approval!.approvedAt),
-                          })}
+                          {versionLabel(index)}
                         </option>
                       ))}
                     </select>
@@ -637,8 +698,10 @@ function ManualCaptureDialog({
                         className={field}
                         value={pick?.questionId ?? ""}
                         onChange={(e) => {
-                          setPick({ key: version.key, questionId: e.target.value, round: 0 });
-                          set({ affirmQuestion: false });
+                          selectSlot(
+                            { key: version.key, questionId: e.target.value, round: 0 },
+                            e.target,
+                          );
                         }}
                       >
                         <option value="">{t("manualCapture.choose")}</option>
@@ -660,11 +723,14 @@ function ManualCaptureDialog({
                         className={field}
                         value={pick.round || ""}
                         onChange={(e) =>
-                          setPick({
-                            key: version.key,
-                            questionId: pick.questionId,
-                            round: Number(e.target.value),
-                          })
+                          selectSlot(
+                            {
+                              key: version.key,
+                              questionId: pick.questionId,
+                              round: Number(e.target.value),
+                            },
+                            e.target,
+                          )
                         }
                       >
                         <option value="">{t("manualCapture.choose")}</option>
@@ -969,6 +1035,9 @@ function ManualCaptureDialog({
               aria-live="polite"
               data-manual-capture-state={submission.phase}
             >
+              {version && choices.length > 1 ? (
+                <p className={wrap}>{versionLabel(choices.indexOf(version))}</p>
+              ) : null}
               {slot ? (
                 <p className={`font-medium ${wrap}`} data-observation>
                   {t("manualCapture.reviewQuestion", {
@@ -1022,6 +1091,31 @@ function ManualCaptureDialog({
                       {t("manualCapture.reviewMethod", { method: MANUAL_CAPTURE_METHOD })}
                     </li>
                   </ul>
+                  {submission.timing !== "inWindow" && (
+                    <div
+                      className="rounded-lg border border-amber-500 p-3 space-y-2"
+                      data-capture-overrun
+                    >
+                      <p role="alert" className={wrap}>
+                        <strong>{t("manualCapture.deviation.capture_window_overrun")}. </strong>
+                        {t("manualCapture.overrunEffect")}
+                      </p>
+                      <label className="flex min-h-11 items-center gap-3 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          data-accept-overrun
+                          checked={submission.timing === "acknowledged"}
+                          onChange={(e) =>
+                            setSubmission({
+                              ...submission,
+                              timing: e.currentTarget.checked ? "acknowledged" : "late",
+                            })
+                          }
+                        />
+                        <span className={wrap}>{t("manualCapture.overrunAccept")}</span>
+                      </label>
+                    </div>
+                  )}
                   <p className="text-xs text-muted-foreground">{t("manualCapture.reviewHelp")}</p>
                 </>
               ) : submission.phase === "sending" ? (
@@ -1112,7 +1206,11 @@ function ManualCaptureDialog({
             ) : null}
             {submission.phase === "review" ? (
               <>
-                <Button className={action} onClick={() => void send("first")}>
+                <Button
+                  className={action}
+                  disabled={submission.timing === "late"}
+                  onClick={() => void send("first")}
+                >
                   {t("manualCapture.save")}
                 </Button>
                 <Button
@@ -1153,7 +1251,7 @@ function ManualCaptureDialog({
               then treats a pointer press on Stay as inside the entry, so the entry's deferred outside-click
               handling (run at click time, after Stay has already closed the alert) cannot ask to leave again. */}
           <AlertDialog
-            open={leaving || blocker.status === "blocked"}
+            open={leaving !== null || blocker.status === "blocked"}
             onOpenChange={(next) => {
               if (!next && !acted.current) stay();
               acted.current = false;
@@ -1161,21 +1259,25 @@ function ManualCaptureDialog({
           >
             <AlertDialogContent
               data-manual-capture-leave={kind}
-              // Remember the owned control that had focus, and give focus back to it (or to the first entry control)
-              // after Stay, instead of letting it fall outside the entry.
+              // Radix focuses Stay after this callback. Slot changes already captured the exact select.
               onOpenAutoFocus={() => {
-                returnFocus.current = document.activeElement;
+                if (!leaving || leaving === "close") returnFocus.current = document.activeElement;
               }}
               onCloseAutoFocus={(e) => {
                 const owned = contentRef.current;
                 if (!owned) return;
                 e.preventDefault();
                 const prev = returnFocus.current;
-                const target =
-                  prev instanceof HTMLElement && prev.isConnected && owned.contains(prev)
-                    ? prev
-                    : owned.querySelector<HTMLElement>("select, input, textarea, button, summary");
-                target?.focus();
+                returnFocus.current = null;
+                if (prev instanceof HTMLElement && prev.isConnected && owned.contains(prev))
+                  prev.focus();
+                // A refresh can remove or disable the previous control while the alert is open.
+                if (!owned.contains(document.activeElement)) {
+                  const first = owned.querySelector<HTMLElement>(
+                    "select:enabled, input:enabled, textarea:enabled, button:enabled, summary",
+                  );
+                  (first ?? owned).focus();
+                }
               }}
             >
               <AlertDialogTitle>{t("manualCapture.leave.title")}</AlertDialogTitle>
@@ -1183,7 +1285,7 @@ function ManualCaptureDialog({
                 {t(`manualCapture.leave.${kind === "none" ? "unsent" : kind}`)}
               </AlertDialogDescription>
               <AlertDialogFooter>
-                <AlertDialogCancel className="min-h-11" autoFocus onClick={stay}>
+                <AlertDialogCancel className="min-h-11" onClick={stay}>
                   {t("manualCapture.leave.stay")}
                 </AlertDialogCancel>
                 <AlertDialogAction className="min-h-11" onClick={leave}>

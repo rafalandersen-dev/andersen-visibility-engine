@@ -12,6 +12,7 @@ import {
   saveCitationPanelDraftFn,
 } from "@/lib/citation-protocol.functions";
 import type { PanelProtocol } from "@/lib/citation-panel";
+import { usePanelQuestionCopy } from "@/i18n/panel-questions";
 import {
   MAX_QUESTIONS,
   buildPanelDraft,
@@ -22,6 +23,7 @@ import {
   lockIssues,
   panelCoverageEntries,
   panelHeads,
+  resolvePanelQuestions,
   stockholmLocalLabel,
   weeklyStockholmSlotsResult,
   type PanelDraftForm,
@@ -171,6 +173,104 @@ export function PanelDetailView({ panel }: { panel: PanelProtocol }) {
   );
 }
 
+/** Display the same revision resolution that guards draft saves. Keep a row for
+ * every choice, even when a refresh returns an empty prompt library. */
+export function PanelQuestionFields({
+  bindings,
+  busy,
+  onChange,
+}: {
+  bindings: ReturnType<typeof resolvePanelQuestions>;
+  busy: boolean;
+  onChange: (keys: string[]) => void;
+}) {
+  const t = useT();
+  const copy = usePanelQuestionCopy();
+  const prefix = useId();
+  const { rows, options } = bindings;
+  const keys = rows.map((row) => row.key);
+  return (
+    <>
+      <div className="text-xs font-medium text-foreground/70">
+        {t("citationAuthoring.panels.questions")}
+      </div>
+      {!options.length && (
+        <p className="text-xs text-amber-600">{t("citationAuthoring.panels.noPrompts")}</p>
+      )}
+      <ol className="space-y-2">
+        {rows.map(({ key, issue }, i) => {
+          const messageId = `${prefix}-issue-${i}`;
+          return (
+            <li key={i} className="flex flex-wrap items-center gap-2">
+              <select
+                className={`${field} mt-0 flex-1 min-w-48`}
+                data-panel-prompt={i + 1}
+                aria-label={`${t("citationAuthoring.panels.questions")} ${i + 1}`}
+                aria-invalid={issue ? true : undefined}
+                aria-describedby={issue ? messageId : undefined}
+                value={key}
+                disabled={busy || !options.length}
+                onChange={(e) => {
+                  const next = [...keys];
+                  next[i] = e.target.value;
+                  onChange(next);
+                }}
+              >
+                {!key && (
+                  <option value="" disabled>
+                    {copy.choose}
+                  </option>
+                )}
+                {issue === "unavailable" && (
+                  <option value={key} disabled>
+                    {t("citationAuthoring.panels.detail.revision", {
+                      id: key.split(":")[0],
+                      revision: key.split(":")[1],
+                    })}
+                  </option>
+                )}
+                {options.map(({ key: optionKey, prompt }) => (
+                  <option key={optionKey} value={optionKey}>
+                    {prompt.text.slice(0, 90)} · r{prompt.revision} · {prompt.language}
+                  </option>
+                ))}
+              </select>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={busy}
+                onClick={() => onChange(keys.filter((_, j) => j !== i))}
+              >
+                {t("citationAuthoring.common.remove")}
+              </Button>
+              {issue && (
+                <p
+                  id={messageId}
+                  data-panel-binding-issue={issue}
+                  role="alert"
+                  className="basis-full text-xs text-destructive"
+                >
+                  {copy[issue]}
+                </p>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        disabled={busy || !options.length || rows.length >= MAX_QUESTIONS}
+        onClick={() => onChange([...keys, ""])}
+      >
+        {t("citationAuthoring.panels.addQuestion")}
+      </Button>
+    </>
+  );
+}
+
 /**
  * Owner draft → explicit review → approve-and-lock flow over the RELEASED P2 contracts (`readCitationProtocolFn`,
  * `saveCitationPanelDraftFn`, `lockCitationPanelFn`). Every question binds to a saved prompt revision (the RPC
@@ -303,8 +403,10 @@ export function CitationPanelProtocolPanel({
       form: formFromPanel(panel),
     });
   }
+  const bindings = editing ? resolvePanelQuestions(editing.form, prompts) : null;
+  const canSave = !busy && !evidence.isFetching && !evidence.isError && !!bindings?.valid;
   async function saveDraft() {
-    if (!editing || busy) return;
+    if (!editing || !canSave) return;
     const built = buildPanelDraft(editing.form, editing.panelId, editing.expected, prompts);
     if (!built.ok) {
       setIssues(built.issues);
@@ -780,67 +882,13 @@ export function CitationPanelProtocolPanel({
                   </select>
                 </label>
               </fieldset>
-              <div className="text-xs font-medium text-foreground/70">
-                {t("citationAuthoring.panels.questions")}
-              </div>
-              {prompts.length === 0 ? (
-                <p className="text-xs text-amber-600">{t("citationAuthoring.panels.noPrompts")}</p>
-              ) : (
-                <ol className="space-y-2">
-                  {editing.form.questionKeys.map((key, i) => (
-                    <li key={i} className="flex flex-wrap items-center gap-2">
-                      <select
-                        className={`${field} mt-0 flex-1 min-w-48`}
-                        aria-label={`${t("citationAuthoring.panels.questions")} ${i + 1}`}
-                        value={key}
-                        disabled={busy}
-                        onChange={(e) => {
-                          const next = [...editing.form.questionKeys];
-                          next[i] = e.target.value;
-                          update({ questionKeys: next });
-                        }}
-                      >
-                        {prompts.map((p) => (
-                          <option key={`${p.id}:${p.revision}`} value={`${p.id}:${p.revision}`}>
-                            {p.text.slice(0, 90)} · r{p.revision} · {p.language}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        disabled={busy}
-                        onClick={() =>
-                          update({
-                            questionKeys: editing.form.questionKeys.filter((_, j) => j !== i),
-                          })
-                        }
-                      >
-                        {t("citationAuthoring.common.remove")}
-                      </Button>
-                    </li>
-                  ))}
-                </ol>
+              {bindings && (
+                <PanelQuestionFields
+                  bindings={bindings}
+                  busy={busy || evidence.isFetching}
+                  onChange={(questionKeys) => update({ questionKeys })}
+                />
               )}
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                disabled={
-                  busy || prompts.length === 0 || editing.form.questionKeys.length >= MAX_QUESTIONS
-                }
-                onClick={() =>
-                  update({
-                    questionKeys: [
-                      ...editing.form.questionKeys,
-                      `${prompts[0].id}:${prompts[0].revision}`,
-                    ],
-                  })
-                }
-              >
-                {t("citationAuthoring.panels.addQuestion")}
-              </Button>
               {editing.form.kind === "discovery" ? (
                 <fieldset className="grid gap-3 sm:grid-cols-3" disabled={busy}>
                   <legend className="text-xs font-medium text-foreground/70">
@@ -901,7 +949,7 @@ export function CitationPanelProtocolPanel({
                 </ul>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" type="submit" disabled={busy}>
+                <Button size="sm" type="submit" data-panel-save disabled={!canSave}>
                   {t("citationAuthoring.panels.saveDraft", { version: editing.expected + 1 })}
                 </Button>
                 <Button
