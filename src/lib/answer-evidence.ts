@@ -63,6 +63,7 @@ const captureContextLeaf = z.union([captureContextScalar, z.array(captureContext
 const captureContextValue = z.record(
   z.union([captureContextLeaf, z.array(captureContextLeaf).max(256), z.record(captureContextLeaf)]),
 );
+const captureTimestamp = z.string().datetime({ offset: true });
 export const answerEvidenceSchema = z
   .object({
     promptId: z.string().uuid(),
@@ -71,7 +72,7 @@ export const answerEvidenceSchema = z
     mode: z.enum(["consumer-web", "api", "search"]),
     method: text(120),
     modelVersion: text(120).nullable(),
-    capturedAt: z.string().datetime({ offset: true }),
+    capturedAt: captureTimestamp,
     status: z.enum(["complete", "failed", "truncated"]),
     rawAnswer: z.string().max(50000),
     citations: z.array(url).max(100),
@@ -285,6 +286,40 @@ export type EvidenceCohort = {
   eligibleAnswerIds: string[];
   domains: DomainCoverage[];
 };
+// Legacy manual entry can contain a literal placeholder, including the localized UI label.
+// Match whole values only and leave the stored text (and real version identifiers) untouched.
+const unknownModelLabels = new Set([
+  "",
+  "?",
+  "-",
+  "—",
+  "n/a",
+  "none",
+  "null",
+  "unknown",
+  "not known",
+  "unspecified",
+  "not specified",
+  "not provided",
+  "unavailable",
+  "nieznany",
+  "nieznana",
+  "nieznane",
+  "nie podano",
+  "brak",
+  "brak danych",
+  "okänd",
+  "okänt",
+  "ej angiven",
+  "ej angivet",
+  "ukendt",
+  "ukendte",
+  "ikke angivet",
+  "uoplyst",
+]);
+export function isUnknownModelVersion(value: string | null | undefined): boolean {
+  return value == null || unknownModelLabels.has(value.normalize("NFKC").trim().toLowerCase());
+}
 export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string): EvidenceCohort[] {
   const after = Date.parse(start),
     before = Date.parse(end);
@@ -294,9 +329,15 @@ export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string)
   // outside the window still retires the original inside it.
   const superseded = supersededAnswerIds(rows);
   const groups = new Map<string, EvidenceCohort>();
+  const seen = new Set<string>();
   for (const r of rows) {
+    const id = canonicalUuid(r.id);
+    if (superseded.has(id) || seen.has(id)) continue;
+    // Date.parse alone can silently normalize an impossible calendar date into the window.
+    if (!captureTimestamp.safeParse(r.input.capturedAt).success) continue;
     const at = Date.parse(r.input.capturedAt);
-    if (superseded.has(canonicalUuid(r.id)) || at < after || at >= before) continue;
+    if (!Number.isFinite(at) || at < after || at >= before) continue;
+    seen.add(id);
     // Declared comparable dimensions of the immutable prompt snapshot and capture (half-open UTC window).
     const cohort = JSON.stringify([
       canonicalUuid(r.prompt.id),
@@ -308,10 +349,14 @@ export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string)
       r.input.method,
       r.input.modelVersion,
     ]);
-    // Unknown is not evidence of a shared model version. Keep each such
-    // observation independent even when all other declared dimensions match.
+    // Only the protocol layer can establish comparable panel slots, locations and sessions.
+    // Keep each such answer inspectable on its own, even when every ordinary label matches.
     const key =
-      r.input.modelVersion === null ? JSON.stringify([cohort, canonicalUuid(r.id)]) : cohort;
+      r.input.captureContext !== undefined
+        ? JSON.stringify(["protocol", id])
+        : isUnknownModelVersion(r.input.modelVersion)
+          ? JSON.stringify([cohort, id])
+          : cohort;
     const g = groups.get(key) ?? {
       key,
       sample: r,
