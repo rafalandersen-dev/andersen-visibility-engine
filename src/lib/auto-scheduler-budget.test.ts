@@ -1,3 +1,4 @@
+import { createClient } from "@supabase/supabase-js";
 import { GenerationResultUnavailableError } from "./generation-result.server";
 import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { runMonthlyAutoScheduler } from "./auto-scheduler.server";
@@ -20,6 +21,8 @@ const mocks = vi.hoisted(() => ({
   releaseLease: vi.fn(),
   insert: vi.fn(),
   queue: vi.fn(),
+  request: vi.fn<typeof fetch>(),
+  http: false,
 }));
 vi.mock("./weekly-preparation.server", () => ({ readSchedulerControl: mocks.control }));
 vi.mock("./scheduler-approval.server", () => ({
@@ -50,12 +53,21 @@ vi.mock("./workspace.server", () => ({
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
     rpc: mocks.heartbeat,
-    from() {
+    from(table: string) {
+      // Only test the installed client against a local simulated transport.
+      if (mocks.http)
+        return createClient("https://isolated.example.invalid", "local-fixture", {
+          auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false },
+          global: { fetch: mocks.request },
+        }).from(table);
       return {
         insert: mocks.insert,
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
         in: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockReturnThis(),
+        abortSignal: vi.fn().mockReturnThis(),
+        retry: vi.fn().mockReturnThis(),
         then(resolve: (v: unknown) => unknown) {
           return Promise.resolve(mocks.queue()).then(resolve);
         },
@@ -72,7 +84,9 @@ beforeEach(() => {
   mocks.control.mockResolvedValue({ engine: "monthly", revision: 1 });
   vi.stubEnv("RESEND_API_KEY", "");
   mocks.remaining.mockResolvedValue(3);
-  mocks.queue.mockReturnValue({ data: [], error: null });
+  mocks.http = false;
+  mocks.request.mockReset();
+  mocks.queue.mockReturnValue({ data: [], error: null, count: 0 });
   mocks.acquire.mockResolvedValue("00000000-0000-4000-8000-000000000010");
   mocks.assertLease.mockResolvedValue(undefined);
   mocks.releaseLease.mockResolvedValue(undefined);
@@ -144,13 +158,63 @@ describe("autopilot budget failures", () => {
   it.each([
     { data: null, error: { message: "unavailable" } },
     { data: null, error: null },
-    { data: [{ publish_at: "invalid" }], error: null },
+    { data: [{ publish_at: "invalid" }], error: null, count: 1 },
+    { data: [], error: null },
+    { data: [], error: null, count: null },
+    { data: [], error: null, count: 1 },
+    { data: [], error: null, count: -1 },
+    { data: [], error: null, count: "0" },
+    { data: [{ publish_at: "2026-10-01T09:00:00" }], error: null, count: 1 },
+    { data: [{ publish_at: "2026-02-30T06:00:00+00:00" }], error: null, count: 1 },
+    { data: [{ publish_at: "2026-10-01T09:00:00+02:00" }], error: null, count: 0 },
   ])("does not spend when existing bookings cannot be verified", async (result) => {
     mocks.queue.mockReturnValue(result);
     const summary = await runMonthlyAutoScheduler(now);
     expect(summary.projects[0].error).toContain("queue unavailable");
+    expect(mocks.releaseLease).toHaveBeenCalledExactlyOnceWith(
+      "user",
+      "p1",
+      "00000000-0000-4000-8000-000000000010",
+    );
+    expect(mocks.remaining).not.toHaveBeenCalled();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    expect(mocks.insert).not.toHaveBeenCalled();
     expect(mocks.generate).not.toHaveBeenCalled();
     expect(mocks.discover).not.toHaveBeenCalled();
+  });
+  it.each([-2, 0.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects an invalid remaining allowance %s before work",
+    async (amount) => {
+      mocks.remaining.mockResolvedValue(amount);
+      const result = await runMonthlyAutoScheduler(now);
+      expect(result.projects[0].error).toContain("AI work is paused");
+      expect(mocks.releaseLease).toHaveBeenCalledOnce();
+      expect(mocks.discover).not.toHaveBeenCalled();
+      expect(mocks.generate).not.toHaveBeenCalled();
+      expect(mocks.insert).not.toHaveBeenCalled();
+      expect(mocks.mutate).not.toHaveBeenCalled();
+    },
+  );
+  it("preserves the unlimited allowance for the verified owner", async () => {
+    mocks.remaining.mockResolvedValue(-1);
+    mocks.generate.mockResolvedValue({ markdown: "Saved", hookProposals: [] });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(result.projects[0]).toMatchObject({
+      remainingQuota: -1,
+      slots: 9,
+      target: 9,
+      quotaSkipped: 0,
+    });
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+  });
+  it("keeps an uncertain lease release visible after a failed booking read", async () => {
+    mocks.queue.mockReturnValue({ data: [], count: 1, error: null });
+    mocks.releaseLease.mockRejectedValueOnce(Error("Scheduler completion needs recovery review."));
+    const result = await runMonthlyAutoScheduler(now);
+    expect(result.projects[0].error).toContain("recovery review");
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+    expect(mocks.remaining).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
   });
   it("resumes with the remaining quota without subtracting prior usage again", async () => {
     workspace.content = [{ id: "old", projectId: "p1", autoScheduledFor: "2026-10" }];
@@ -414,6 +478,33 @@ describe("monthly automation authorization and summaries", () => {
   });
   afterEach(() => vi.unstubAllGlobals());
 
+  it.each(["approve_first", "auto_publish"])(
+    "reports a partial queue without spending in %s",
+    async (mode) => {
+      project().autoScheduler = { ...config, mode };
+      mocks.queue.mockReturnValue({ data: [], count: 1, error: null });
+      const summary = await runMonthlyAutoScheduler(now);
+      expect(summary.projects[0]).toMatchObject({
+        armed: 0,
+        generated: 0,
+        summaryEmailStatus: "accepted",
+      });
+      expect(send).toHaveBeenCalledTimes(1);
+      const email = JSON.parse(send.mock.calls[0][1].body);
+      expect(email.to).toEqual([recipient]);
+      expect(email.html).toContain("queue unavailable");
+      expect(email.html).not.toContain("Quota at start");
+      expect(mocks.heartbeat.mock.calls[0][1].summary.projects[0]).toMatchObject({
+        generated: 0,
+        armed: 0,
+        summaryEmailStatus: "accepted",
+        error: expect.stringContaining("queue unavailable"),
+      });
+      expect(mocks.remaining).not.toHaveBeenCalled();
+      expect(mocks.generate).not.toHaveBeenCalled();
+      expect(mocks.insert).not.toHaveBeenCalled();
+    },
+  );
   it("keeps an invalid weekly schedule out of the monthly report", async () => {
     project().autoScheduler = { ...config, weekdays: "3" };
     mocks.control.mockResolvedValue({ engine: "weekly", revision: 2 });
@@ -646,5 +737,83 @@ describe("monthly automation authorization and summaries", () => {
     expect(body.to).toEqual([recipient]);
     expect(body.html).toContain("Quota at start: 2");
     expect(body.html).toContain("Empty: 7");
+  });
+});
+
+describe("monthly booking evidence before generation", () => {
+  const due = { publish_at: "2026-10-01T07:00:00.123456+00:00" };
+  const response = (rows: unknown[], range?: string) =>
+    Response.json(rows, { headers: range ? { "content-range": range } : {} });
+  beforeEach(() => {
+    mocks.http = true;
+    mocks.remaining.mockResolvedValue(0);
+  });
+  it("requests only active project instants with an exact count and reserves an offset-equivalent minute", async () => {
+    mocks.request.mockResolvedValueOnce(response([due], "0-0/1"));
+    const summary = await runMonthlyAutoScheduler(now);
+    expect(summary.projects[0]).toMatchObject({ slots: 8, target: 0, quotaSkipped: 8 });
+    expect(mocks.request).toHaveBeenCalledTimes(1);
+    const [url, opts] = mocks.request.mock.calls[0];
+    const request = new URL(String(url));
+    expect(request.pathname).toBe("/rest/v1/scheduled_publishes");
+    expect(opts?.method).toBe("GET");
+    expect(new Headers(opts?.headers).get("prefer")).toBe("count=exact");
+    expect(opts?.signal).toBeTruthy();
+    expect(Object.fromEntries(request.searchParams)).toEqual({
+      select: "publish_at",
+      user_id: "eq.user",
+      project_id: "eq.p1",
+      status: "in.(pending,publishing,review_required)",
+      limit: "1001",
+    });
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ["empty", 0, 9],
+    ["at the limit", 1000, 8],
+  ] as const)("accepts a complete response %s", async (_, size, slots) => {
+    mocks.request.mockResolvedValueOnce(
+      response(Array(size).fill(due), size ? "0-999/1000" : "*/0"),
+    );
+    expect((await runMonthlyAutoScheduler(now)).projects[0]).toMatchObject({
+      slots,
+      quotaSkipped: slots,
+    });
+    expect(mocks.remaining).toHaveBeenCalledOnce();
+  });
+  it.each([
+    ["no total", () => response([due])],
+    ["short page", () => response([due], "0-0/2")],
+    ["unknown count", () => response([due], "0-0/*")],
+    ["too many active bookings", () => response(Array(1001).fill(due), "0-1000/1001")],
+    [
+      "failed transport",
+      () => {
+        throw Error("private provider details");
+      },
+    ],
+  ] as const)("stops only the affected project before paid work on %s", async (_, first) => {
+    workspace.projects = [
+      ...(workspace.projects as object[]),
+      { id: "p2", name: "Second", autoScheduler: { enabled: true } },
+    ];
+    mocks.request
+      .mockImplementationOnce(async () => first())
+      .mockResolvedValueOnce(response([], "*/0"));
+    const result = await runMonthlyAutoScheduler(now);
+    expect(result.projects).toHaveLength(2);
+    expect(result.projects[0]).toMatchObject({
+      error: expect.stringContaining("queue unavailable"),
+      armed: 0,
+      generated: 0,
+    });
+    expect(result.projects[1]).toMatchObject({ projectId: "p2", slots: 9, quotaSkipped: 9 });
+    expect(mocks.remaining).toHaveBeenCalledOnce();
+    expect(mocks.request).toHaveBeenCalledTimes(2);
+    expect(mocks.releaseLease).toHaveBeenCalledTimes(2);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.discover).not.toHaveBeenCalled();
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(JSON.stringify(mocks.heartbeat.mock.calls)).not.toContain("private provider details");
   });
 });

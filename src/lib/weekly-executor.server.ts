@@ -334,20 +334,18 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
           throw new Error("weekly_test_window_closed");
       }
     }
-    // A compact plan is never authority to start work. Re-read the full
-    // inputs under lease, retaining the original revision for the final guard.
-    if (compact) {
-      const fresh = await readWeeklyPreparation(scope, week, now);
-      if (
-        !fresh.enabled ||
-        !fresh.due ||
-        fresh.control.engine !== "weekly" ||
-        fresh.control.revision !== readiness.control.revision ||
-        fresh.period !== period
-      )
-        throw new Error("weekly_context_changed");
-      readiness = fresh;
-    }
+    // An owner can book a slot while we wait for the lease, even when planning
+    // used the full workspace. Recheck the queue and original control revision.
+    const fresh = await readWeeklyPreparation(scope, week, now);
+    if (
+      !fresh.enabled ||
+      !fresh.due ||
+      fresh.control.engine !== "weekly" ||
+      fresh.control.revision !== readiness.control.revision ||
+      fresh.period !== period
+    )
+      throw new Error("weekly_context_changed");
+    readiness = fresh;
     await assertActive();
     let stages = await readWeeklyStages(scope, period);
     for (const completed of stages.filter(

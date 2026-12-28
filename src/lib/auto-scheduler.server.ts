@@ -112,12 +112,13 @@ export interface AutoScheduleRunSummary {
  * are not in the generated client types. supabaseAdmin is a Proxy — always
  * call from()/rpc() as methods, never detach them.
  */
-interface QueryChain extends PromiseLike<{ data: unknown; error: { message: string } | null }> {
-  select: (cols: string) => QueryChain;
-  insert: (row: Record<string, unknown>) => QueryChain;
-  eq: (col: string, v: unknown) => QueryChain;
-  in: (col: string, v: unknown[]) => QueryChain;
-  maybeSingle: () => PromiseLike<{ data: unknown; error: { message: string } | null }>;
+interface QueryChain extends PromiseLike<{ data: unknown; error: unknown; count: number | null }> {
+  select(cols: string, options: { count: "exact" }): QueryChain;
+  eq(col: string, v: unknown): QueryChain;
+  in(col: string, v: unknown[]): QueryChain;
+  limit(max: number): QueryChain;
+  abortSignal(signal: AbortSignal): QueryChain;
+  retry(on: false): QueryChain;
 }
 interface AdminClient {
   from: (table: string) => QueryChain;
@@ -144,21 +145,27 @@ async function bookedInstants(
   content: ContentAsset[],
 ): Promise<string[]> {
   const db = await admin();
-  const { data, error } = await db
+  // A capped page could hide an occupied minute. Count only active bookings
+  // on this project and reject incomplete results before requesting quota.
+  const { data, error, count } = await db
     .from("scheduled_publishes")
-    .select("publish_at")
+    .select("publish_at", { count: "exact" })
     .eq("user_id", userId)
     .eq("project_id", projectId)
-    .in("status", ["pending", "publishing", "review_required"]);
-  if (
-    error ||
-    !Array.isArray(data) ||
-    data.some(
-      (r) => !r || typeof r.publish_at !== "string" || !Number.isFinite(Date.parse(r.publish_at)),
-    )
-  )
-    throw new Error("Scheduler queue unavailable; preparation paused.");
-  const queue = data.map((r) => String(r.publish_at));
+    .in("status", ["pending", "publishing", "review_required"])
+    .limit(1001)
+    .abortSignal(AbortSignal.timeout(10_000))
+    .retry(false);
+  if (error !== null || !Array.isArray(data) || data.length !== count || data.length > 1000)
+    throw Error("incomplete_queue");
+  const instant = z
+    .string()
+    .datetime({ offset: true })
+    .refine((value) => Number.isFinite(Date.parse(value)));
+  const queue = z
+    .array(z.object({ publish_at: instant }))
+    .parse(data)
+    .map((r) => r.publish_at);
   const mirrors = content.map((a) => a.scheduledPublishAt).filter((v): v is string => Boolean(v));
   return [...queue, ...mirrors].filter(Boolean);
 }
@@ -327,8 +334,8 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
           project.id,
           `${planned.year}-${String(planned.month).padStart(2, "0")}`,
         );
-        // This is the only post-claim read that precedes all work. A rejection
-        // here cannot hide an in-flight generation, so release our own token.
+        // This snapshot and the queue and allowance checks below all precede
+        // any paid work. A failure at this point can release our own token.
         const snapshot = await monthlySnapshot(current).catch(async (error) => {
           await releaseSchedulerLease(userId, project.id, lease);
           throw error;
@@ -446,19 +453,34 @@ async function runForProject(
   }
 
   // ---- 1. Slots, quota, target -------------------------------------------
-  const booked = await bookedInstants(
-    userId,
-    projectId,
-    content.filter((a) => a.projectId === projectId),
-  );
   const plannedKey = `${planned.year}-${String(planned.month).padStart(2, "0")}`;
-  const slots = unfilledSchedulerSlots(
-    computeMonthlySlots(planned.year, planned.month, cfg),
-    booked,
-    content.filter((a) => a.projectId === projectId && a.autoScheduledFor === plannedKey),
-  );
+  // Only release a failed preflight. Once work can reach a provider an
+  // ambiguous outcome must stay protected by the existing recovery path.
+  let slots: ReturnType<typeof unfilledSchedulerSlots>;
+  try {
+    const booked = await bookedInstants(
+      userId,
+      projectId,
+      content.filter((a) => a.projectId === projectId),
+    );
+    slots = unfilledSchedulerSlots(
+      computeMonthlySlots(planned.year, planned.month, cfg),
+      booked,
+      content.filter((a) => a.projectId === projectId && a.autoScheduledFor === plannedKey),
+    );
+  } catch {
+    await releaseSchedulerLease(userId, projectId, lease);
+    throw new Error("Scheduler queue unavailable. Preparation paused.");
+  }
   report.slots = slots.length;
-  report.remainingQuota = await remainingAiUsage({ userId, bucket: "contentGeneration", now });
+  try {
+    report.remainingQuota = await remainingAiUsage({ userId, bucket: "contentGeneration", now });
+    if (!Number.isSafeInteger(report.remainingQuota) || report.remainingQuota < -1)
+      throw new UsageUnavailableError("contentGeneration");
+  } catch {
+    await releaseSchedulerLease(userId, projectId, lease);
+    throw new UsageUnavailableError("contentGeneration");
+  }
   // Remaining quota already excludes prior usage. Remove delivered drafts from
   // calendar capacity first, then cap only the new work by remaining quota.
   report.target = runTarget(slots.length, report.remainingQuota);
