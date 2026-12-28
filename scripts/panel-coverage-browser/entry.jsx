@@ -122,7 +122,7 @@ const EXPECT = {
     erasedExtra: 0,
     excluded: 1,
   },
-  [`${D}:4`]: { observed: 0, erased: 0, never: "40", liveExtra: 0, erasedExtra: 0, excluded: 0 },
+  [`${D}:3`]: { observed: 0, erased: 0, never: "40", liveExtra: 0, erasedExtra: 0, excluded: 0 },
 };
 fixture.datasets.p =
   variant === "empty"
@@ -189,14 +189,28 @@ fixture.datasets.q = {
   ],
   erasureOverflow: 0,
 };
-// The single allowed synthetic write: locking D v3 stores a locked v4 (as the server's lock does) and its
-// explicit, freshly read report.
+// This independent project starts with a draft and no discovery lock. Reusing the
+// panel ID also checks that the lock in project p does not disable project r.
+fixture.datasets.r = {
+  prompts,
+  panels: [panel(D, 1, "draft")],
+  brandRuns: [],
+  reports: [],
+  erasureOverflow: 0,
+};
+// The only permitted synthetic write is this project's FIRST discovery lock.
 fixture.lock = (data) => {
   const set = fixture.datasets[data.projectId];
   const head = set.panels.find(
     (p) => p.panelId === data.panelId && p.version === data.expectedVersion,
   );
-  if (!head || head.status !== "draft") throw Error("Synthetic lock refused: not the draft head");
+  if (
+    !head ||
+    head.status !== "draft" ||
+    set.panels.some((p) => p.panelId === head.panelId && p.version > head.version) ||
+    set.panels.some((p) => p.kind === "discovery" && p.status === "locked")
+  )
+    throw Error("Synthetic lock refused: stale draft or existing discovery lock");
   const locked = {
     ...head,
     version: head.version + 1,
@@ -226,6 +240,14 @@ function App() {
           onClick={() => setProjectId((p) => (p === "p" ? "q" : "p"))}
         >
           Switch project
+        </button>
+        <button
+          type="button"
+          className="rounded border px-2 py-1"
+          data-fixture="fresh"
+          onClick={() => setProjectId("r")}
+        >
+          First approval
         </button>
       </p>
       {/* Keyed by owner + project, exactly as the citation-review route keys this subtree. */}
@@ -396,35 +418,23 @@ async function runCheck() {
       d.querySelector("summary").click();
       await waitFor(() => !d.open, "details closed");
     });
-    await step("locking the draft refreshes coverage; one exact synthetic write", async () => {
-      const before = reads("readResolvedCapturesFn");
-      const head = [...document.querySelectorAll("li")].find(
-        (li) =>
-          li.textContent.includes(t("citationAuthoring.panels.version", { version: 3 })) &&
-          buttonIn(li, t("citationAuthoring.panels.reviewLock")),
-      );
-      buttonIn(head, t("citationAuthoring.panels.reviewLock")).click();
-      const region = await waitFor(
-        () => document.querySelector('section[role="region"]'),
-        "lock review",
-      );
-      buttonIn(region, t("citationAuthoring.panels.lock")).click();
-      await waitFor(() => versions()[0] === `${D}:4`, "new locked version in coverage");
-      eq(versions(), [`${D}:4`, `${D}:2`, `${D}:1`, `${B}:1`], "versions after lock");
-      eq(shown(`${D}:4`), EXPECT[`${D}:4`], "D v4");
-      assert(reads("readResolvedCapturesFn") > before, "coverage was read again after the lock");
-      eq(
-        writes(),
-        [
-          {
-            name: "lockCitationPanelFn",
-            write: true,
-            data: { projectId: "p", expectedOwnerId: OWNER, panelId: D, expectedVersion: 3 },
-          },
-        ],
-        "exact write audit",
-      );
-    });
+    await step(
+      "historical discovery locks preserve draft access and prevent another review",
+      async () => {
+        await waitFor(
+          () => document.querySelector("[data-discovery-lock]"),
+          "existing lock guidance",
+        );
+        assert(!buttonIn(document, t("citationAuthoring.panels.reviewLock")), "no second approval");
+        assert(buttonIn(document, t("citationAuthoring.panels.edit")), "draft remains editable");
+        buttonIn(document, t("citationAuthoring.panels.new")).click();
+        const form = await waitFor(() => document.querySelector("form"), "new draft form");
+        eq(form.querySelector("select").value, "discovery", "no silent switch to brand");
+        assert(form.querySelector('[role="status"]'), "draft-only warning");
+        buttonIn(form, t("citationAuthoring.common.cancel")).click();
+        eq(writes(), [], "viewing and cancelling drafts writes nothing");
+      },
+    );
     await step(
       "a failed refresh with cached numbers shows the error, never the stale numbers",
       async () => {
@@ -437,7 +447,7 @@ async function runCheck() {
         assert(!versions().length, "no stale numbers");
         fixture.failCoverage = false;
         await client.invalidateQueries({ queryKey: ["citation-coverage"] });
-        await waitFor(() => versions().length === 4, "numbers after a good read");
+        await waitFor(() => versions().length === 3, "numbers after a good read");
       },
     );
     await step("switching project never shows the other project's coverage", async () => {
@@ -456,7 +466,42 @@ async function runCheck() {
         "q observed",
       );
       document.querySelector('[data-fixture="switch-project"]').click();
-      await waitFor(() => versions().length === 4, "project p again");
+      await waitFor(() => versions().length === 3, "project p again");
+    });
+    const review = () => buttonIn(document, t("citationAuthoring.panels.reviewLock"));
+    const region = () => document.querySelector('section[role="region"]');
+    await step("a refreshed draft needs its own review", async () => {
+      document.querySelector('[data-fixture="fresh"]').click();
+      await waitFor(() => review() && !review().disabled, "r draft v1");
+      review().click();
+      await waitFor(region, "first review");
+      fixture.datasets.r.panels.push(panel(D, 2, "draft"));
+      await client.invalidateQueries({ queryKey: ["citation-protocol", OWNER, "r"] });
+      await waitFor(() => !region() && review() && !review().disabled, "fresh draft");
+      eq(writes(), [], "no automatic approval");
+    });
+    await step("the first approval refreshes coverage with one exact synthetic write", async () => {
+      const before = reads("readResolvedCapturesFn");
+      review().click();
+      const open = await waitFor(region, "review of draft v2");
+      buttonIn(open, t("citationAuthoring.panels.lock")).click();
+      await waitFor(() => versions()[0] === `${D}:3`, "new locked version in coverage");
+      eq(versions(), [`${D}:3`], "version after lock");
+      eq(shown(`${D}:3`), EXPECT[`${D}:3`], "D v3");
+      assert(reads("readResolvedCapturesFn") > before, "coverage refreshed after lock");
+      assert(document.querySelector("[data-discovery-lock]"), "first approval explained");
+      assert(!region() && !review(), "no further review");
+      eq(
+        writes(),
+        [
+          {
+            name: "lockCitationPanelFn",
+            write: true,
+            data: { projectId: "r", expectedOwnerId: OWNER, panelId: D, expectedVersion: 2 },
+          },
+        ],
+        "exact write audit",
+      );
     });
   }
   report.noNetwork = window.__miloNetworkAttempts.length === 0;
