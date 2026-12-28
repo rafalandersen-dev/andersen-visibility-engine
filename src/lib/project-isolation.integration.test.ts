@@ -1,3 +1,11 @@
+import { ownerOperation } from "./project-owner.server";
+import {
+  projectEndpoint,
+  PROJECT_AUTHORIZATION_URL,
+  PROJECT_TOKEN_URL,
+  type ProjectEndpointEvent,
+} from "./project-endpoint.server";
+import { projectManagementService } from "./project-management.server";
 import { PGlite } from "@electric-sql/pglite";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -187,6 +195,7 @@ beforeAll(async () => {
   await db.exec("SET pilot_disconnect.fixture='local-pglite'");
   await db.exec(isolatedDesign());
   await db.exec(readFileSync("scripts/mcp-project-lifecycle/return-design.sql", "utf8"));
+  await db.exec(readFileSync("scripts/mcp-project-lifecycle/manage-design.sql", "utf8"));
   await service();
 }, 60000);
 afterAll(async () => {
@@ -342,8 +351,239 @@ it("keeps read-only online grants separate from replayed offline credentials", a
   );
   expect(await records.revoke(owner, b.target)).toEqual(b.target);
 });
+it("reopens two grants independently and withdraws a single ticket after the original review closes", async () => {
+  const a = await allow(),
+    b = await allow();
+  const first = await exchangeProjectToken(a.exchange, one),
+    second = await exchangeProjectToken(b.exchange, one);
+  if (first.status !== 200 || second.status !== 200) throw Error("Missing grant");
+  for (const target of [a.target, b.target]) {
+    const view = await records.preview(owner, { ...target, collection: "content", key: "guide" });
+    if (!view) throw Error("No preview");
+    const action = { ...target, action: "share", ticket: view.ticket };
+    expect(await records.decide(owner, action)).toEqual(action);
+  }
+  const manage = projectManagementService(one);
+  const request = { expectedOwnerId: owner, limit: 1, after: null };
+  expect(await manage.connections(other, request)).toBeNull();
+  expect(
+    (await manage.connections(other, { ...request, expectedOwnerId: other }))?.connections,
+  ).toEqual([]);
+  const found = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 20; page++) {
+    const view = await manage.connections(owner, { ...request, after: cursor });
+    if (!view) throw Error("Missing connections");
+    expect(view.connections.length).toBeLessThanOrEqual(1);
+    for (const row of view.connections) {
+      expect(found.has(row.grantId)).toBe(false);
+      found.add(row.grantId);
+    }
+    if (!view.next) break;
+    cursor = view.next;
+  }
+  expect(found.has(a.target.grantId) && found.has(b.target.grantId)).toBe(true);
+  const page = await manage.tickets(owner, { ...request, ...a.target });
+  if (!page) throw Error("No ticket list");
+  expect(page.tickets).toHaveLength(1);
+  expect(page.tickets[0]).toMatchObject({ key: "guide", collection: "content", approved: true });
+  expect(JSON.stringify(page)).not.toMatch(
+    /Example content|Studio|NEVER|milo_project_|[a-f0-9]{64}/,
+  );
+  const withdraw = { ...a.target, action: "withdraw", ticket: page.tickets[0].ticket };
+  expect(await manage.decide(owner, { ...withdraw, ...b.target })).toBeNull();
+  expect(await manage.decide(owner, withdraw)).toEqual(withdraw);
+  expect(await manage.decide(owner, withdraw)).toBeNull();
+  expect((await manage.tickets(owner, { ...request, ...a.target }))?.tickets).toEqual([]);
+  expect(await extract(await post(first.body.access_token, "list_content"))).toEqual([]);
+  expect(await extract(await post(second.body.access_token, "list_content"))).toHaveLength(1);
+  const pending = await records.preview(owner, {
+    ...a.target,
+    collection: "content",
+    key: "guide",
+  });
+  const p = await manage.tickets(owner, { ...request, ...a.target });
+  expect(p?.tickets[0]).toMatchObject({ ticket: pending?.ticket, approved: false });
+  const cancel = { ...withdraw, ticket: pending?.ticket };
+  expect(await manage.decide(owner, cancel)).toEqual(cancel);
+  expect(await records.decide(owner, { ...cancel, action: "share" })).toBeNull();
+  const revoke = { ...a.target, action: "revoke" };
+  expect(await manage.decide(owner, revoke)).toEqual(revoke);
+  expect((await post(first.body.access_token)).status).toBe(401);
+  expect(await manage.tickets(owner, { ...request, ...a.target })).toBeNull();
+  expect((await post(second.body.access_token)).status).toBe(200);
+  expect(await manage.decide(owner, { ...revoke, ...b.target })).toEqual({
+    ...revoke,
+    ...b.target,
+  });
+  await unchanged();
+});
+it("meters a pending request, code exchange and refresh without recording credentials", async () => {
+  const events: ProjectEndpointEvent[] = [];
+  const counters = vi.fn(async (_bucket: string, _key: string, _time: string) => 1);
+  const endpoint = {
+    one,
+    bump: counters,
+    sourceKey: "fixture-network",
+    audit: async (e: ProjectEndpointEvent) => {
+      events.push(e);
+    },
+  };
+  const request = await projectEndpoint(
+    "authorization",
+    new Request(PROJECT_AUTHORIZATION_URL + "?" + new URLSearchParams(await ask())),
+    endpoint,
+  );
+  expect(request.status).toBe(200);
+  const init = await request.json();
+  expect(Object.keys(init).sort()).toEqual(["clientId", "req"]);
+  const view = await consent.prepare(
+    owner,
+    { ...init, expectedOwnerId: owner, projectId: "garden" },
+    new Date(Date.now() + 1_800_000).toISOString(),
+  );
+  if (!view) throw Error("No preview");
+  const completion = await finishProjectRequest(
+    owner,
+    {
+      expectedOwnerId: owner,
+      req: init.req,
+      handle: view.candidate.handle,
+      reviewVersion: view.reviewVersion,
+      decision: "allow",
+    },
+    one,
+    fresh(),
+  );
+  if (!completion) throw Error("No receipt");
+  const code = new URL(completion.returnTo).searchParams.get("code")!;
+  const swap = (params: Record<string, string>) =>
+    projectEndpoint(
+      "token",
+      new Request(PROJECT_TOKEN_URL, {
+        method: "POST",
+        body: new URLSearchParams({ ...base, ...params }),
+      }),
+      endpoint,
+    );
+  const result = await swap({
+    code,
+    code_verifier: verifier,
+    redirect_uri: url,
+    grant_type: "authorization_code",
+  });
+  expect(result.headers.get("cache-control")).toBe("no-store");
+  expect(result.status).toBe(200);
+  const minted = await result.json();
+  const rotated = await swap({ grant_type: "refresh_token", refresh_token: minted.refresh_token });
+  expect(rotated.status).toBe(200);
+  expect((await post(minted.access_token)).status).toBe(401);
+  expect(await extract(await post((await rotated.json()).access_token))).toEqual([
+    { id: "garden", name: "Garden" },
+  ]);
+  expect(events.map((e) => e.outcome)).toEqual(["accepted", "accepted", "accepted"]);
+  expect(counters.mock.calls.map((c) => c[0])).toEqual([
+    "token_ip",
+    "token_client",
+    "token_ip",
+    "token_client",
+    "token_ip",
+    "token_client",
+  ]);
+  expect(JSON.stringify([events, counters.mock.calls])).not.toMatch(
+    /sample_app|fixture-network|milo_project_|pkce_example|client.example/,
+  );
+  expect(
+    await records.revoke(owner, { expectedOwnerId: owner, grantId: completion.grantId }),
+  ).toBeTruthy();
+  await unchanged();
+});
+
+it("guards owner decisions separately from connector requests and keeps withdrawal available during rollback", async () => {
+  const actions: unknown[] = [];
+  const request = new Request("https://milogrowth.com/review", {
+    method: "POST",
+    headers: { origin: "https://milogrowth.com", "sec-fetch-site": "same-origin" },
+  });
+  const host = {
+    request,
+    context: { userId: owner },
+    acceptingNewGrants: true,
+    one: vi.fn(one),
+    audit: async (e: unknown) => {
+      actions.push(e);
+    },
+  };
+  const init = await beginProjectRequest(await ask(), one);
+  const selection = { ...init, expectedOwnerId: owner, projectId: "garden" };
+  const otherOrigin = new Request(request, { headers: { origin: "https://other.example" } });
+  const otherSite = new Request(request, {
+    headers: { origin: "https://milogrowth.com", "sec-fetch-site": "cross-site" },
+  });
+  for (const change of [
+    { request: otherOrigin },
+    { request: otherSite },
+    { context: { userId: other } },
+    { context: null },
+    { acceptingNewGrants: false },
+  ])
+    expect(await ownerOperation("prepare", selection, { ...host, ...change })).toBeNull();
+  expect(
+    await ownerOperation("manage", { ...selection, grantId: randomUUID(), action: "allow" }, host),
+  ).toBeNull();
+  expect(host.one).not.toHaveBeenCalled();
+  const view = await ownerOperation("prepare", selection, host);
+  if (!view || !("candidate" in view)) throw Error("No review");
+  const cmd = {
+    expectedOwnerId: owner,
+    req: view.req,
+    handle: view.candidate.handle,
+    reviewVersion: view.reviewVersion,
+    decision: "allow",
+  };
+  expect(await ownerOperation("finish", cmd, { ...host, context: { userId: other } })).toBeNull();
+  const accepted = await ownerOperation("finish", cmd, host);
+  if (!accepted || !("returnTo" in accepted) || !accepted.grantId) throw Error("Approval missing");
+  const target = { expectedOwnerId: owner, grantId: accepted.grantId };
+  const issued = await exchangeProjectToken(
+    {
+      ...base,
+      grant_type: "authorization_code",
+      code: new URL(accepted.returnTo).searchParams.get("code"),
+      redirect_uri: url,
+      code_verifier: verifier,
+    },
+    one,
+  );
+  if (issued.status !== 200) throw Error("Code rejected");
+  const item = await ownerOperation(
+    "preview",
+    { ...target, collection: "content", key: "guide" },
+    host,
+  );
+  if (!item || !("record" in item)) throw Error("No item");
+  const decision = { ...target, action: "share", ticket: item.ticket };
+  expect(await ownerOperation("record", decision, host)).toEqual(decision);
+  const off = { ...host, acceptingNewGrants: false };
+  expect(await ownerOperation("record", decision, off)).toBeNull();
+  const page = { expectedOwnerId: owner, after: null, limit: 10 };
+  expect(await ownerOperation("connections", page, off)).toBeTruthy();
+  expect(await ownerOperation("tickets", { ...target, ...page }, off)).toBeTruthy();
+  const withdraw = { ...decision, action: "withdraw" };
+  expect(await ownerOperation("manage", withdraw, off)).toEqual(withdraw);
+  expect(await extract(await post(issued.body.access_token, "list_content"))).toEqual([]);
+  const revoke = { ...target, action: "revoke" };
+  expect(await ownerOperation("manage", revoke, off)).toEqual(revoke);
+  expect((await post(issued.body.access_token)).status).toBe(401);
+  expect(JSON.stringify(actions)).not.toMatch(/sample_app|guide|garden|milo_project_|[a-f0-9]{8}-/);
+  await unchanged();
+});
+
 it("removes the isolated fixture without touching the old token or the project records", async () => {
   await root();
+  await db.exec(
+    "DROP FUNCTION pilot_bound.connections(uuid,uuid,int),pilot_bound.tickets(uuid,uuid,uuid,int) RESTRICT",
+  );
   await db.exec("DROP FUNCTION pilot_bound.return_context(uuid,uuid,uuid) RESTRICT");
   await db.exec(isolatedRollback());
   expect(await one("SELECT to_regnamespace('pilot_oauth') IS NULL", [])).toBe(true);

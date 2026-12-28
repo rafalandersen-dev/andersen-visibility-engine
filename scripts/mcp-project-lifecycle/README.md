@@ -22,7 +22,15 @@ A project grants access to its name and ID. Individual versions of content, oppo
 
 The service validates a registered callback, state, client, read scopes and PKCE. The owner approves a versioned review. Only the server handles the one-use return target. Its host must withhold the target from logs, cache, analytics and the review component. The [exchange transaction](EXCHANGE.md) derives the owner internally and returns the actual scope and expiration. Token replay can retire a refresh family. Recheck permissions for every request and every message. Failure must never dispatch to the older handler.
 
-The historical consent and transport integration suite uses the new audience over the older disposable schema. Its tests are independent of the rollback rehearsal. The latter uses all seven SQL models plus a separate server-only return context. It installs and removes only its own disposable objects.
+The historical consent and transport integration suite uses the new audience over the older disposable schema. Its tests are independent of the rollback rehearsal. The latter uses all seven SQL models plus a server-only return context and two owner listing functions. It installs and removes only its own disposable objects.
+
+## Owner access and limits
+
+[Saved decisions](MANAGE.md) remain available for withdrawal and grant revocation after navigation, even if the host pauses new approvals. The manager checks the signed-in identity, loads up to five grants or record decisions per page and asks for confirmation on an exact target. A confirmed change discards the old page. Losing a response requires a fresh read before another attempt. The list records decisions. It cannot certify current access.
+
+The owner adapter expects a trusted host to supply authenticated context. It checks the origin, method and expected owner independently of the connector. A paused host will accept only listing, cancellation of pending record reviews, withdrawal and revocation. No caller-provided identity or project credential can replace the host session. This contract does not authenticate a browser by itself.
+
+The request and exchange adapters reuse the existing hourly limits of 30 per source and 15 per client, with separate keys for each operation. Counters run before any transaction. Unavailable counters stop work. A lost audit acknowledgement after an operation leaves the outcome unconfirmed. Verify state before retrying. Logs use only operation and outcome. No integration test sends a credential or calls a provider.
 
 ## Verification
 
@@ -32,11 +40,11 @@ Run the following from the repository root with the locked dependencies.
 - `node scripts/mcp-project-lifecycle/exercise-disconnect.mjs` runs 15 synthetic issuance and disconnect checks.
 - `npm test -- src/lib/project-access.integration.test.ts src/lib/project-request.test.ts src/components/ProjectAccessReview.test.ts src/components/ProjectAccessChooser.test.ts src/components/ProjectRecordReview.test.ts` exercises the service, consent component, dispatcher and in-memory database together. The integration suite loads 14 repository schema files followed by all six designs. All fixture data is synthetic.
 - `node scripts/mcp-project-lifecycle/exercise-isolated.mjs` checks coexistence, refresh rotation, a blocked rollback and a clean teardown.
-- `npm test -- src/lib/project-isolation.integration.test.ts src/lib/project-exchange.test.ts` runs the authorization, exchange, request and owner services with synthetic credentials. One test follows the code through approval, exchange, limited reads, rotation and revocation.
+- `npm test -- src/lib/project-isolation.integration.test.ts src/lib/project-exchange.test.ts src/lib/project-endpoint.test.ts src/lib/project-management.test.ts src/components/ProjectAccessManager.test.ts` runs the authorization, exchange, request and owner services with synthetic credentials. One test follows the code through approval, exchange, limited reads, rotation and revocation.
 - `npm test` also runs the hosted PostgreSQL test on supported GitHub runners. Its five disposable databases cover 12 project cases, 14 record cases, 12 disconnect cases, 15 combined cases, 10 owner approval and revocation cases, and 10 separate-store exchange, refresh and disconnect cases. A skipped suite supplies no evidence of real contention. Verify both jobs and the exact commit.
 
 ## Before a live release
 
-The owner still needs a way to reopen previously approved records and manage existing grants after navigating away. The host needs authenticated owner routes, same-origin request protection, token and discovery endpoints, request limits for authorization and exchange, a persistent rate store and an audit sink. The current service uses injected dependencies. No web request can reach the new path.
+Connect the owner checks to actual authenticated middleware and server-side callback delivery. Implement project-specific discovery, operational limits, permanent counters and an audit sink. The current service uses injected dependencies. No web request can reach the new path.
 
 Measure contention, retirements, orphan retention, simultaneous insertions and recovery after partial outages. Review authorization during suspension and account deletion. Plan, test and approve a compatible migration and rollback before any change to live grants. Keep the existing connector available throughout. The test configuration grants no permission to enable project writes.
