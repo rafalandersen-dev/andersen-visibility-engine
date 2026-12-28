@@ -926,6 +926,9 @@ export function CitationForwardPanel({
         list={list}
         isError={improvements.isError}
         isPending={improvements.isPending}
+        refreshing={improvements.isFetching}
+        paused={improvements.isPaused}
+        listUpdatedAt={improvements.dataUpdatedAt}
         rows={rows}
         opportunities={opportunities}
         initialOpen={initialOpenImprovementId ?? null}
@@ -945,6 +948,9 @@ function ImprovementList({
   list,
   isError,
   isPending,
+  refreshing,
+  paused,
+  listUpdatedAt,
   rows,
   opportunities,
   initialOpen,
@@ -955,6 +961,9 @@ function ImprovementList({
   list: CitationImprovementSummary[];
   isError: boolean;
   isPending: boolean;
+  refreshing: boolean;
+  paused: boolean;
+  listUpdatedAt: number;
   rows: Parameters<typeof findingLink>[1];
   opportunities: Parameters<typeof taskStatus>[0];
   initialOpen: string | null;
@@ -990,7 +999,9 @@ function ImprovementList({
   // 20260928120000): both need the fresh detail before they count.
   const attestedIds = readinessDetailIds(list);
   const attested = useQuery({
-    queryKey: ["citation-improvement-attested", ownerId, projectId, attestedIds.join(",")],
+    // A successful list refresh can revoke an observation without changing
+    // the immutable improvement IDs. Resolve details for this list read.
+    queryKey: ["citation-improvement-attested", ownerId, projectId, listUpdatedAt, attestedIds],
     // Codex N2/S2: keep the WHOLE fresh detail (its own live status), not only the immutable record; readiness
     // counts a head only while the newer detail read still says owner_attested with a recorded baseline.
     queryFn: async () => {
@@ -1002,7 +1013,8 @@ function ImprovementList({
       );
       return new Map<string, AttestedDetail>(entries);
     },
-    enabled: attestedIds.length > 0,
+    enabled: !isError && !isPending && !paused && !refreshing && attestedIds.length > 0,
+    gcTime: 0,
     staleTime: 0,
     retry: false,
   });
@@ -1110,16 +1122,20 @@ function ImprovementList({
       setBusy(false);
     }
   }
-  // Codex P3: a pending list read or a pending detail read is never shown as a measured zero; only a LOADED
-  // (possibly empty) list with its needed details yields counts.
-  const readinessState: "unavailable" | "loading" | "ready" =
-    isError || attested.isError
-      ? "unavailable"
-      : isPending || (attestedIds.length > 0 && attested.data === undefined)
-        ? "loading"
-        : "ready";
   const readiness = retestReadiness(list, attested.data ?? new Map());
-
+  const needsDetails = attestedIds.length > 0;
+  // Cached query data is still populated during a refetch. It cannot support
+  // a current readiness count until the fresh list and details have settled.
+  const readinessState: "unavailable" | "loading" | "ready" =
+    isError || paused || (needsDetails && (attested.isError || attested.isPaused))
+      ? "unavailable"
+      : isPending ||
+          refreshing ||
+          (needsDetails && (attested.isFetching || attested.data === undefined))
+        ? "loading"
+        : readiness.incomplete
+          ? "unavailable"
+          : "ready";
   return (
     <div className="space-y-3">
       <h4 className="text-sm font-medium">{t("citationForward.improvement.listTitle")}</h4>

@@ -1049,7 +1049,59 @@ describe("change-kind binding (candidate 20260928120000): artifact → approval 
         verifiedAt: null,
       }),
     );
-    expect(retestReadiness([independent, disputed, legacy], now).distinctVerified).toBe(1);
+    expect(retestReadiness([independent, disputed, legacy], now)).toMatchObject({
+      distinctVerified: 1,
+      independentlyInspected: 0,
+      disputed: 2,
+    });
+    // The logical ID and version need not change when an inspection is disputed.
+    const cached = new Map(details);
+    cached.set(
+      disputed.id,
+      detailOf(disputed, verified({ improvementId: disputed.improvementId }), {
+        independentStatus: "independently_inspected",
+        verifiedEligible: true,
+        verifiedAt: "2026-09-27T13:00:00Z",
+      }),
+    );
+    expect(retestReadiness([disputed], cached)).toMatchObject({
+      disputed: 1,
+      independentlyInspected: 0,
+      distinctVerified: 0,
+    });
+    expect(
+      retestReadiness([{ ...disputed, independentStatus: "none" }], cached).distinctVerified,
+    ).toBe(0);
+    const wrongRecord = new Map(details);
+    wrongRecord.set(
+      independent.id,
+      detailOf(
+        independent,
+        { ...changeRecord, improvementId: legacy.improvementId },
+        {
+          independentStatus: "independently_inspected",
+          verifiedEligible: true,
+          verifiedAt: "2026-09-27T13:00:00Z",
+        },
+      ),
+    );
+    expect(retestReadiness([independent], wrongRecord).distinctVerified).toBe(0);
+
+    // A detail response from the old API cannot supply the live projection
+    // requested by the current list, even if it retains the earlier attestation.
+    const mixed = new Map(details);
+    mixed.set(legacy.id, detailOf(legacy, verified({ improvementId: legacy.improvementId })));
+    expect(
+      retestReadiness(
+        [{ ...legacy, verifiedEligible: true, verifiedAt: "2026-09-27T13:00:00Z" }],
+        mixed,
+      ),
+    ).toMatchObject({ incomplete: true, distinctVerified: 0 });
+    expect(retestReadiness([independent], wrongRecord).incomplete).toBe(true);
+    expect(retestReadiness([legacy], mixed)).toMatchObject({
+      incomplete: false,
+      distinctVerified: 1,
+    });
     // An eligible detail without an orderable instant or without baselines never counts.
     const bad = new Map(details);
     bad.set(

@@ -933,6 +933,154 @@ describe("descriptive counts and comparable pairs (CI11-T19, T20, T21, T38)", ()
       "follow_up_before_both_improvements",
     );
   });
+  describe("the first pilot proof bounds every question's baseline (§5.3, CI11-T38)", () => {
+    const rounds = { baseline: 1, followUp: 4 };
+    const weeks = ["09-16", "09-23", "09-30", "10-07"].map((day, i) => ({
+      round: i + 1,
+      intendedAt: `2026-${day}T09:00:00Z`,
+    }));
+    const p = panelProtocolSchema.parse({
+      ...panel(),
+      schedule: { timezone: "Europe/Stockholm", slots: weeks },
+    });
+    const first = verifiedImprovement(90, "2026-09-20T12:00:00Z");
+    const second = secondChange(91, "2026-09-20T13:00:00Z");
+    // Both changes cite D01. D02 can still be in its genuine first weekly slot
+    // while being too late to serve as a before-change observation.
+    const d01 = captured("SY-D01", 1, { capturedAt: weeks[0].intendedAt });
+    const followUp = (id: string) => captured(id, 4, { capturedAt: weeks[3].intendedAt });
+    const d02 = (capturedAt: string) => captured("SY-D02", 1, { capturedAt });
+    it.each([
+      ["just before", "2026-09-20T11:59:59.999Z", true],
+      ["at the first proof in another offset", "2026-09-20T14:00:00+02:00", false],
+      ["between the proofs", "2026-09-20T12:30:00Z", false],
+      ["after both proofs", "2026-09-20T14:00:00Z", false],
+    ] as const)("checks the individual baseline %s", (_label, capturedAt, eligible) => {
+      expect(discoveryScheduleValid(p)).toBe(true);
+      const intendedSlotAt = weeks[0].intendedAt;
+      const delayMinutes = Math.floor(
+        (Date.parse(capturedAt) - Date.parse(intendedSlotAt)) / 60000,
+      );
+      expect(
+        discoveryScheduleDeviations(
+          p,
+          context(1, 2, {
+            time: { intendedSlotAt, capturedAt, delayMinutes },
+          }),
+        ),
+      ).toEqual([]);
+      const result = comparablePairs(
+        p,
+        {
+          captures: [d01, d02(capturedAt), followUp("SY-D02")],
+          findings: scopedFindings,
+          improvements: [second, first],
+        },
+        rounds,
+      );
+      expect(result.comparable).toBe(eligible);
+      expect(result.pairs.map((pair) => pair.questionId)).toEqual(eligible ? ["SY-D02"] : []);
+      if (!eligible)
+        expect(result.missing).toContainEqual({
+          questionId: "SY-D02",
+          reason: "baseline_not_before_improvements",
+        });
+    });
+
+    it("a live proof one microsecond after the baseline is strictly later", () => {
+      const current = {
+        ...first,
+        verifiedEligible: true,
+        verifiedAt: "2026-09-20T12:00:00.000001Z",
+      };
+      const result = comparablePairs(
+        p,
+        {
+          captures: [
+            captured("SY-D01", 1, { capturedAt: "2026-09-20T12:00:00.000Z" }),
+            followUp("SY-D01"),
+          ],
+          findings: scopedFindings,
+          improvements: [current, second],
+        },
+        rounds,
+      );
+      expect(result.pairs.map((pair) => pair.questionId)).toEqual(["SY-D01"]);
+    });
+
+    it("rejects sub-millisecond capture precision and a proof exactly at the follow-up", () => {
+      const result = comparablePairs(
+        p,
+        {
+          captures: [
+            d01,
+            d02("2026-09-20T11:59:59.999001Z"),
+            followUp("SY-D01"),
+            followUp("SY-D02"),
+          ],
+          findings: scopedFindings,
+          improvements: [first, secondChange(91, weeks[3].intendedAt)],
+        },
+        rounds,
+      );
+      expect(result.pairs).toEqual([]);
+      expect(result.missing).toContainEqual({
+        questionId: "SY-D02",
+        reason: "capture_timestamp_invalid",
+      });
+      expect(result.missing).toContainEqual({
+        questionId: "SY-D01",
+        reason: "follow_up_before_both_improvements",
+      });
+    });
+
+    it("keeps earlier questions eligible and cannot rescue a late baseline with more receipts", () => {
+      const later = verifiedImprovement(92, "2026-09-28T10:00:00Z", {
+        taskId: uuid(83),
+        approvedVersion: "v3",
+      });
+      const result = comparablePairs(
+        p,
+        {
+          captures: [d01, d02("2026-09-20T12:30:00Z"), followUp("SY-D01"), followUp("SY-D02")],
+          findings: scopedFindings,
+          improvements: [later, second, first, verifiedImprovement(93, "2026-09-26T10:00:00Z")],
+        },
+        rounds,
+      );
+      expect(result.comparable).toBe(true);
+      expect(result.pairs.map((pair) => pair.questionId)).toEqual(["SY-D01"]);
+      expect(result.missing).toHaveLength(9);
+      expect(result.missing).toContainEqual({
+        questionId: "SY-D02",
+        reason: "baseline_not_before_improvements",
+      });
+    });
+
+    it("uses the current proof time and ignores earlier disputed evidence and unrelated later changes", () => {
+      const current = { ...first, verifiedEligible: true, verifiedAt: "2026-09-22T09:00:00Z" };
+      const disputed = {
+        ...verifiedImprovement(93, "2026-09-20T12:00:00Z"),
+        verifiedEligible: true,
+        independentStatus: "disputed",
+        verifiedAt: first.record.verification!.verifiedAt,
+      };
+      const later = verifiedImprovement(92, "2026-10-10T10:00:00Z", {
+        taskId: uuid(83),
+        approvedVersion: "v3",
+      });
+      const result = comparablePairs(
+        p,
+        {
+          captures: [d01, d02("2026-09-20T12:30:00Z"), followUp("SY-D02")],
+          findings: scopedFindings,
+          improvements: [disputed, current, second, later],
+        },
+        rounds,
+      );
+      expect(result.pairs.map((pair) => pair.questionId)).toEqual(["SY-D02"]);
+    });
+  });
   it("Codex R4/3: for a current live projection the SERVER proof instant orders chronology — an older immutable owner observation never admits an earlier follow-up, and a missing live instant fails closed", () => {
     const p = panel();
     const rounds = { baseline: 1, followUp: 4 };

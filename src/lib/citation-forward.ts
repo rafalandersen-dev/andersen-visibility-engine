@@ -697,37 +697,59 @@ export function retestReadiness(
   allSummaries: readonly CitationImprovementSummary[],
   attestedDetails: ReadonlyMap<string, AttestedDetail>,
 ) {
-  const summaries = currentImprovementHeads(allSummaries);
-  // Codex N2/S2: the detail read is the NEWER authoritative status. A head counts only when its fresh detail
-  // (same row, same logical id and version) is STILL eligible: owner_attested with a recorded baseline, or —
-  // candidate 20260928120000 — the server's `verifiedEligible` predicate (a positive independent inspection over
-  // a delivered/receipted change, and NEVER a disputed delivery). A revoke, baseline/source removal, dismissal
-  // or a newly active negative inspection between the two reads drops it.
-  const verified = summaries
-    .filter((s) => s.verificationStatus === "owner_attested" || s.verifiedEligible === true)
-    .map((s) => {
-      const d = attestedDetails.get(s.id);
-      if (
-        !d ||
-        d.id !== s.id ||
-        d.improvementId.toLowerCase() !== s.improvementId.toLowerCase() ||
-        d.version !== s.version
-      )
-        return null;
-      const live = {
-        verificationStatus: d.verificationStatus,
-        record: d.record,
-        verifiedEligible: d.verifiedEligible,
-        independentStatus: d.independentStatus,
-        verifiedAt: d.verifiedAt,
-      };
-      if (typeof d.verifiedEligible !== "boolean" && d.evidenceStatus !== "baseline_recorded")
-        return null;
-      return isVerifiedImprovement(live) ? d.record : null;
-    })
-    .filter((r): r is Improvement => !!r);
+  const heads = currentImprovementHeads(allSummaries);
+  // A dispute can arrive without a change of row, logical ID or version. Do
+  // not reuse an older positive just because its identifiers still match.
+  let incomplete = false;
+  const verified: Improvement[] = [];
+  const summaries = heads.map((s) => {
+    if (s.verificationStatus !== "owner_attested" && s.verifiedEligible !== true) return s;
+    const d = attestedDetails.get(s.id);
+    if (
+      !d ||
+      d.id !== s.id ||
+      d.version !== s.version ||
+      d.improvementId.toLowerCase() !== s.improvementId.toLowerCase() ||
+      d.record?.improvementId?.toLowerCase() !== s.improvementId.toLowerCase()
+    ) {
+      incomplete = true;
+      return s;
+    }
+    const disputed = s.independentStatus === "disputed" || d.independentStatus === "disputed";
+    // A detail cannot restore a veto from the list. A newer detail can veto
+    // a matching positive list entry or show a missed baseline immediately.
+    const current = {
+      ...s,
+      verificationStatus: d.verificationStatus,
+      evidenceStatus: d.evidenceStatus,
+      independentStatus: disputed ? "disputed" : d.independentStatus,
+    };
+    if (disputed || s.verifiedEligible === false || d.verifiedEligible === false) return current;
+    // Do not fall back to a legacy attestation if either read now requires
+    // the server's live projection and its verification timestamp.
+    if (s.verifiedEligible !== d.verifiedEligible) {
+      incomplete = true;
+      return current;
+    }
+    const live = {
+      verificationStatus: d.verificationStatus,
+      record: d.record,
+      verifiedEligible: d.verifiedEligible,
+      independentStatus: d.independentStatus,
+      verifiedAt: d.verifiedAt,
+    };
+    if (
+      (d.verifiedEligible === true || d.evidenceStatus === "baseline_recorded") &&
+      isVerifiedImprovement(live)
+    )
+      verified.push(d.record);
+    return current;
+  });
   return {
-    attested: summaries.filter((s) => s.verificationStatus === "owner_attested").length,
+    incomplete,
+    // Keep the owner's recorded observations visible when a later approval
+    // withdrawal disqualifies them from the current proof count.
+    attested: heads.filter((s) => s.verificationStatus === "owner_attested").length,
     distinctVerified: countDistinctSubstantiveChanges(verified),
     required: REQUIRED_VERIFIED_CHANGES,
     connectorReceipts: summaries.filter((s) => s.verificationStatus === "connector_receipt").length,
