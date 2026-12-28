@@ -49,7 +49,7 @@ export async function withPublicationEvidence<T>(args: {
   project: Project;
   paths: string[];
   /** From a server-side scheduler claim only. The admission trigger checks it under lock. */
-  scheduledClaim?: { queueId: string; workspaceRevision: number };
+  scheduledClaim?: { queueId: string; workspaceRevision: number; claimedAt?: string | null };
   publish: () => Promise<T>;
   /** Server-derived initiator of this publication (candidate 20260928120000): the authenticated interactive
    * session, or the scheduler acting under the owner's authority. Recorded best-effort right after the
@@ -77,6 +77,8 @@ export async function withPublicationEvidence<T>(args: {
         : {
             ...snapshot,
             scheduledQueueId: z.string().uuid().parse(claim.queueId),
+            // Preserve all six fractional digits from the database claim.
+            scheduledClaimedAt: z.string().datetime({ offset: true }).parse(claim.claimedAt),
             scheduledWorkspaceRevision: z
               .number()
               .int()

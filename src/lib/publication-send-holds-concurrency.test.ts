@@ -302,6 +302,100 @@ it.skipIf(!bin)(
           `SELECT snapshot->>'scheduledQueueId' FROM publication_evidence WHERE id='${attempt}';`,
         ),
       ).toBe(freshId);
+
+      // A separate disposable database with the original fair queue, both
+      // scheduling RPCs and the full approval policy. Roles are cluster-wide.
+      sql("CREATE DATABASE transition_fixture;");
+      client[client.length - 1] = "transition_fixture";
+      const transition = (part: string) =>
+        readFileSync(join("scripts/scheduled-transition", part + ".sql"), "utf8");
+      const transitionFixture = [
+        "BEGIN;",
+        `CREATE SCHEMA auth; CREATE TABLE auth.users(id uuid PRIMARY KEY, deleted_at timestamptz, banned_until timestamptz);
+       CREATE TABLE workspace_meta(user_id uuid PRIMARY KEY, rev bigint DEFAULT 1);
+       CREATE TABLE workspace_entities(user_id uuid,collection text,entity_id text,data jsonb DEFAULT '{}'::jsonb,PRIMARY KEY(user_id,collection,entity_id));
+       CREATE TABLE ai_generation_usage_receipts(id uuid PRIMARY KEY,user_id uuid,native_attempt_id uuid);
+       CREATE TABLE ai_generation_results(receipt_id uuid PRIMARY KEY,user_id uuid,payload jsonb,discarded_at timestamptz);
+       CREATE TABLE project_team_members(owner_id uuid,project_id text,actor_id uuid,active boolean,expires_at timestamptz,revision bigint,role text);`,
+        queue.slice(start, end),
+        migration("20260907190000_auto_scheduler_leases.sql"),
+        migration("20260909200000_project_knowledge.sql"),
+        migration("20260910150000_weekly_preparation.sql"),
+        migration("20260910170000_publication_approval.sql"),
+        weekly,
+        migration("20260910200000_publication_evidence.sql"),
+        migration("20260911060000_project_team_approval_policy.sql"),
+        migration("20260911105000_scheduled_publish_fairness.sql"),
+        migration("20261228160000_publication_send_holds.sql"),
+        `INSERT INTO auth.users(id) VALUES ('${user}');
+       INSERT INTO workspace_meta(user_id) VALUES ('${user}');
+       INSERT INTO workspace_entities VALUES('${user}','projects','p',${json(project)}),('${user}','content','b',${json(original)});`,
+        "COMMIT;",
+        transition("capture"),
+      ].join("\n");
+      sql(transitionFixture);
+      expect(sql(`BEGIN; ${service(approve(1, initial.version.hash))}; COMMIT;`)).toBe("t");
+      const originalId = sql(
+        `BEGIN; ${service(`SELECT ${book(1, initial.version.hash)}->>'id'`)}; COMMIT;`,
+      );
+      expect(originalId).toMatch(/^[a-f0-9-]{36}$/);
+      // The scheduler can keep taking bookings during capture, but stale
+      // approval of a replacement cannot alter the captured source hash.
+      expect(
+        await race(
+          service(`SELECT ${book(1, initial.version.hash)}->>'status'='pending'`),
+          `UPDATE workspace_meta SET rev=2;
+         UPDATE workspace_entities SET data=${json(edited)} WHERE collection='content' AND entity_id='b';
+         ${service(approve(2, replacement.version.hash))}`,
+        ),
+      ).toBe("t");
+      expect(
+        sql(
+          `SELECT count(*) FROM slot_transition.binding WHERE version_hash='${initial.version.hash}';`,
+        ),
+      ).toBe("2");
+      const selected = sql(
+        `BEGIN; ${service(`SELECT ${book(2, replacement.version.hash)}->>'id'`)}; COMMIT;`,
+      );
+      expect(selected).toMatch(/^[a-f0-9-]{36}$/);
+      expect(
+        sql("SELECT pending,missing,in_flight,unresolved FROM slot_transition.readiness;"),
+      ).toBe("1|0|0|0");
+      sql(transition("activate"));
+      markClaim(selected);
+      // A retry that wins the queue lock must invalidate the old claim. A
+      // rolled-back retry must permit one send on the exact current claim.
+      const currentStamp = () =>
+        sql(`SELECT to_jsonb(claimed_at)#>>'{}' FROM scheduled_publishes WHERE id='${selected}';`);
+      const boundRequest = (stamp: string) =>
+        `begin_publication_evidence('${user}','p','b','${attempt}','${replacement.version.hash}',${json({ ...replacement, scheduledQueueId: selected, scheduledWorkspaceRevision: 2, scheduledClaimedAt: stamp })})`;
+      const rejectAttempt = (stamp: string) =>
+        service(`DO $verify$ BEGIN
+       PERFORM ${boundRequest(stamp)};
+       RAISE EXCEPTION 'expected bound claim refusal';
+       EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'transition_claim_changed' THEN RAISE; END IF;
+       END; $verify$; SELECT true`);
+      const previousStamp = currentStamp();
+      expect(await race(requeue(selected), rejectAttempt(previousStamp))).toBe("t");
+      markClaim(selected);
+      const nextStamp = currentStamp();
+      expect(nextStamp).not.toBe(previousStamp);
+      expect(sql(`BEGIN; ${rejectAttempt(previousStamp)}; COMMIT;`)).toBe("t");
+      expect(
+        sql(
+          "SELECT count(*) FROM publication_evidence; SELECT count(*) FROM publication_send_holds;",
+        ),
+      ).toBe("0\n0");
+      expect(
+        await race(requeue(selected), service(`SELECT ${boundRequest(nextStamp)}`), "ROLLBACK"),
+      ).toBe("t");
+      expect(
+        sql(`SELECT count(*) FROM publication_evidence e JOIN publication_send_holds h ON e.id=h.attempt_id
+       WHERE e.snapshot#>>'{scheduledOrigin,admission}'='schedule_approved_publication' AND
+         (e.snapshot->>'scheduledClaimedAt')::timestamptz='${nextStamp}'::timestamptz;
+       SELECT pending,in_flight,unresolved FROM slot_transition.readiness;`),
+      ).toBe("1\n0|1|1");
+      expect(() => sql(transition("rollback"))).toThrow(/transition_active_rollback/);
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {

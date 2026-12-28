@@ -2,7 +2,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const mocked = vi.hoisted(() => ({
   rpc: vi.fn(),
   update: vi.fn(),
-  eq: vi.fn(),
   match: vi.fn(),
   select: vi.fn(),
   publish: vi.fn(),
@@ -18,26 +17,32 @@ vi.mock("./publish.server", () => ({
 }));
 import { PublishPreflightCapacityError } from "./publish-outcome";
 import { runScheduledPublishes } from "./publish-cron.server";
+const claim = {
+  status: "publishing",
+  claimed_at: "2026-09-10T10:00:00.123456Z",
+};
+const row = { ...claim, id: "row", user_id: "owner", project_id: "p", asset_id: "a", attempts: 1 };
 beforeEach(() => {
   vi.resetAllMocks();
-  mocked.update.mockReturnValue({ eq: mocked.eq, match: mocked.match });
-  mocked.match.mockReturnValue({ select: mocked.select });
-  mocked.select.mockResolvedValue({ data: [{ id: "row" }], error: null });
-  mocked.eq.mockResolvedValue({ error: null });
+  mocked.update.mockImplementation((patch) => ({
+    match: (fields: Record<string, string>) => {
+      mocked.match(fields);
+      return { select: (columns: string) => mocked.select(columns, fields, patch) };
+    },
+  }));
+  mocked.select.mockImplementation(async (_columns, fields, patch) => ({
+    data: [{ id: fields.id, status: patch.status }],
+    error: null,
+  }));
   mocked.failure.mockResolvedValue(undefined);
   mocked.rpc.mockImplementation(async (name) => ({
     data:
-      name === "claim_scheduled_publishes"
+      name === "claim_bound_scheduled_publishes"
         ? [
             {
-              id: "row",
-              user_id: "owner",
-              project_id: "p",
-              asset_id: "a",
-              attempts: 1,
+              ...row,
               approved_version_hash: "a".repeat(64),
               approved_dispatch: { isUpdate: false },
-              claimed_at: "2026-09-10T10:00:00.123456Z",
             },
           ]
         : [],
@@ -47,6 +52,7 @@ beforeEach(() => {
 describe("scheduled publication refresh budget", () => {
   it("starts all twenty due rows before awaiting slow source checks, and records every outcome", async () => {
     const rows = Array.from({ length: 20 }, (_, i) => ({
+      ...claim,
       id: `row${i}`,
       user_id: `owner${i}`,
       project_id: "p",
@@ -54,7 +60,7 @@ describe("scheduled publication refresh budget", () => {
       attempts: 1,
     }));
     mocked.rpc.mockImplementation(async (name) => ({
-      data: name === "claim_scheduled_publishes" ? rows : [],
+      data: name === "claim_bound_scheduled_publishes" ? rows : [],
       error: null,
     }));
     let release!: () => void;
@@ -68,7 +74,7 @@ describe("scheduled publication refresh budget", () => {
     const run = runScheduledPublishes(20);
     await vi.waitFor(() => expect(mocked.publish).toHaveBeenCalledTimes(20));
     expect(mocked.update).not.toHaveBeenCalled();
-    expect(mocked.rpc).toHaveBeenCalledWith("claim_scheduled_publishes", {
+    expect(mocked.rpc).toHaveBeenCalledWith("claim_bound_scheduled_publishes", {
       batch_size: 20,
       max_attempts: 3,
     });
@@ -91,9 +97,11 @@ describe("scheduled publication refresh budget", () => {
       expect.objectContaining({ status: "review_required", retry_after: null }),
     );
     expect(mocked.match).toHaveBeenCalledWith({
+      ...claim,
       id: "row",
-      status: "publishing",
-      claimed_at: "2026-09-10T10:00:00.123456Z",
+      user_id: "owner",
+      project_id: "p",
+      asset_id: "a",
     });
   });
   it("does not claim a review hold when its old claim was already reaped", async () => {
@@ -124,10 +132,24 @@ describe("scheduled publication refresh budget", () => {
   it("bounds caller requests and does not let one failed row prevent other publications", async () => {
     mocked.rpc.mockImplementation(async (name) => ({
       data:
-        name === "claim_scheduled_publishes"
+        name === "claim_bound_scheduled_publishes"
           ? [
-              { id: "held", user_id: "owner", project_id: "p", asset_id: "held", attempts: 1 },
-              { id: "ready", user_id: "other", project_id: "p", asset_id: "ready", attempts: 1 },
+              {
+                ...claim,
+                id: "held",
+                user_id: "owner",
+                project_id: "p",
+                asset_id: "held",
+                attempts: 1,
+              },
+              {
+                ...claim,
+                id: "ready",
+                user_id: "other",
+                project_id: "p",
+                asset_id: "ready",
+                attempts: 1,
+              },
             ]
           : [],
       error: null,
@@ -142,7 +164,7 @@ describe("scheduled publication refresh budget", () => {
       published: 1,
       failed: 1,
     });
-    expect(mocked.rpc).toHaveBeenCalledWith("claim_scheduled_publishes", {
+    expect(mocked.rpc).toHaveBeenCalledWith("claim_bound_scheduled_publishes", {
       batch_size: 20,
       max_attempts: 3,
     });
@@ -168,10 +190,7 @@ describe("scheduled publication refresh budget", () => {
 
 it("defers preflight failures with a separate retry budget and preserves connector attempts", async () => {
   mocked.rpc.mockImplementation(async (name) => ({
-    data:
-      name === "claim_scheduled_publishes"
-        ? [{ id: "row", user_id: "owner", project_id: "p", asset_id: "a", attempts: 3 }]
-        : [],
+    data: name === "claim_bound_scheduled_publishes" ? [{ ...row, attempts: 3 }] : [],
     error: null,
   }));
   const error = new PublishPreflightCapacityError();
@@ -203,6 +222,7 @@ it("passes the claimed queue row id so only that row can authorise a live update
     actor: { actorId: "owner", initiator: "scheduler" },
     projectId: "p",
     queueId: "row",
+    claimedAt: claim.claimed_at,
     approvedVersionHash: "a".repeat(64),
     approvedUpdate: false,
   });
@@ -211,14 +231,10 @@ it("passes the claimed queue row id so only that row can authorise a live update
 it.each(["attempts", "age"])("parks unavailable preflight after its %s limit", async (limit) => {
   mocked.rpc.mockImplementation(async (name) => ({
     data:
-      name === "claim_scheduled_publishes"
+      name === "claim_bound_scheduled_publishes"
         ? [
             {
-              id: "row",
-              user_id: "owner",
-              project_id: "p",
-              asset_id: "a",
-              attempts: 1,
+              ...row,
               preflight_attempts: limit === "attempts" ? 11 : 1,
               preflight_started_at: new Date(
                 Date.now() - (limit === "age" ? 25 : 1) * 3600000,
@@ -237,14 +253,10 @@ it.each(["attempts", "age"])("parks unavailable preflight after its %s limit", a
 it("backs off repeated preflight failures without changing the requested publication date", async () => {
   mocked.rpc.mockImplementation(async (name) => ({
     data:
-      name === "claim_scheduled_publishes"
+      name === "claim_bound_scheduled_publishes"
         ? [
             {
-              id: "row",
-              user_id: "owner",
-              project_id: "p",
-              asset_id: "a",
-              attempts: 1,
+              ...row,
               preflight_attempts: 5,
             },
           ]
@@ -267,8 +279,8 @@ it.each(["returned error", "rejection"])(
       platform: "wordpress",
     });
     if (failure === "returned error")
-      mocked.eq.mockResolvedValue({ error: { message: "unavailable" } });
-    else mocked.eq.mockRejectedValue(new Error("unavailable"));
+      mocked.select.mockResolvedValue({ error: { message: "unavailable" } });
+    else mocked.select.mockRejectedValue(new Error("unavailable"));
     expect(await runScheduledPublishes()).toMatchObject({
       claimed: 1,
       published: 0,
@@ -296,14 +308,14 @@ it.each(["source hold", "preflight retry"])(
         ? Object.assign(new Error("Source facts need review"), { sourceHold: true })
         : new PublishPreflightCapacityError(),
     );
-    mocked.eq.mockRejectedValue(new Error("unavailable"));
+    mocked.select.mockRejectedValue(new Error("unavailable"));
     expect(await runScheduledPublishes()).toMatchObject({
       published: 0,
       failed: 0,
       retrying: 0,
       recordingFailed: 1,
     });
-    expect(mocked.failure).toHaveBeenCalledOnce();
+    expect(mocked.failure).not.toHaveBeenCalled();
     expect(mocked.update).toHaveBeenCalledOnce();
     expect(mocked.rpc.mock.calls.at(-1)?.[0]).toBe("record_cron_heartbeat");
   },
@@ -317,10 +329,24 @@ it.each(["late success", "late rejection"])(
     let reject!: (error: Error) => void;
     mocked.rpc.mockImplementation(async (name) => ({
       data:
-        name === "claim_scheduled_publishes"
+        name === "claim_bound_scheduled_publishes"
           ? [
-              { id: "slow", user_id: "owner", project_id: "p", asset_id: "a", attempts: 1 },
-              { id: "ready", user_id: "other", project_id: "p", asset_id: "b", attempts: 1 },
+              {
+                ...claim,
+                id: "slow",
+                user_id: "owner",
+                project_id: "p",
+                asset_id: "a",
+                attempts: 1,
+              },
+              {
+                ...claim,
+                id: "ready",
+                user_id: "other",
+                project_id: "p",
+                asset_id: "b",
+                attempts: 1,
+              },
             ]
           : [],
       error: null,
@@ -329,13 +355,13 @@ it.each(["late success", "late rejection"])(
       publishedAt: "2026-09-12T12:00:00Z",
       platform: "wordpress",
     });
-    mocked.eq.mockImplementation((_column, id) =>
+    mocked.select.mockImplementation((_column, { id }, { status }) =>
       id === "slow"
         ? new Promise((yes, no) => {
             resolve = yes;
             reject = no;
           })
-        : Promise.resolve({ error: null }),
+        : Promise.resolve({ data: [{ id, status }], error: null }),
     );
     try {
       const run = runScheduledPublishes();
@@ -420,4 +446,108 @@ it("returns completed batch results when heartbeat acknowledgement stalls", asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+describe("exact scheduled claim outcomes", () => {
+  it.each([
+    { claimed_at: null },
+    { claimed_at: undefined },
+    { claimed_at: "invalid" },
+    { claimed_at: "2026-11-30" },
+    { status: "pending" },
+    { status: undefined },
+    { id: "" },
+    { user_id: null },
+    { project_id: undefined },
+    { asset_id: " " },
+    { attempts: 0 },
+    { attempts: 4 },
+  ])("rejects malformed or inactive RPC rows %o before dispatch", async (change) => {
+    mocked.rpc.mockImplementation(async (name) => ({
+      data: name === "claim_bound_scheduled_publishes" ? [{ ...row, ...change }] : [],
+      error: null,
+    }));
+    expect(await runScheduledPublishes()).toMatchObject({
+      claimed: 1,
+      recordingFailed: 1,
+      published: 0,
+      failed: 0,
+      retrying: 0,
+    });
+    expect(mocked.publish).not.toHaveBeenCalled();
+    expect(mocked.update).not.toHaveBeenCalled();
+    expect(mocked.failure).not.toHaveBeenCalled();
+  });
+
+  it.each(["published", "cancelled", "pending", "failed", "review_required"])(
+    "keeps a stale %s outcome out of the newer claim",
+    async (status) => {
+      if (status === "published")
+        mocked.publish.mockResolvedValue({ publishedAt: "2026-09-10T10:10:00Z" });
+      else if (status === "cancelled") mocked.publish.mockResolvedValue({ alreadyLive: true });
+      else if (status === "pending")
+        mocked.publish.mockRejectedValue(new PublishPreflightCapacityError());
+      else
+        mocked.publish.mockRejectedValue(
+          Object.assign(new Error("refused"), { publicationHold: status === "review_required" }),
+        );
+      mocked.select.mockResolvedValue({ data: [], error: null });
+      expect(await runScheduledPublishes()).toMatchObject({
+        claimed: 1,
+        recordingFailed: 1,
+        published: 0,
+        failed: 0,
+        retrying: 0,
+        alreadyLive: 0,
+      });
+      expect(mocked.match).toHaveBeenCalledExactlyOnceWith({
+        ...claim,
+        id: row.id,
+        user_id: row.user_id,
+        project_id: row.project_id,
+        asset_id: row.asset_id,
+      });
+      expect(mocked.select).toHaveBeenCalledExactlyOnceWith(
+        "id,status",
+        expect.anything(),
+        expect.objectContaining({ status }),
+      );
+      expect(mocked.publish).toHaveBeenCalledOnce();
+      expect(mocked.failure).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { data: null },
+    { data: [{ id: "other", status: "pending" }] },
+    { data: [{ id: "row" }] },
+    { data: [{ id: "row", status: "published" }] },
+    {
+      data: [
+        { id: "row", status: "pending" },
+        { id: "row", status: "pending" },
+      ],
+    },
+  ])("does not accept an invalid queue acknowledgement %o", async ({ data }) => {
+    mocked.publish.mockRejectedValue(new PublishPreflightCapacityError());
+    mocked.select.mockResolvedValue({ data, error: null });
+    expect(await runScheduledPublishes()).toMatchObject({
+      recordingFailed: 1,
+      retrying: 0,
+      failed: 0,
+    });
+    expect(mocked.failure).not.toHaveBeenCalled();
+  });
+  it("counts a retry converted to review without overwriting the trigger's workspace hold", async () => {
+    mocked.publish.mockRejectedValue(new PublishPreflightCapacityError());
+    mocked.select.mockResolvedValue({
+      data: [{ id: "row", status: "review_required" }],
+      error: null,
+    });
+    expect(await runScheduledPublishes()).toMatchObject({
+      recordingFailed: 0,
+      retrying: 0,
+      failed: 1,
+    });
+    expect(mocked.failure).not.toHaveBeenCalled();
+  });
 });

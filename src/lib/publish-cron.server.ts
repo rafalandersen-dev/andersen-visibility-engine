@@ -2,7 +2,7 @@
  * Scheduled-publish runner. Invoked every 5 minutes by the pg_cron job
  * 'scheduled-publish-run' through /api/publish/run-scheduled.
  *
- * Claim semantics live in Postgres (`claim_scheduled_publishes`, FOR UPDATE
+ * Claim semantics live in Postgres (`claim_bound_scheduled_publishes`, FOR UPDATE
  * SKIP LOCKED), so overlapping ticks can never hand the same row to two
  * runners. This module owns what happens after a row is claimed:
  *
@@ -14,6 +14,7 @@
  * A row left in 'publishing' means this process died mid-flight. Those are
  * NEVER republished — see reap_stale_scheduled_publishes in the migration.
  */
+import { z } from "zod";
 import { isPublishPreflightCapacityError } from "./publish-outcome";
 import {
   publishAssetServerSide,
@@ -31,7 +32,8 @@ interface ScheduledRow {
   asset_id: string;
   approved_version_hash?: string | null;
   approved_dispatch?: { isUpdate: boolean } | null;
-  claimed_at?: string | null;
+  status: "publishing";
+  claimed_at: string;
   attempts: number;
   preflight_attempts?: number;
   preflight_started_at?: string | null;
@@ -64,10 +66,6 @@ type AdminClient = {
   ) => PromiseLike<{ data: unknown; error: { message: string } | null }>;
   from: (table: string) => {
     update: (row: Record<string, unknown>) => {
-      eq: (
-        col: string,
-        val: string,
-      ) => PromiseLike<{ error: { message: string } | null; data?: unknown }>;
       match: (fields: Record<string, string>) => {
         select: (
           columns: string,
@@ -83,32 +81,57 @@ async function adminClient(): Promise<AdminClient> {
   return supabaseAdmin as unknown as AdminClient;
 }
 
+// Keep PostgREST's original timestamp, including microseconds, as the claim token.
+// Invalid RPC rows may not authorize a send or any queue or workspace change.
+const claimTime = z.string().datetime({ offset: true });
+function hasClaim(row: ScheduledRow): boolean {
+  return (
+    row?.status === "publishing" &&
+    claimTime.safeParse(row.claimed_at).success &&
+    [row.id, row.user_id, row.project_id, row.asset_id].every(
+      (id) => typeof id === "string" && id.trim().length > 0,
+    ) &&
+    Number.isSafeInteger(row.attempts) &&
+    row.attempts >= 1 &&
+    row.attempts <= MAX_PUBLISH_ATTEMPTS
+  );
+}
+
+type QueueOutcome = "published" | "cancelled" | "failed" | "pending" | "review_required";
 async function setRow(
   admin: AdminClient,
-  id: string,
-  patch: Record<string, unknown>,
-  claim?: ScheduledRow,
-): Promise<boolean> {
+  row: ScheduledRow,
+  patch: Record<string, unknown> & { status: QueueOutcome },
+): Promise<QueueOutcome | null> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    // Never resurrect a stale reviewed/skipped claim after a reap or replacement.
-    if (claim && !claim.claimed_at) return false;
     const update = admin
       .from("scheduled_publishes")
-      .update({ ...patch, updated_at: new Date().toISOString() });
+      .update({ ...patch, updated_at: new Date().toISOString() })
+      .match({
+        id: row.id,
+        user_id: row.user_id,
+        project_id: row.project_id,
+        asset_id: row.asset_id,
+        status: "publishing",
+        claimed_at: row.claimed_at,
+      })
+      .select("id,status");
     const { error, data } = await Promise.race([
-      claim
-        ? update.match({ id, status: "publishing", claimed_at: claim.claimed_at! }).select("id")
-        : update.eq("id", id),
+      update,
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(new Error("queue_recording_timeout")), 10_000);
       }),
     ]);
-    if (error) throw new Error(error.message);
-    return !claim || (Array.isArray(data) && data.length === 1 && data[0]?.id === id);
+    if (error || !Array.isArray(data) || data.length !== 1 || data[0]?.id !== row.id) return null;
+    // The approval trigger can park a retry if approval changed in the meantime.
+    // Keep that hold intact and never advertise a retry that was not saved.
+    if (patch.status === "pending" && data[0].status === "review_required")
+      return "review_required";
+    return data[0].status === patch.status ? patch.status : null;
   } catch {
-    console.error("[publish-cron] queue outcome could not be recorded", { id });
-    return false;
+    console.error("[publish-cron] queue outcome could not be recorded", { id: row.id });
+    return null;
   } finally {
     clearTimeout(timer);
   }
@@ -142,7 +165,7 @@ export async function runScheduledPublishes(
   }
   const reaped = reapedRows.length;
 
-  const { data, error } = await admin.rpc("claim_scheduled_publishes", {
+  const { data, error } = await admin.rpc("claim_bound_scheduled_publishes", {
     // Every claimed row starts immediately below. The bounded concurrent batch
     // shares the request window instead of multiplying the source-check deadline
     // by twenty through serial processing. Never claim more than twenty rows.
@@ -167,28 +190,28 @@ export async function runScheduledPublishes(
 
   await Promise.all(
     rows.map(async (row) => {
+      if (!hasClaim(row)) {
+        summary.recordingFailed++;
+        return;
+      }
       try {
         const result = await publishAssetServerSide(row.user_id, row.asset_id, {
           actor: { actorId: row.user_id, initiator: "scheduler" },
           projectId: row.project_id,
           queueId: row.id,
+          claimedAt: row.claimed_at,
           approvedVersionHash: row.approved_version_hash ?? null,
           approvedUpdate: row.approved_dispatch?.isUpdate ?? null,
         });
         if ("alreadyLive" in result) {
           if (
-            await setRow(
-              admin,
-              row.id,
-              { status: "cancelled", retry_after: null, last_error: null },
-              row,
-            )
+            await setRow(admin, row, { status: "cancelled", retry_after: null, last_error: null })
           )
             summary.alreadyLive++;
           else summary.recordingFailed++;
           return;
         }
-        const recorded = await setRow(admin, row.id, {
+        const recorded = await setRow(admin, row, {
           status: "published",
           published_at: result.publishedAt,
           last_error: null,
@@ -220,15 +243,10 @@ export async function runScheduledPublishes(
           typeof e === "object" &&
           (e as { publicationHold?: unknown }).publicationHold === true
         ) {
-          const recorded = await setRow(
-            admin,
-            row.id,
-            {
-              status: "review_required",
-              retry_after: null,
-            },
-            row,
-          );
+          const recorded = await setRow(admin, row, {
+            status: "review_required",
+            retry_after: null,
+          });
           if (recorded) summary.failed += 1;
           else summary.recordingFailed += 1;
           return;
@@ -250,10 +268,31 @@ export async function runScheduledPublishes(
             }
           : {};
 
-        // Record on the asset on EVERY attempt, not only the last one. A user
-        // whose credentials were rotated should see why nothing published now,
-        // not after the third silent retry.
         const terminal = permanent || exhausted;
+        const recorded = await setRow(
+          admin,
+          row,
+          terminal
+            ? { status: "failed", last_error: message, ...preflightPatch, retry_after: null }
+            : {
+                status: "pending",
+                last_error: message,
+                ...preflightPatch,
+                // A preflight deferral did not spend a connector attempt.
+                ...(capacity ? { attempts: Math.max(0, row.attempts - 1) } : {}),
+              },
+        );
+        if (!recorded) {
+          summary.recordingFailed++;
+          return;
+        }
+        if (recorded === "review_required") {
+          summary.failed++;
+          return; // The database has already preserved the date on the workspace mirror.
+        }
+        if (terminal) summary.failed++;
+        else summary.retrying++;
+        // Only update the workspace after confirming that this exact claim won.
         const sourceHold = Boolean(
           e && typeof e === "object" && (e as { sourceHold?: unknown }).sourceHold === true,
         );
@@ -270,30 +309,6 @@ export async function runScheduledPublishes(
             message: err instanceof Error ? err.message : "error",
           }),
         );
-
-        if (terminal) {
-          const recorded = await setRow(admin, row.id, {
-            status: "failed",
-            last_error: message,
-            ...preflightPatch,
-            retry_after: null,
-          });
-          if (recorded) summary.failed += 1;
-          else summary.recordingFailed += 1;
-        } else {
-          // Retryable means the connector PROVED nothing was created on the site,
-          // so another attempt cannot produce a duplicate.
-          const recorded = await setRow(admin, row.id, {
-            status: "pending",
-            last_error: message,
-            // Preflight consumes its own bounded retry budget, without spending a
-            // connector attempt. Exponential cooldown preserves other owners' turns.
-            ...preflightPatch,
-            ...(capacity ? { attempts: Math.max(0, row.attempts - 1) } : {}),
-          });
-          if (recorded) summary.retrying += 1;
-          else summary.recordingFailed += 1;
-        }
         console.error("[publish-cron] publish failed", {
           rowId: row.id,
           permanent,

@@ -19,16 +19,18 @@ const h = vi.hoisted(() => ({
   send: vi.fn(),
   beforeAdmission: vi.fn(),
   from: vi.fn(),
+  mutate: vi.fn(),
+  checkSources: vi.fn(),
+  beforeWrite: vi.fn(),
 }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: { rpc: h.rpc, from: h.from },
 }));
 vi.mock("./workspace.server", () => ({
   readWorkspaceRow: h.read,
-  mutateWorkspace: async (_id: string, fn: (ws: unknown) => { result: unknown }) =>
-    fn((await h.read()).data).result,
+  mutateWorkspace: h.mutate,
 }));
-vi.mock("./source-publication.server", () => ({ assertAssetSourcesCurrent: async () => {} }));
+vi.mock("./source-publication.server", () => ({ assertAssetSourcesCurrent: h.checkSources }));
 vi.mock("./publish-secret.server", () => ({
   resolveWordPressAppPassword: async () => "synthetic",
 }));
@@ -43,6 +45,7 @@ const sql = (name: string) => readFileSync("supabase/migrations/" + name + ".sql
 const stage = readFileSync("scripts/scheduled-version/stage.sql", "utf8");
 const rollback = readFileSync("scripts/scheduled-version/rollback.sql", "utf8");
 let db: PGlite;
+let usingTransition = false;
 beforeAll(async () => {
   db = new PGlite();
   await db.exec(`
@@ -72,6 +75,12 @@ beforeAll(async () => {
     "20261228160000_publication_send_holds",
   ])
     await db.exec(sql(migration));
+  // Simulate the worker's direct queue access only in this disposable database.
+  // Hosted permissions and the PostgREST schema cache are separate release checks.
+  await db.exec(`
+    GRANT SELECT, UPDATE ON scheduled_publishes TO service_role;
+    CREATE POLICY test_queue_worker ON scheduled_publishes TO service_role
+      USING (true) WITH CHECK (true);`);
   await db.exec(stage);
 }, 30000);
 afterAll(async () => {
@@ -82,6 +91,8 @@ beforeEach(async () => {
     "RESET ROLE; TRUNCATE workspace_entities,scheduled_publishes,auto_scheduler_leases CASCADE; UPDATE workspace_meta SET rev=1;",
   );
   h.beforeAdmission.mockReset();
+  h.checkSources.mockReset().mockResolvedValue(undefined);
+  h.beforeWrite.mockReset();
   h.read.mockImplementation(async () => {
     const { rows } = await db.query<{ collection: string; data: unknown }>(
       "SELECT collection,data FROM workspace_entities WHERE user_id=$1",
@@ -94,33 +105,89 @@ beforeEach(async () => {
     ).rows[0].rev;
     return { rev, data: Object.fromEntries(rows.map((row) => [row.collection, [row.data]])) };
   });
+  h.mutate.mockReset().mockImplementation(async (id, apply) => {
+    expect(id).toBe(owner);
+    const change = apply((await h.read()).data);
+    await db.transaction(async (tx) => {
+      await tx.query(
+        "UPDATE workspace_entities SET data=$1 WHERE collection='content' AND entity_id='a'",
+        [change.data.content[0]],
+      );
+      await tx.exec("UPDATE workspace_meta SET rev=rev+1");
+    });
+    return change.result;
+  });
   h.from.mockImplementation((table: string) => {
     expect(table).toBe("scheduled_publishes");
     return {
-      update: (patch: { status: string; retry_after: null }) => ({
-        match: (fields: { id: string; status: string; claimed_at: string }) => ({
-          select: async () => {
-            expect(fields.status).toBe("publishing");
-            const result = await db.query(
-              "UPDATE scheduled_publishes SET status=$1,retry_after=$2 WHERE id=$3 AND status=$4 AND claimed_at=$5 RETURNING id",
-              [patch.status, patch.retry_after, fields.id, fields.status, fields.claimed_at],
-            );
-            return { error: null, data: result.rows };
+      update: (patch: Record<string, unknown>) => ({
+        match: (fields: Record<string, string>) => ({
+          select: async (columns: string) => {
+            expect(columns).toBe("id,status");
+            expect(fields).toMatchObject({
+              status: "publishing",
+              user_id: owner,
+              project_id: "p",
+              asset_id: "a",
+            });
+            const keys = Object.keys(patch);
+            const allowed = [
+              "status",
+              "retry_after",
+              "published_at",
+              "updated_at",
+              "last_error",
+              "attempts",
+              "preflight_attempts",
+              "preflight_started_at",
+            ];
+            if (!keys.every((key) => allowed.includes(key))) throw Error("unexpected queue patch");
+            const updates = keys.map((key, i) => key + "=$" + (i + 7)).join(",");
+            await h.beforeWrite();
+            return db.transaction(async (tx) => {
+              await tx.exec("SET LOCAL ROLE service_role");
+              const result = await tx.query(
+                "UPDATE scheduled_publishes SET " +
+                  updates +
+                  " WHERE id=$1 AND status=$2 AND claimed_at=$3 AND user_id=$4 AND project_id=$5 AND asset_id=$6 RETURNING id,status",
+                [
+                  fields.id,
+                  fields.status,
+                  fields.claimed_at,
+                  fields.user_id,
+                  fields.project_id,
+                  fields.asset_id,
+                  ...Object.values(patch),
+                ],
+              );
+              return { error: null, data: result.rows };
+            });
           },
         }),
       }),
     };
   });
   h.rpc.mockImplementation((name: string, args: Record<string, unknown>) => {
-    if (name === "reap_stale_scheduled_publishes") return { data: [], error: null };
     if (name === "record_cron_heartbeat") return { data: true, error: null };
-    if (name === "claim_scheduled_publishes") {
-      return db
-        .query(
-          "SELECT c.*, c.claimed_at::text AS claimed_at FROM claim_scheduled_publishes($1,$2) c",
-          [args.batch_size, args.max_attempts],
-        )
-        .then((result) => ({ data: result.rows, error: null }));
+    if (name === "claim_bound_scheduled_publishes" || name === "reap_stale_scheduled_publishes") {
+      return db.transaction(async (tx) => {
+        await tx.exec("SET LOCAL ROLE service_role");
+        // Project the timestamp as PostgreSQL JSON, preserving sub-millisecond precision.
+        const result =
+          name === "claim_bound_scheduled_publishes"
+            ? await tx.query<{ row: unknown }>(
+                // The previous isolated version-only fixture has the same row
+                // shape. Only transition cases exercise the new SQL endpoint.
+                usingTransition
+                  ? "SELECT claim_bound_scheduled_publishes($1,$2) AS row"
+                  : "SELECT to_jsonb(c) AS row FROM claim_scheduled_publishes($1,$2) c",
+                [args.batch_size, args.max_attempts],
+              )
+            : await tx.query<{ row: unknown }>(
+                "SELECT to_jsonb(c) AS row FROM reap_stale_scheduled_publishes() c",
+              );
+        return { data: result.rows.map((item) => item.row), error: null };
+      });
     }
     const params = Object.keys(args);
     if (!/^[a-z_]+$/.test(name) || !params.every((p) => /^p_[a-z_]+$/.test(p)))
@@ -226,6 +293,7 @@ async function prepare(
 }
 
 type Claim = {
+  claimed_at: string;
   approved_dispatch: { isUpdate: boolean };
   id: string;
   approved_version_hash: string | null;
@@ -236,7 +304,7 @@ async function claim(at = publishAt) {
   const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(at) + 60000);
   try {
     const { rows } = await db.query<Claim>(
-      "SELECT id,approved_version_hash,approved_dispatch,publish_at FROM claim_scheduled_publishes(1,3)",
+      "SELECT id,approved_version_hash,approved_dispatch,publish_at,to_jsonb(c)->>'claimed_at' AS claimed_at FROM claim_scheduled_publishes(1,3) c",
     );
     expect(rows).toHaveLength(1);
     expect(+rows[0].publish_at).toBe(Date.parse(at));
@@ -248,6 +316,7 @@ async function claim(at = publishAt) {
 const fire = (row: Claim) =>
   publishAssetServerSide(owner, "a", {
     queueId: row.id,
+    claimedAt: row.claimed_at,
     projectId: "p",
     approvedVersionHash: row.approved_version_hash,
     approvedUpdate: row.approved_dispatch?.isUpdate ?? null,
@@ -293,20 +362,105 @@ it.each(["manual", "monthly", "weekly"] as const)(
     expect(await receipt()).toEqual([]);
   },
 );
-it("the actual runner parks a changed grant for review without losing the booked slot or replacement text", async () => {
-  const { queued, v1 } = await prepare("manual", "reapproved");
-  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(publishAt) + 60000);
+async function runDue(delayMs = 60000) {
+  const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse(publishAt) + delayMs);
   try {
-    expect(await runScheduledPublishes(1)).toMatchObject({
-      claimed: 1,
-      failed: 1,
-      published: 0,
-      retrying: 0,
-      recordingFailed: 0,
-    });
+    return await runScheduledPublishes(1);
   } finally {
     clock.mockRestore();
   }
+}
+it("acknowledges a retry only after saving it, then fires the next claim exactly once", async () => {
+  const { queued } = await prepare("manual", "unchanged");
+  h.checkSources.mockRejectedValueOnce(new Error("transient source read"));
+  expect(await runDue()).toMatchObject({ claimed: 1, retrying: 1, recordingFailed: 0 });
+  expect(h.send).not.toHaveBeenCalled();
+  expect(await receipt()).toEqual([]);
+  expect((await db.query("SELECT id,status,attempts FROM scheduled_publishes")).rows).toEqual([
+    { id: queued.id, status: "pending", attempts: 1 },
+  ]);
+  expect((await h.read()).data.content[0]).toMatchObject({
+    scheduledPublishStatus: "pending",
+    scheduledPublishAt: publishAt,
+    scheduledPublishError: "transient source read",
+  });
+  expect(await runDue(120000)).toMatchObject({ claimed: 1, published: 1, recordingFailed: 0 });
+  expect((await db.query("SELECT id,status,attempts FROM scheduled_publishes")).rows).toEqual([
+    { id: queued.id, status: "published", attempts: 2 },
+  ]);
+  expect(h.send).toHaveBeenCalledOnce();
+  expect(await receipt()).toHaveLength(1);
+});
+
+it("respects the database review hold when an approval disappears during a retry", async () => {
+  await prepare("manual", "unchanged");
+  h.checkSources.mockRejectedValueOnce(new Error("transient source read"));
+  h.beforeWrite.mockImplementationOnce(async () => {
+    await db.exec("UPDATE publication_approvals SET approved=false");
+  });
+  expect(await runDue()).toMatchObject({ claimed: 1, retrying: 0, failed: 1, recordingFailed: 0 });
+  expect((await db.query("SELECT status FROM scheduled_publishes")).rows).toEqual([
+    { status: "review_required" },
+  ]);
+  expect((await h.read()).data.content[0]).toMatchObject({
+    scheduledPublishStatus: "review_required",
+    scheduledPublishError: "publication_approval_required",
+  });
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.mutate).not.toHaveBeenCalled();
+  expect(await receipt()).toEqual([]);
+});
+
+it.each(["reaped", "different timestamp"] as const)(
+  "leaves a %s claim and its workspace alone on a late failure",
+  async (reason) => {
+    await prepare("manual", "unchanged");
+    const original = await h.read();
+    h.checkSources.mockRejectedValueOnce(new Error("transient source read"));
+    h.beforeWrite.mockImplementationOnce(async () => {
+      if (reason === "reaped") {
+        await db.exec("SELECT * FROM reap_stale_scheduled_publishes(interval '-1 second')");
+      } else {
+        await db.exec(
+          "UPDATE scheduled_publishes SET claimed_at=claimed_at+interval '1 microsecond'",
+        );
+      }
+    });
+    expect(await runDue()).toMatchObject({
+      claimed: 1,
+      retrying: 0,
+      failed: 0,
+      recordingFailed: 1,
+    });
+    expect(h.beforeWrite).toHaveBeenCalledOnce();
+    expect((await db.query("SELECT status FROM scheduled_publishes")).rows).toEqual([
+      { status: reason === "reaped" ? "failed" : "publishing" },
+    ]);
+    expect(await h.read()).toEqual(original);
+    expect(h.send).not.toHaveBeenCalled();
+    expect(h.mutate).not.toHaveBeenCalled();
+    expect(await receipt()).toEqual([]);
+  },
+);
+it("parks a dead worker through the real reaper and never dispatches that article", async () => {
+  await prepare("manual", "unchanged");
+  await claim();
+  await db.exec("UPDATE scheduled_publishes SET claimed_at=claimed_at-interval '17 minutes'");
+  expect(await runDue()).toMatchObject({ claimed: 0, reaped: 1, retrying: 0, recordingFailed: 0 });
+  expect(h.send).not.toHaveBeenCalled();
+  expect(h.mutate).toHaveBeenCalledOnce();
+  expect((await h.read()).data.content[0].scheduledPublishStatus).toBe("failed");
+  expect(await receipt()).toEqual([]);
+});
+it("the actual runner parks a changed grant for review without losing the booked slot or replacement text", async () => {
+  const { queued, v1 } = await prepare("manual", "reapproved");
+  expect(await runDue()).toMatchObject({
+    claimed: 1,
+    failed: 1,
+    published: 0,
+    retrying: 0,
+    recordingFailed: 0,
+  });
   expect(h.send).not.toHaveBeenCalled();
   expect(await receipt()).toEqual([]);
   const rows = (await db.query<{ publish_at: Date }>("SELECT * FROM scheduled_publishes")).rows;
@@ -511,16 +665,25 @@ it.each([
      UPDATE workspace_entities SET data=jsonb_set(data,'{autoScheduler}', '{"enabled":true,"mode":"auto_publish"}') WHERE collection='projects';
      UPDATE workspace_meta SET rev=rev+2`);
       }
-      const row = await claim();
+      expect(await runDue()).toMatchObject({
+        claimed: 1,
+        failed: withdraw ? 1 : 0,
+        published: withdraw ? 0 : 1,
+        recordingFailed: 0,
+      });
+      expect((await db.query("SELECT id,status FROM scheduled_publishes")).rows).toEqual([
+        { id: queued.id, status: withdraw ? "review_required" : "published" },
+      ]);
       if (withdraw) {
-        await expect(fire(row)).rejects.toMatchObject(hold);
+        expect(h.mutate).not.toHaveBeenCalled();
         expect(h.send).not.toHaveBeenCalled();
         expect(await receipt()).toEqual([]);
         expect(
           (await db.query("SELECT count(*)::int AS n FROM publication_send_holds")).rows,
         ).toEqual([{ n: 0 }]);
       } else {
-        await fire(row);
+        expect(h.mutate).toHaveBeenCalledOnce();
+        expect((await h.read()).data.content[0].livePublishStatus).toBe("published");
         expect(h.send).toHaveBeenCalledExactlyOnceWith(
           expect.objectContaining({ contentMarkdown: "Original text" }),
         );
@@ -546,6 +709,105 @@ it.each([
       // Discard test bookings only. A real queue must drain before rollback.
       await db.exec("TRUNCATE scheduled_publishes CASCADE");
       await db.exec(origin("rollback"));
+    }
+  },
+);
+
+const transitionSql = (name: string) =>
+  readFileSync("scripts/scheduled-transition/" + name + ".sql", "utf8");
+it.each([
+  ["manual", "manual", "publish"],
+  ["manual", "review", "publish"],
+  ["monthly", "autopilot", "publish"],
+  ["weekly", "autopilot", "publish"],
+  ["weekly", "autopilot", "withdraw"],
+  ["monthly", "autopilot", "withdraw"],
+  ["monthly", "autopilot", "reapprove"],
+  ["manual", "manual", "stale"],
+  ["manual", "manual", "retry"],
+  ["manual", "manual", "staleRevision"],
+] as const)(
+  "uses the bound claim endpoint for %s / %s / %s",
+  async (engine, savedPreparation, action) => {
+    await db.exec(rollback);
+    await db.exec(transitionSql("capture"));
+    try {
+      // Older bookings are handled separately. These are genuine post-capture admissions.
+      const { queued, v1 } = await prepare(
+        engine,
+        action === "reapprove" ? "reapproved" : "unchanged",
+        false,
+        savedPreparation === "review",
+      );
+      await db.exec(transitionSql("activate"));
+      usingTransition = true;
+      if (action === "withdraw")
+        await db.exec(`UPDATE workspace_entities SET data=jsonb_set(data,'{autoScheduler}', '{"enabled":true,"mode":"approve_first"}') WHERE collection='projects';
+     UPDATE workspace_entities SET data=jsonb_set(data,'{autoScheduler}', '{"enabled":true,"mode":"auto_publish"}') WHERE collection='projects';
+     UPDATE workspace_meta SET rev=rev+2`);
+      if (action === "stale")
+        h.beforeAdmission.mockImplementationOnce(async () => {
+          // A second worker has obtained a new claim for this same queue ID.
+          await db.exec(
+            "UPDATE scheduled_publishes SET status='pending'; UPDATE scheduled_publishes SET status='publishing',attempts=attempts+1,claimed_at=claimed_at+interval '1 microsecond'",
+          );
+        });
+      if (action === "staleRevision")
+        h.beforeAdmission.mockImplementationOnce(async () => {
+          await db.exec("UPDATE workspace_meta SET rev=rev+1");
+        });
+      if (action === "retry") {
+        h.checkSources.mockRejectedValueOnce(new Error("temporary read"));
+        expect(await runDue()).toMatchObject({ retrying: 1, recordingFailed: 0 });
+        expect(await receipt()).toEqual([]);
+      }
+      const result = await runDue(150000);
+      const completed = action === "publish" || action === "retry";
+      expect(result).toMatchObject({
+        claimed: 1,
+        published: completed ? 1 : 0,
+        recordingFailed: action === "stale" ? 1 : 0,
+        failed: completed || action === "stale" ? 0 : 1,
+      });
+      expect((await db.query("SELECT id,status FROM scheduled_publishes")).rows).toEqual([
+        {
+          id: queued.id,
+          status: completed ? "published" : action === "stale" ? "publishing" : "review_required",
+        },
+      ]);
+      if (completed) {
+        expect(h.send).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ contentMarkdown: "Original text" }),
+        );
+        expect(
+          (
+            await db.query(`SELECT e.snapshot->'scheduledOrigin' AS facts,e.version_hash AS hash,
+       (e.snapshot->>'scheduledClaimedAt')::timestamptz=q.claimed_at AS exact
+       FROM publication_evidence e JOIN scheduled_publishes q ON q.id=(e.snapshot->>'scheduledQueueId')::uuid`)
+          ).rows,
+        ).toEqual([
+          {
+            facts: {
+              admission:
+                engine === "manual" ? "schedule_approved_publication" : "arm_scheduler_publication",
+              savedPreparation,
+            },
+            hash: v1.hash,
+            exact: true,
+          },
+        ]);
+        expect((await h.read()).data.content[0].livePublishStatus).toBe("published");
+      } else {
+        expect(h.send).not.toHaveBeenCalled();
+        expect(await receipt()).toEqual([]);
+        expect(h.mutate).not.toHaveBeenCalled();
+      }
+    } finally {
+      usingTransition = false;
+      // This is a throwaway PGlite database. No real schedules exist.
+      await db.exec("TRUNCATE scheduled_publishes CASCADE");
+      await db.exec(transitionSql("rollback"));
+      await db.exec(stage);
     }
   },
 );
