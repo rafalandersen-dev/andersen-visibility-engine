@@ -237,31 +237,47 @@ function PlanPage() {
     hydrated && userId && user?.id === userId && activeProjectId
       ? JSON.stringify([userId, activeProjectId])
       : undefined;
-  const [filter, setFilter] = useState<{ scope?: string; value?: string; source?: string }>({
+  const [filter, setFilter] = useState<{
+    scope?: string;
+    value?: string;
+    source?: string;
+    clearing?: string;
+  }>({
     scope,
     source: routeSearch.q,
   });
   const switched = Boolean(scope && filter.scope && filter.scope !== scope);
+  // TanStack may still supply a previous match while the replacement loads.
+  // Ignore exactly its stale project-specific fields until the match changes.
+  const handoff =
+    routeSearch.q !== undefined ||
+    routeSearch.selected ||
+    routeSearch.scheduleAsset ||
+    routeSearch.copyFix
+      ? JSON.stringify([
+          routeSearch.q,
+          routeSearch.selected,
+          routeSearch.scheduleAsset,
+          routeSearch.copyFix,
+        ])
+      : undefined;
+  const clearing = handoff !== undefined && filter.clearing === handoff;
   const incoming = routeSearch.q !== undefined && routeSearch.q !== filter.source;
   const localQuery = switched ? "" : incoming ? undefined : filter.value;
   const query = scope ? (localQuery ?? routeSearch.q ?? "") : "";
-  const search: typeof routeSearch = switched
-    ? { view: routeSearch.view, scale: routeSearch.scale, day: routeSearch.day }
-    : localQuery === undefined
-      ? routeSearch
-      : { ...routeSearch, q: undefined };
+  const search: typeof routeSearch =
+    switched || clearing
+      ? { view: routeSearch.view, scale: routeSearch.scale, day: routeSearch.day }
+      : localQuery === undefined
+        ? routeSearch
+        : { ...routeSearch, q: undefined };
   useEffect(() => {
     if (!scope) return;
     if (switched) {
       // Switching in the project picker keeps the route mounted. Do not copy
       // the previous project's search or selection into the new workspace.
-      setFilter({ scope, value: "", source: routeSearch.q });
-      if (
-        routeSearch.q !== undefined ||
-        routeSearch.selected ||
-        routeSearch.scheduleAsset ||
-        routeSearch.copyFix
-      ) {
+      setFilter({ scope, value: "", source: routeSearch.q, clearing: handoff });
+      if (handoff !== undefined) {
         navigate({
           to: "/app/plan",
           search: { view: routeSearch.view, scale: routeSearch.scale, day: routeSearch.day },
@@ -269,12 +285,16 @@ function PlanPage() {
           resetScroll: false,
         });
       }
-    } else if (filter.scope !== scope || filter.source !== routeSearch.q) {
+    } else if (
+      filter.scope !== scope ||
+      filter.source !== routeSearch.q ||
+      (filter.clearing && !clearing)
+    ) {
       setFilter({ scope, source: routeSearch.q, value: incoming ? undefined : filter.value });
     }
-  }, [scope, switched, filter, routeSearch, incoming, navigate]);
+  }, [scope, switched, filter, routeSearch, incoming, navigate, handoff, clearing]);
   function editQuery(value: string) {
-    setFilter({ scope, value, source: routeSearch.q });
+    setFilter({ scope, value, source: routeSearch.q, clearing: clearing ? handoff : undefined });
     if (search.q !== undefined) {
       // Remove the old handoff once, including on clear. Never write typed text
       // into a URL or let the replacement reset the edited filter.

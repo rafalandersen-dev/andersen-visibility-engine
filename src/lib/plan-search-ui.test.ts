@@ -238,6 +238,22 @@ describe("Plan search handoff", () => {
     expect(ids(follow())).toEqual(["2"]);
     expect(h.search.q).toBeUndefined();
   });
+  it("does not reopen the previous task while the router is still replacing a selection", () => {
+    visit({ ...initial, selected: "0" });
+    expect(h.drawer).toBeDefined();
+    h.owner = "second";
+    expect(render().query).toBe("");
+    expect(h.drawer).toBeUndefined();
+    // Keep serving the old route for another render, including an edit.
+    render().onQuery("Blue");
+    expect(render().query).toBe("Blue");
+    expect(h.drawer).toBeUndefined();
+    expect(h.navigate).toHaveBeenCalledTimes(1);
+    expect(follow().query).toBe("Blue");
+    expect(h.drawer).toBeUndefined();
+    visit({ ...initial, selected: "0" });
+    expect(h.drawer).toBeDefined();
+  });
   it("offers review and change date for a scheduled update, and never for a plain live page", () => {
     h.asset = {
       id: "asset",
