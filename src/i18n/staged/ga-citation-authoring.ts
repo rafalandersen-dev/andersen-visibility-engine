@@ -175,7 +175,8 @@ export const gaCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Iompórtáil freagra gafa ar dtús.",
   "citationAuthoring.author.source": "Foinse luaite (roghnach)",
   "citationAuthoring.author.sourceNone": "gan foinse ghníomhach",
-  "citationAuthoring.author.entityMatch": "Meaitseáil aonáin",
+  "citationAuthoring.author.entityMatch":
+    "An é seo an gnólacht ceart? Seiceáil ainmneacha eile an ghnólachta agus a shuíomh chun gnólachtaí eile den ainm céanna a chur as an áireamh.",
   "citationAuthoring.entity.confirmed": "deimhnithe",
   "citationAuthoring.entity.ambiguous": "débhríoch",
   "citationAuthoring.entity.not_this_business": "ní hé an gnó seo",

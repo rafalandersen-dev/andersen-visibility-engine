@@ -169,7 +169,8 @@ export const skCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Najprv importujte zachytenú odpoveď.",
   "citationAuthoring.author.source": "Citovaný zdroj (voliteľné)",
   "citationAuthoring.author.sourceNone": "žiadny aktívny zdroj",
-  "citationAuthoring.author.entityMatch": "Zhoda subjektu",
+  "citationAuthoring.author.entityMatch":
+    "Ide o správnu firmu? Overte jej ďalšie názvy a sídlo, aby ste vylúčili firmy s rovnakým názvom.",
   "citationAuthoring.entity.confirmed": "potvrdené",
   "citationAuthoring.entity.ambiguous": "nejednoznačné",
   "citationAuthoring.entity.not_this_business": "nie je táto firma",

@@ -171,7 +171,8 @@ export const lvCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Vispirms importējiet fiksētu atbildi.",
   "citationAuthoring.author.source": "Citētais avots (neobligāts)",
   "citationAuthoring.author.sourceNone": "nav aktīva avota",
-  "citationAuthoring.author.entityMatch": "Subjekta atbilstība",
+  "citationAuthoring.author.entityMatch":
+    "Vai tas ir īstais uzņēmums? Pārbaudiet citus tā nosaukumus un atrašanās vietu, lai izslēgtu uzņēmumus ar tādu pašu nosaukumu.",
   "citationAuthoring.entity.confirmed": "apstiprināta",
   "citationAuthoring.entity.ambiguous": "neviennozīmīga",
   "citationAuthoring.entity.not_this_business": "nav šis uzņēmums",

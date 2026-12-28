@@ -174,7 +174,8 @@ export const elCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Εισαγάγετε πρώτα μια καταγεγραμμένη απάντηση.",
   "citationAuthoring.author.source": "Παραπεμπόμενη πηγή (προαιρετικό)",
   "citationAuthoring.author.sourceNone": "καμία ενεργή πηγή",
-  "citationAuthoring.author.entityMatch": "Αντιστοίχιση οντότητας",
+  "citationAuthoring.author.entityMatch":
+    "Είναι η σωστή επιχείρηση; Ελέγξτε τις άλλες ονομασίες και την τοποθεσία της για να αποκλείσετε επιχειρήσεις με το ίδιο όνομα.",
   "citationAuthoring.entity.confirmed": "επιβεβαιωμένη",
   "citationAuthoring.entity.ambiguous": "ασαφής",
   "citationAuthoring.entity.not_this_business": "όχι αυτή η επιχείρηση",

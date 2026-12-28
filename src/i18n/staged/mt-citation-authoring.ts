@@ -173,7 +173,8 @@ export const mtCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "L-ewwel importa tweġiba maqbuda.",
   "citationAuthoring.author.source": "Sors ikkwotat (fakultattiv)",
   "citationAuthoring.author.sourceNone": "l-ebda sors attiv",
-  "citationAuthoring.author.entityMatch": "Tqabbil tal-entità",
+  "citationAuthoring.author.entityMatch":
+    "Dan huwa n-negozju t-tajjeb? Iċċekkja l-ismijiet l-oħra u l-post tiegħu biex teskludi negozji bl-istess isem.",
   "citationAuthoring.entity.confirmed": "ikkonfermat",
   "citationAuthoring.entity.ambiguous": "ambigwu",
   "citationAuthoring.entity.not_this_business": "mhux dan in-negozju",

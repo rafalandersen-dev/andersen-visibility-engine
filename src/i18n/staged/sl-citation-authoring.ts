@@ -171,7 +171,8 @@ export const slCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Najprej uvozite zajeti odgovor.",
   "citationAuthoring.author.source": "Citirani vir (neobvezno)",
   "citationAuthoring.author.sourceNone": "ni aktivnega vira",
-  "citationAuthoring.author.entityMatch": "Ujemanje subjekta",
+  "citationAuthoring.author.entityMatch":
+    "Je to pravo podjetje? Preverite druga imena in lokacijo, da izključite istoimenska podjetja.",
   "citationAuthoring.entity.confirmed": "potrjeno",
   "citationAuthoring.entity.ambiguous": "dvoumno",
   "citationAuthoring.entity.not_this_business": "ni to podjetje",

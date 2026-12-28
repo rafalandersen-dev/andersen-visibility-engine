@@ -168,7 +168,8 @@ export const etCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importige esmalt jäädvustatud vastus.",
   "citationAuthoring.author.source": "Viidatud allikas (valikuline)",
   "citationAuthoring.author.sourceNone": "aktiivset allikat pole",
-  "citationAuthoring.author.entityMatch": "Üksuse vaste",
+  "citationAuthoring.author.entityMatch":
+    "Kas see on õige ettevõte? Kontrolli ettevõtte teisi nimesid ja asukohta, et välistada samanimelised ettevõtted.",
   "citationAuthoring.entity.confirmed": "kinnitatud",
   "citationAuthoring.entity.ambiguous": "mitmetähenduslik",
   "citationAuthoring.entity.not_this_business": "mitte see ettevõte",

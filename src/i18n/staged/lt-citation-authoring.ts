@@ -173,7 +173,8 @@ export const ltCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Pirmiausia importuokite užfiksuotą atsakymą.",
   "citationAuthoring.author.source": "Cituotas šaltinis (neprivaloma)",
   "citationAuthoring.author.sourceNone": "nėra aktyvaus šaltinio",
-  "citationAuthoring.author.entityMatch": "Subjekto atitiktis",
+  "citationAuthoring.author.entityMatch":
+    "Ar tai ta įmonė? Patikrinkite kitus jos pavadinimus ir vietovę, kad atmestumėte bendravardes įmones.",
   "citationAuthoring.entity.confirmed": "patvirtinta",
   "citationAuthoring.entity.ambiguous": "dviprasmiška",
   "citationAuthoring.entity.not_this_business": "ne šis verslas",

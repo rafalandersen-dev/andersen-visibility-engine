@@ -171,7 +171,8 @@ export const itCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importa prima una risposta acquisita.",
   "citationAuthoring.author.source": "Fonte citata (facoltativa)",
   "citationAuthoring.author.sourceNone": "nessuna fonte attiva",
-  "citationAuthoring.author.entityMatch": "Corrispondenza dell'entità",
+  "citationAuthoring.author.entityMatch":
+    "È l’azienda giusta? Verifica gli altri nomi e la sede per escludere aziende omonime.",
   "citationAuthoring.entity.confirmed": "confermata",
   "citationAuthoring.entity.ambiguous": "ambigua",
   "citationAuthoring.entity.not_this_business": "non questa attività",
