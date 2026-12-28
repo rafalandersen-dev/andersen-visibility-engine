@@ -19,6 +19,14 @@ Open `http://127.0.0.1:8768/?locale=en&variant=ready`, adding `&check=1` for the
 
 The build reads no `.env`, starts no app server and installs nothing. It refuses Supabase and `.server` modules, and checks that the real panel, helper, UUID helper and copy are in the bundle and the real store, auth and functions are not.
 
+## Prompt change check (`?draft=1`)
+
+Open `http://127.0.0.1:8768/?draft=1` to run a separate synthetic test. It accepts the same optional `locale`, ignores `variant` and runs automatically. The normal coverage checks are unchanged when this option is absent.
+
+The test switches from Gdańsk to Bristol with an empty form. It fills every answer field, checks that Stay preserves the Bristol draft, then checks that Discard restores the defaults for Gdańsk. It repeats with each of the 12 fields edited in isolation. Finally it checks that a study record cannot be corrected from this form and that an uppercase prompt ID opens the correct locked market and revision.
+
+The page scrolls to a **PASS** or **FAIL** result above the JSON report. The test never submits, downloads, contacts a provider or writes to storage. The existing network and mutation guards are active throughout.
+
 ## Dataset (`ready`) and expected results
 
 One prompt snapshot declares:

@@ -239,6 +239,63 @@ describe("eligibility and unknowns", () => {
       ],
     });
   });
+  it("keeps panel answers excluded without suppressing a comparable ordinary report", () => {
+    const panel = row(101, "Milo", { captureContext: { location: { collectionCity: "Miami" } } });
+    const another = row(102, "Milo", { captureContext: { session: { signedIn: "signed_out" } } });
+    const rows = [panel, client, another, rival];
+    const reviews = rows.map((r) => review(r, r === rival ? "rival_only" : "recommended"));
+    expect(report(rows, reviews)).toMatchObject({
+      state: "observed",
+      eligible: 2,
+      recommended: 1,
+      missed: 1,
+      pending: 0,
+      excluded: 2,
+      mentions: 1,
+      ownCitations: 1,
+      citationSamples: 2,
+      items: [
+        { reason: "protocol", review: null },
+        { reason: "recommended" },
+        { reason: "protocol", review: null },
+        { reason: "rival_only" },
+      ],
+    });
+    const groups = evidenceCohorts(rows, start, end);
+    const selected = (cohortKey: string) =>
+      localVisibilityReport({ scope, rows, reviews, start, end, cohortKey });
+    expect(selected(groups[0].key)).toMatchObject({
+      state: "not_measured",
+      excluded: 1,
+      eligible: 0,
+      pending: 0,
+    });
+    expect(selected(groups[1].key)).toMatchObject({
+      state: "observed",
+      excluded: 0,
+      eligible: 2,
+      pending: 0,
+    });
+  });
+  it("keeps a panel exclusion independent when ordinary model placeholders cannot be pooled", () => {
+    const rows = [
+      row(103, "Milo", { modelVersion: "Okänt" }),
+      row(104, "Milo", { captureContext: {} }),
+      row(105, "Milo", { modelVersion: "Okänt" }),
+    ];
+    expect(
+      report(
+        rows,
+        rows.map((r) => review(r, "recommended")),
+      ),
+    ).toMatchObject({
+      state: "not_measured",
+      pending: 2,
+      eligible: 0,
+      excluded: 1,
+      items: [{ reason: "inconsistent" }, { reason: "protocol" }, { reason: "inconsistent" }],
+    });
+  });
   it("requires a bounded explanation, a reviewed outcome, and a passage for eligible reviews", () => {
     const d = {
       outcome: "recommended",

@@ -9,6 +9,7 @@ import {
   evidenceFocusIds,
   evidenceQuality,
   evidenceUrl,
+  isUnknownModelVersion,
   type AnswerEvidence,
   type EvidencePrompt,
   type EvidenceRow,
@@ -200,6 +201,97 @@ describe("supplied answer evidence", () => {
     expect(groups).toHaveLength(2);
     expect(groups.map((g) => g.mentionSamples)).toEqual([1, 1]);
     expect(groups.map((g) => g.mentions)).toEqual([1, 0]);
+  });
+  it.each([
+    undefined,
+    "",
+    "  ",
+    "N/A",
+    " UNKNOWN ",
+    "Nieznane",
+    "Nieznana",
+    "Okänt",
+    "OKÄND",
+    "Ukendt",
+  ])("does not infer a shared model from %s", (modelVersion) => {
+    const first = row(1, { modelVersion });
+    const second = row(2, { modelVersion });
+    expect(isUnknownModelVersion(modelVersion)).toBe(true);
+    const groups = evidenceCohorts([first, second], "2026-08-01", "2026-09-01");
+    expect(groups.map((g) => g.answerIds)).toEqual([[first.id], [second.id]]);
+    expect(first.input.modelVersion).toBe(modelVersion);
+  });
+  it("matches placeholders as whole labels and keeps the ordinary known-model key stable", () => {
+    const modelVersion = "synthetic-unknown-v1";
+    const rows = [row(1, { modelVersion }), row(2, { modelVersion })];
+    expect(isUnknownModelVersion(modelVersion)).toBe(false);
+    expect(evidenceCohorts(rows, "2026-08-01", "2026-09-01")).toMatchObject([
+      { key: rows[0].analysis.cohort, total: 2 },
+    ]);
+  });
+  it("isolates protocol observations even when ordinary model, market and method labels match", () => {
+    const context = {
+      location: { collectionCountry: "Sweden", collectionCity: "Malmö" },
+      session: { signedIn: "signed_out" },
+      surface: { searchMode: "Search" },
+    };
+    const a = row(1, { captureContext: context });
+    const b = row(2, {
+      captureContext: {
+        ...context,
+        location: { collectionCountry: "USA", collectionCity: "Miami" },
+        session: { signedIn: "signed_in" },
+        surface: { searchMode: null },
+      },
+    });
+    const c = row(3, { captureContext: context });
+    const d = row(4, { captureContext: {} });
+    const ordinary = row(5, { rawAnswer: "A rival", citations: [] });
+    const repeat = row(6, { rawAnswer: "A rival", citations: [] });
+    const rows = [a, ordinary, b, c, d, repeat];
+    // The historical analyzer key is identical. Comparison must ignore that persisted key.
+    expect(new Set(rows.map((r) => r.analysis.cohort)).size).toBe(1);
+    const groups = evidenceCohorts(rows, "2026-08-01", "2026-09-01");
+    expect(groups.map((g) => g.answerIds)).toEqual([
+      [a.id],
+      [ordinary.id, repeat.id],
+      [b.id],
+      [c.id],
+      [d.id],
+    ]);
+    expect(groups[1]).toMatchObject({
+      mentionSamples: 2,
+      mentions: 0,
+      citationSamples: 2,
+      ownCitations: 0,
+    });
+    expect(evidenceFocusIds(groups, { key: groups[1].key, kind: "eligible" })).toEqual([
+      ordinary.id,
+      repeat.id,
+    ]);
+    expect(groups[1].domains[0].presentAnswerIds).toEqual([]);
+  });
+  it("counts a canonical answer id once and supersedes panel captures before filtering dates", () => {
+    const a = { ...row(1, { captureContext: {} }), id: "abcdef00-0000-4000-8000-0000000000ab" };
+    const copy = { ...a, id: a.id.toUpperCase() };
+    const groups = (rows: EvidenceRow[]) => evidenceCohorts(rows, "2026-08-01", "2026-09-01");
+    expect(groups([a, copy])).toMatchObject([
+      { total: 1, answerIds: [a.id], eligibleAnswerIds: [a.id] },
+    ]);
+    expect(groups([copy])[0].key).toBe(groups([a])[0].key);
+    const later = row(2, {
+      captureContext: {},
+      supersedesId: copy.id,
+      capturedAt: "2026-09-01T00:00:00Z",
+    });
+    expect(groups([a, copy, later])).toEqual([]);
+  });
+  it("skips invalid and normalized impossible capture dates instead of measuring a sample", () => {
+    const rows = [
+      row(1, { capturedAt: "invalid" }),
+      row(2, { capturedAt: "2026-02-30T00:00:00Z" }),
+    ];
+    expect(evidenceCohorts(rows, "2026-03-01", "2026-04-01")).toEqual([]);
   });
   it("separates all cohort dimensions and half-open capture windows", () => {
     const rows = [

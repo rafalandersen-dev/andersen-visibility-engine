@@ -5,10 +5,23 @@ import { useT, useAppLanguage } from "@/i18n";
 import { LocalVisibilitySetup } from "./LocalVisibilitySetup";
 import { Button } from "./ui/button";
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "./ui/alert-dialog";
+import { answerScopeCopy } from "@/i18n/answer-scope";
+import { captureContextSchema } from "@/lib/citation-panel";
+import {
   EVIDENCE_QUALITIES,
   answerEvidenceSchema,
   evidenceCohorts,
   evidenceFocusIds,
+  isUnknownModelVersion,
   evidenceMeasurements,
   evidencePromptSchema,
   supersededAnswerIds,
@@ -67,12 +80,37 @@ function ProjectEvidence({
 }) {
   const t = useT();
   const locale = useAppLanguage();
+  const copy = answerScopeCopy(locale);
   const scope = { projectId, expectedOwnerId: ownerId };
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
   const [editing, setEditing] = useState<EvidencePrompt | null>(null);
   const [correction, setCorrection] = useState<EvidenceRow | null>(null);
   const [formVersion, setFormVersion] = useState(0);
+  // Prompt editing and answer entry have independent lifetimes.
+  const [entryVersion, setEntryVersion] = useState(0);
+  const [dirty, setDirty] = useState(false);
+  const entry = useRef<HTMLDetailsElement>(null);
+  const opener = useRef<HTMLElement | null>(null);
+  const [pending, setPending] = useState<{ apply: () => void } | null>(null);
+  function focusEntry() {
+    if (!entry.current) return;
+    entry.current.open = true;
+    entry.current
+      .querySelector<HTMLElement>("[data-answer-prompt]:enabled, input[name=surface]:enabled")
+      ?.focus();
+  }
+  function changeAnswer(apply: () => void) {
+    if (busy || pending) return;
+    if (dirty) {
+      opener.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      setPending({ apply });
+      return;
+    }
+    apply();
+    requestAnimationFrame(focusEntry);
+  }
   const [removal, setRemoval] = useState<{ id: string; kind: "prompt" | "answer" } | null>(null);
   const [start, setStart] = useState("2020-01-01");
   const [end, setEnd] = useState(new Date(Date.now() + 86400000).toISOString().slice(0, 10));
@@ -98,6 +136,12 @@ function ProjectEvidence({
       return null;
     }
   }, [state, start, end]);
+  const ordinary = cohorts?.filter((g) => g.sample.input.captureContext === undefined);
+  const studyCount =
+    cohorts?.reduce(
+      (count, g) => count + (g.sample.input.captureContext !== undefined ? g.total : 0),
+      0,
+    ) ?? 0;
   const reviewable = useMemo(
     () =>
       new Set(
@@ -118,7 +162,7 @@ function ProjectEvidence({
   const superseded = useMemo(() => supersededAnswerIds(state?.answers ?? []), [state]);
   const isSuperseded = (id: string) => superseded.has(canonicalUuid(id));
   // The drill-down is recomputed from the current result; a selection outside it shows nothing selected.
-  const focusIds = focus && cohorts ? evidenceFocusIds(cohorts, focus) : null;
+  const focusIds = focus && ordinary ? evidenceFocusIds(ordinary, focus) : null;
   const focusSet = focusIds ? new Set(focusIds.map(canonicalUuid)) : null;
   const shownAnswers = focusSet
     ? (state?.answers ?? []).filter((a) => focusSet.has(canonicalUuid(a.id)))
@@ -161,6 +205,40 @@ function ProjectEvidence({
       <h2 id="answer-evidence-title" className="font-display text-xl">
         {label("title")}
       </h2>
+      <AlertDialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null);
+        }}
+      >
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            if (opener.current?.isConnected) opener.current.focus();
+            else focusEntry();
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>{copy.discardTitle}</AlertDialogTitle>
+            <AlertDialogDescription>{copy.discardHelp}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel data-answer-stay>{copy.stay}</AlertDialogCancel>
+            <AlertDialogAction
+              data-answer-discard
+              disabled={busy}
+              onClick={() => {
+                if (!pending || busy) return;
+                opener.current = null;
+                setDirty(false);
+                pending.apply();
+              }}
+            >
+              {copy.discard}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
       <p className="text-sm text-muted-foreground">{label("help")}</p>
       <p className="text-xs text-muted-foreground">{label("capacity")}</p>
       <div className="flex flex-wrap gap-2">
@@ -277,7 +355,11 @@ function ProjectEvidence({
                   ] as const
                 ).map((key) => (
                   <label key={key} className="text-sm">
-                    {label(key)}
+                    {key === "language"
+                      ? copy.language
+                      : key === "market"
+                        ? copy.market
+                        : label(key)}
                     <textarea
                       className={fieldClass}
                       name={key}
@@ -328,19 +410,38 @@ function ProjectEvidence({
               </fieldset>
             </form>
           </details>
-          {state.prompts.length > 0 && (
-            <details open className="rounded-lg border p-4">
+          {(state.prompts.length > 0 || correction || dirty) && (
+            <details ref={entry} open className="rounded-lg border p-4">
               <summary className="font-medium cursor-pointer">{label("capture")}</summary>
               {correction && (
                 <p className="my-3 text-sm">
                   {label("correction")}{" "}
-                  <Button variant="outline" onClick={() => setCorrection(null)} disabled={busy}>
+                  <Button
+                    data-answer-cancel
+                    variant="outline"
+                    onClick={() => changeAnswer(() => setCorrection(null))}
+                    disabled={busy}
+                  >
                     {label("cancel")}
                   </Button>
                 </p>
               )}
               <AnswerForm
-                key={`${correction?.id ?? "new"}:${formVersion}`}
+                key={`${correction?.id ?? "new"}:${entryVersion}`}
+                onSwitch={changeAnswer}
+                onDirty={() => {
+                  setDirty(true);
+                }}
+                correctionCurrent={
+                  !correction ||
+                  (!isSuperseded(correction.id) &&
+                    state.answers.some(
+                      (row) =>
+                        canonicalUuid(row.id) === canonicalUuid(correction.id) &&
+                        row.hash === correction.hash &&
+                        row.input.captureContext === undefined,
+                    ))
+                }
                 prompts={state.prompts}
                 correction={correction}
                 busy={busy}
@@ -349,8 +450,9 @@ function ProjectEvidence({
                     importAnswerEvidenceFn({ data: { ...scope, answer } }),
                   );
                   if (ok) {
+                    setDirty(false);
                     setCorrection(null);
-                    setFormVersion((v) => v + 1);
+                    setEntryVersion((v) => v + 1);
                   }
                 }}
               />
@@ -387,8 +489,8 @@ function ProjectEvidence({
                   );
                   if (ok) {
                     setRemoval(null);
-                    setEditing(null);
-                    setCorrection(null);
+                    if (removal.kind === "prompt" && editing?.id === removal.id) setEditing(null);
+                    // A removed selection stays visibly unavailable until the user chooses another.
                   }
                 }}
               >
@@ -420,14 +522,23 @@ function ProjectEvidence({
             ))}
           </div>
           {!cohorts && <p role="alert">{label("error")}</p>}
-          {cohorts?.map((g) => (
+          {!!ordinary?.length && <p className="text-sm text-muted-foreground">{copy.scope}</p>}
+          {studyCount > 0 && (
+            <p className="rounded border p-3 text-sm" data-study-count={studyCount}>
+              {copy.study} · {studyCount}. {copy.separate}
+            </p>
+          )}
+          {ordinary?.map((g) => (
             <article key={g.key} className="rounded border p-3 text-sm space-y-2">
               <p className="whitespace-pre-wrap break-words">
                 {g.sample.prompt.data.prompt} · {label("revision")} {g.sample.prompt.revision}
               </p>
               <p>
                 {g.sample.input.surface} · {label(g.sample.input.mode)} · {g.sample.input.method} ·{" "}
-                {g.sample.input.modelVersion ?? label("unknown")} · {g.sample.prompt.data.market} ·{" "}
+                {isUnknownModelVersion(g.sample.input.modelVersion)
+                  ? label("unknown")
+                  : g.sample.input.modelVersion}{" "}
+                · {copy.market}: {g.sample.prompt.data.market} · {copy.language}:{" "}
                 {g.sample.prompt.data.language}
               </p>
               <p>
@@ -485,8 +596,13 @@ function ProjectEvidence({
           )}
           {!state.answers.length && <p className="text-sm">{label("empty")}</p>}
           {shownAnswers.map((row) => (
-            <details key={row.id} className="rounded border p-4">
+            <details
+              key={row.id}
+              data-panel-record={row.input.captureContext !== undefined || undefined}
+              className="rounded border p-4"
+            >
               <summary className="cursor-pointer break-words">
+                {row.input.captureContext !== undefined && <strong>{copy.study} · </strong>}
                 {row.input.surface} · {label(row.input.mode)} · {row.input.capturedAt} ·{" "}
                 {label(row.input.status)}
                 {isSuperseded(row.id) ? ` · ${label("superseded")}` : ""}
@@ -500,9 +616,15 @@ function ProjectEvidence({
                   {row.prompt.data.intent} · {label(row.prompt.data.source)}
                 </p>
                 <p>
-                  {row.prompt.data.market} · {row.prompt.data.language} · {row.input.method} ·{" "}
-                  {row.input.modelVersion ?? label("unknown")}
+                  {copy.market}: {row.prompt.data.market} · {copy.language}:{" "}
+                  {row.prompt.data.language} · {row.input.method} ·{" "}
+                  {isUnknownModelVersion(row.input.modelVersion)
+                    ? label("unknown")
+                    : row.input.modelVersion}
                 </p>
+                {row.input.captureContext !== undefined && (
+                  <StudyDetails context={row.input.captureContext} />
+                )}
                 <p>
                   {label("brand")}: {row.prompt.data.brand} · {label("website")}:{" "}
                   {row.prompt.data.websiteUrl}
@@ -540,8 +662,14 @@ function ProjectEvidence({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy || isSuperseded(row.id)}
-                  onClick={() => setCorrection(row)}
+                  data-answer-correct
+                  disabled={
+                    busy ||
+                    isSuperseded(row.id) ||
+                    row.input.captureContext !== undefined ||
+                    correction?.id === row.id
+                  }
+                  onClick={() => changeAnswer(() => setCorrection(row))}
                 >
                   {label("correct")}
                 </Button>{" "}
@@ -661,12 +789,46 @@ function DomainCoverageView({
     </div>
   );
 }
+function StudyDetails({ context }: { context: unknown }) {
+  const copy = answerScopeCopy(useAppLanguage());
+  const t = useT();
+  const result = captureContextSchema.safeParse(context);
+  const unknown = t("answer.unknown");
+  return (
+    <div className="rounded bg-muted p-3 space-y-2 [overflow-wrap:anywhere]">
+      <p>{copy.protected}</p>
+      {result.success ? (
+        <>
+          <p>
+            {t("manualCapture.collectionCountry")}:{" "}
+            {result.data.location.collectionCountry ?? unknown} ·{" "}
+            {t("manualCapture.collectionCity")}: {result.data.location.collectionCity ?? unknown}
+          </p>
+          <p>
+            {t("manualCapture.interfaceLanguage")}: {result.data.language.interface} ·{" "}
+            {t("manualCapture.answerLanguage")}: {result.data.language.answer ?? unknown}
+          </p>
+        </>
+      ) : (
+        <p>{copy.incomplete}</p>
+      )}
+    </div>
+  );
+}
+const promptIdentity = (p: EvidencePrompt) => canonicalUuid(p.id) + ":" + p.revision;
+
 function AnswerForm({
   prompts,
   correction,
   busy,
   onSave,
+  onDirty,
+  onSwitch,
+  correctionCurrent,
 }: {
+  onDirty: () => void;
+  onSwitch: (apply: () => void) => void;
+  correctionCurrent: boolean;
   prompts: EvidencePrompt[];
   correction: EvidenceRow | null;
   busy: boolean;
@@ -674,16 +836,28 @@ function AnswerForm({
 }) {
   const t = useT(),
     label = (key: string) => t("answer." + key);
+  const copy = answerScopeCopy(useAppLanguage());
   const prior = correction?.input;
-  const [promptKey, setPromptKey] = useState(
-    prior ? `${prior.promptId}:${prior.promptRevision}` : `${prompts[0].id}:${prompts[0].revision}`,
+  const [promptKey, setPromptKey] = useState(() =>
+    prior
+      ? canonicalUuid(prior.promptId) + ":" + prior.promptRevision
+      : prompts.length
+        ? promptIdentity(prompts[0])
+        : "",
   );
   const [invalid, setInvalid] = useState(false);
+  const matches = prompts.filter((p) => promptIdentity(p) === promptKey);
+  const available =
+    matches.length === 1 &&
+    correctionCurrent &&
+    (!correction || promptIdentity(correction.prompt) === promptKey);
   return (
     <form
+      data-answer-entry
       className="mt-4 grid gap-3 md:grid-cols-2"
       onSubmit={async (e) => {
         e.preventDefault();
+        if (!available || busy) return;
         setInvalid(false);
         const f = new FormData(e.currentTarget),
           read = (key: string) => String(f.get(key) ?? "");
@@ -715,23 +889,46 @@ function AnswerForm({
         await onSave(parsed.data);
       }}
     >
-      <fieldset className="contents" disabled={busy}>
-        <label className="text-sm md:col-span-2">
-          {label("prompt")}
-          <select
-            className={fieldClass}
-            value={promptKey}
-            onChange={(e) => setPromptKey(e.target.value)}
-            disabled={!!correction}
-          >
-            {prompts.map((p) => (
-              <option key={`${p.id}:${p.revision}`} value={`${p.id}:${p.revision}`}>
-                {p.data.prompt.slice(0, 100)} · {label("revision")} {p.revision} · {p.data.market} /{" "}
-                {p.data.language}
-              </option>
-            ))}
-          </select>
-        </label>
+      <label className="text-sm md:col-span-2">
+        {label("prompt")}
+        <select
+          className={fieldClass}
+          data-answer-prompt
+          value={available ? promptKey : ""}
+          onChange={(e) => {
+            const next = e.currentTarget.value;
+            if (next && next !== promptKey)
+              onSwitch(() => {
+                setPromptKey(next);
+                setInvalid(false);
+              });
+          }}
+          disabled={busy || !!correction}
+        >
+          {!available && (
+            <option value="" disabled>
+              {copy.unavailable}
+            </option>
+          )}
+          {prompts.map((p) => (
+            <option key={promptIdentity(p)} value={promptIdentity(p)}>
+              {p.data.prompt.slice(0, 100)} · {label("revision")} {p.revision} · {p.data.market} /{" "}
+              {p.data.language}
+            </option>
+          ))}
+        </select>
+      </label>
+      {!available && (
+        <p role="alert" className="md:col-span-2">
+          {copy.unavailable}
+        </p>
+      )}
+      <fieldset
+        key={promptKey}
+        className="contents"
+        disabled={busy || !available}
+        onChangeCapture={onDirty}
+      >
         {(["surface", "method", "modelVersion", "capturedAt", "sourceUrl", "cost"] as const).map(
           (key) => (
             <label key={key} className="text-sm">

@@ -154,15 +154,17 @@ export function localVisibilityReport(input: {
     else rows.set(id, row);
   }
 
-  // Cohort identity uses a versioned question id. Conflicting snapshots at that id must
-  // disqualify the whole comparison, regardless of which row happened to appear first.
+  // Keep panel exclusions visible without letting their separate slots or snapshots change
+  // the ordinary comparison. Conflicting ordinary snapshots still invalidate that comparison.
+  const ordinary = groups.filter((g) => g.sample.input.captureContext === undefined);
   const comparable =
-    groups.length === 1 &&
+    ordinary.length === 1 &&
     [...rows.values()].every(
-      ({ prompt }) =>
-        prompt.data.brand === scope.business &&
-        prompt.data.prompt === groups[0].sample.prompt.data.prompt &&
-        prompt.data.websiteUrl === groups[0].sample.prompt.data.websiteUrl,
+      ({ input: answer, prompt }) =>
+        answer.captureContext !== undefined ||
+        (prompt.data.brand === scope.business &&
+          prompt.data.prompt === ordinary[0].sample.prompt.data.prompt &&
+          prompt.data.websiteUrl === ordinary[0].sample.prompt.data.websiteUrl),
     );
 
   const decisions = new Map<string, (LocalVisibilityReview | null)[]>();
@@ -193,7 +195,7 @@ export function localVisibilityReport(input: {
     const captured = Date.parse(answer.capturedAt);
     if (
       duplicate.has(id) ||
-      !comparable ||
+      (answer.captureContext === undefined && !comparable) ||
       !Number.isFinite(captured) ||
       canonicalUuid(answer.promptId) !== promptId ||
       answer.promptRevision !== scope.promptRevision ||
