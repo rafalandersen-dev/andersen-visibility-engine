@@ -24,6 +24,28 @@ const complete = project({ id: "p1", setupComplete: true });
 const incomplete = project({ id: "p2", setupComplete: false, businessName: "" });
 
 describe("onboardingRedirectNeeded — review link reachable without an owned workspace", () => {
+  it.each([
+    [false, true],
+    [true, false],
+    [undefined, false],
+  ] as const)(
+    "respects the setup flag %s for named projects on Today and signup",
+    (setupComplete, required) => {
+      const input = {
+        activeProjectId: "p1",
+        projects: [project({ businessName: "Sample", setupComplete })],
+      };
+      expect(onboardingRedirectNeeded({ ...input, pathname: "/app/today" })).toBe(required);
+      expect(
+        signupDestination({
+          ...input,
+          isOwner: false,
+          pathname: "/app",
+          searchStr: "?plan=starter",
+        })?.to,
+      ).toBe(required ? "/app/onboarding" : "/app/billing");
+    },
+  );
   it("a reviewer with ZERO own projects is NOT redirected off /app/citation-review", () => {
     expect(
       onboardingRedirectNeeded({

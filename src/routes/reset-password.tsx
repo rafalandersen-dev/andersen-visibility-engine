@@ -7,6 +7,8 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
+import { AuthStorageNotice } from "@/components/AuthStorageNotice";
+import { getStartupAuth } from "@/lib/auth-session";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import {
   observePasswordResetSession,
@@ -28,12 +30,30 @@ export const Route = createFileRoute("/reset-password")({
 function ResetPasswordPage() {
   const { language, chooseLanguage, t } = useAuthLanguage();
   const navigate = useNavigate();
-  const [status, setStatus] = useState<PasswordResetStatus>("checking");
+  const [status, setStatus] = useState<PasswordResetStatus | "storageBlocked">("checking");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => observePasswordResetSession(supabase.auth, setStatus), []);
+  // This child can subscribe before the provider's own startup effect.
+  useEffect(() => {
+    const auth = getStartupAuth(supabase);
+    if (auth === null) {
+      setStatus("storageBlocked");
+      return;
+    }
+    return observePasswordResetSession(auth, setStatus);
+  }, []);
+
+  if (status === "storageBlocked")
+    return (
+      <AuthStorageNotice
+        headingKey="authScreen.newHeading"
+        language={language}
+        chooseLanguage={chooseLanguage}
+        t={t}
+      />
+    );
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();

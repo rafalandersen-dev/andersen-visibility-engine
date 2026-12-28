@@ -19,6 +19,28 @@ type Source = {
   };
 };
 
+// The generated client lazily selects its storage on first property access.
+// Try the real client first, including its preview broker. Only a browser
+// denying the storage getter can fall back to a public-only page.
+export function getStartupAuth<T>(client: { readonly auth: T }): T | null {
+  try {
+    return client.auth;
+  } catch (error) {
+    if (
+      typeof window !== "undefined" &&
+      error instanceof DOMException &&
+      error.name === "SecurityError"
+    ) {
+      try {
+        void window.localStorage;
+      } catch (denied) {
+        if (denied instanceof DOMException && denied.name === "SecurityError") return null;
+      }
+    }
+    throw error;
+  }
+}
+
 /** Session events supersede the initial read. Role results belong to one exact
  * observation, including sign-out/sign-in for the same account. This is a UI
  * mirror only; server-side authorization remains authoritative. */

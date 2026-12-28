@@ -193,3 +193,31 @@ export const authScreenCopy: Record<OnboardingLanguage, Readonly<Record<string, 
     "authScreen.passwordFailed": "Kunne ikke opdatere adgangskoden.",
   },
 };
+
+// Direct copy for the storage recovery screen, keyed by the available
+// language picker options, including when a device preference cannot be read.
+export const authStorageNoticeCopy: Record<
+  OnboardingLanguage,
+  { message: string; reload: string }
+> = {
+  en: {
+    message:
+      "Your browser is blocking site storage. Allow this site to save data in your browser, then reload the page to continue.",
+    reload: "Reload page",
+  },
+  pl: {
+    message:
+      "Przeglądarka blokuje zapisywanie danych. Zezwól tej stronie na zapis danych w przeglądarce, a następnie odśwież stronę.",
+    reload: "Odśwież stronę",
+  },
+  sv: {
+    message:
+      "Din webbläsare blockerar lagring av webbplatsdata. Tillåt att den här webbplatsen sparar data i webbläsaren och ladda sedan om sidan.",
+    reload: "Ladda om sidan",
+  },
+  da: {
+    message:
+      "Din browser blokerer lagring af webstedsdata. Tillad, at dette websted gemmer data i browseren, og genindlæs derefter siden.",
+    reload: "Genindlæs siden",
+  },
+};

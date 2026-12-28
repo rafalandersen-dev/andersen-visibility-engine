@@ -835,6 +835,23 @@ export function useConfirmedOpportunities(): readonly Opportunity[] {
   );
 }
 
+/** A restored setup belongs to its saved project even when another tab changed
+ * the active selection. Only use this owner's acknowledged rows. A local
+ * removal or an unconfirmed replacement must not become a navigation target. */
+export function getConfirmedSetup(ownerId: string, projectId: string) {
+  if (!ownerId || !projectId || !state.hydrated || state.userId !== ownerId || !lastSavedDoc)
+    return null;
+  const saved = lastSavedDoc as Partial<Pick<State, "projects" | "services">>;
+  const project = saved.projects?.find((row) => row.id === projectId);
+  const current = state.projects.find((row) => row.id === projectId);
+  if (!project || !current) return null;
+  return {
+    project,
+    services: (saved.services ?? []).filter((row) => row.projectId === projectId),
+    unchanged: shallowEqual(project, current),
+  };
+}
+
 /**
  * A rejected save leaves the optimistic profile in memory across remounts.
  * Return null until this account's entire profile matches its confirmed

@@ -16,11 +16,41 @@ export const MARKETS: {
   appLanguage: OnboardingLanguage;
   primaryContentLanguage: ContentLanguageCode;
 }[] = [
-  { value: "PL", label: "Poland", currency: "PLN", appLanguage: "pl", primaryContentLanguage: "pl" },
-  { value: "SE", label: "Sweden", currency: "SEK", appLanguage: "sv", primaryContentLanguage: "sv" },
-  { value: "DK", label: "Denmark", currency: "DKK", appLanguage: "da", primaryContentLanguage: "da" },
-  { value: "UK", label: "United Kingdom", currency: "GBP", appLanguage: "en", primaryContentLanguage: "en" },
-  { value: "EU", label: "Europe / Other", currency: "EUR", appLanguage: "en", primaryContentLanguage: "en" },
+  {
+    value: "PL",
+    label: "Poland",
+    currency: "PLN",
+    appLanguage: "pl",
+    primaryContentLanguage: "pl",
+  },
+  {
+    value: "SE",
+    label: "Sweden",
+    currency: "SEK",
+    appLanguage: "sv",
+    primaryContentLanguage: "sv",
+  },
+  {
+    value: "DK",
+    label: "Denmark",
+    currency: "DKK",
+    appLanguage: "da",
+    primaryContentLanguage: "da",
+  },
+  {
+    value: "UK",
+    label: "United Kingdom",
+    currency: "GBP",
+    appLanguage: "en",
+    primaryContentLanguage: "en",
+  },
+  {
+    value: "EU",
+    label: "Europe / Other",
+    currency: "EUR",
+    appLanguage: "en",
+    primaryContentLanguage: "en",
+  },
 ];
 
 export const LANGUAGE_OPTIONS: { value: OnboardingLanguage; label: string }[] = [
@@ -63,7 +93,11 @@ export function marketKey(market: Market): string {
 
 export function marketDefaults(market: Market) {
   const m = MARKETS.find((x) => x.value === market) ?? MARKETS[4];
-  return { currency: m.currency, appLanguage: m.appLanguage, primaryContentLanguage: m.primaryContentLanguage };
+  return {
+    currency: m.currency,
+    appLanguage: m.appLanguage,
+    primaryContentLanguage: m.primaryContentLanguage,
+  };
 }
 
 /** Map content language codes to the canonical stored language name. */
@@ -78,7 +112,7 @@ export function contentLangToProjectLanguage(lang: ContentLanguageCode): Languag
  */
 export function isProjectSetupComplete(p: Project | undefined): boolean {
   if (!p) return false;
-  if (p.setupComplete === true) return true;
+  if (p.setupComplete === true || p.setupComplete === false) return p.setupComplete;
   // Legacy projects (pre-onboarding wizard) only required a business name;
   // description was optional in the old setup form, so don't lock those users
   // out of their existing workspace.

@@ -29,6 +29,7 @@ interface ScheduledRow {
   user_id: string;
   project_id: string;
   asset_id: string;
+  publish_at: string;
   attempts: number;
   preflight_attempts?: number;
   preflight_started_at?: string | null;
@@ -226,6 +227,7 @@ export async function runScheduledPublishes(
           terminal,
           sourceHold,
           row.project_id,
+          { queueId: row.id, publishAt: row.publish_at },
         ).catch((err) =>
           console.error("[publish-cron] could not record failure on asset", {
             rowId: row.id,

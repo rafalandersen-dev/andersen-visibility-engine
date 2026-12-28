@@ -18,11 +18,17 @@ import {
 } from "react";
 import type { Session, User } from "@supabase/supabase-js";
 import { supabase } from "@/integrations/supabase/client";
-import { INITIAL_AUTH_SESSION, observeAuthSession } from "./auth-session";
+import {
+  INITIAL_AUTH_SESSION,
+  getStartupAuth,
+  observeAuthSession,
+  type AuthSessionSnapshot,
+} from "./auth-session";
 
 type AuthState = {
   loading: boolean;
   session: Session | null;
+  storageBlocked?: true;
   user: User | null;
   isOwner: boolean;
   /**
@@ -40,12 +46,19 @@ type AuthState = {
 const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [snapshot, setSnapshot] = useState(INITIAL_AUTH_SESSION);
+  const [snapshot, setSnapshot] = useState<AuthSessionSnapshot & { storageBlocked?: true }>(
+    INITIAL_AUTH_SESSION,
+  );
   const observer = useRef<ReturnType<typeof observeAuthSession> | null>(null);
 
   useEffect(() => {
+    const auth = getStartupAuth(supabase);
+    if (auth === null) {
+      setSnapshot({ ...INITIAL_AUTH_SESSION, loading: false, storageBlocked: true });
+      return;
+    }
     const current = observeAuthSession(
-      supabase.auth,
+      auth,
       async (userId) => {
         const { data, error } = await supabase
           .from("user_roles")

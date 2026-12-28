@@ -15,6 +15,8 @@ import {
   auditProjectReady,
   claimHandoff,
   discardHandoff,
+  rememberAuditSave,
+  resolveAuditReceipt,
   savedAuditAction,
   createHandoff,
   matchingProjects,
@@ -124,7 +126,11 @@ describe("selectFirstAction", () => {
 
 describe("scanned page provenance", () => {
   const weak = {
-    trustSignals: { score: 20, explanation: action.observation, suggestions: [action.recommendation] },
+    trustSignals: {
+      score: 20,
+      explanation: action.observation,
+      suggestions: [action.recommendation],
+    },
   };
 
   it("targets the page that was actually fetched, not the requested address", () => {
@@ -229,7 +235,11 @@ describe("scanned page provenance", () => {
 
   it("keeps the exact slash and the verified marker in the saved task, and restores both after reload", async () => {
     const weak = {
-      trustSignals: { score: 20, explanation: action.observation, suggestions: [action.recommendation] },
+      trustSignals: {
+        score: 20,
+        explanation: action.observation,
+        suggestions: [action.recommendation],
+      },
     };
     const picked = selectFirstAction(
       audit(weak, {
@@ -237,7 +247,10 @@ describe("scanned page provenance", () => {
         scannedPageUrl: "https://shared.example/vendors/roses/",
       }),
     )!;
-    expect(picked).toMatchObject({ url: "https://shared.example/vendors/roses/", pageVerified: true });
+    expect(picked).toMatchObject({
+      url: "https://shared.example/vendors/roses/",
+      pageVerified: true,
+    });
     const sibling = selectFirstAction(
       audit(weak, { scannedPageUrl: "https://shared.example/vendors/roses" }),
     )!;
@@ -260,7 +273,11 @@ describe("scanned page provenance", () => {
 
   it("sets up the project from the verified final page on every path, and from the submitted address only without one", () => {
     const weak = {
-      trustSignals: { score: 20, explanation: action.observation, suggestions: [action.recommendation] },
+      trustSignals: {
+        score: 20,
+        explanation: action.observation,
+        suggestions: [action.recommendation],
+      },
     };
     const redirected = audit(weak, {
       url: "old-shop.example",
@@ -269,8 +286,7 @@ describe("scanned page provenance", () => {
     });
     const param = (path: string, name: string) =>
       new URL(path, "https://milogrowth.com").searchParams.get(name);
-    const next = (path: string) =>
-      redirectFromAuthUrl(`https://milogrowth.com${path}`) ?? "";
+    const next = (path: string) => redirectFromAuthUrl(`https://milogrowth.com${path}`) ?? "";
     // Ordinary: a finding travels by reference and the project prefill is the scanned page.
     const ref = createHandoff(memoryStorage(), selectFirstAction(redirected)!)!;
     const ordinary = auditSetupPath(redirected, "old-shop.example", ref);
@@ -281,10 +297,13 @@ describe("scanned page provenance", () => {
     expect(param(blocked, "website")).toBe("https://new-shop.example/welcome/");
     expect(next(blocked)).toBe("/app/onboarding?site=https%3A%2F%2Fnew-shop.example%2Fwelcome%2F");
     // A valid response without any suggestion keeps the same verified address.
-    const noSuggestion = audit({}, {
-      normalizedUrl: "https://old-shop.example",
-      scannedPageUrl: "https://new-shop.example/welcome/",
-    });
+    const noSuggestion = audit(
+      {},
+      {
+        normalizedUrl: "https://old-shop.example",
+        scannedPageUrl: "https://new-shop.example/welcome/",
+      },
+    );
     expect(selectFirstAction(noSuggestion)).toBeNull();
     expect(auditSetupPath(noSuggestion, "old-shop.example", null)).toBe(blocked);
     // No verified (or a tampered) address: fall back to the submitted normalized URL, then the typed text.
@@ -638,5 +657,106 @@ describe("saveAuditAction", () => {
       return "inserted";
     };
     await expect(saveAuditAction(deps, await ticket(), "a")).rejects.toBeInstanceOf(AuditSaveError);
+  });
+});
+
+describe("confirmed audit return", () => {
+  async function prepare() {
+    const t = await ticket();
+    const { state, deps } = setup();
+    const saved = await saveAuditAction(deps, t, "a");
+    const id = { projectId: "a", opportunityId: saved.opportunityId };
+    return {
+      t,
+      state,
+      deps,
+      id,
+      remember: (owner = "u1") => rememberAuditSave(t.storage, t.ref, owner, id),
+    };
+  }
+
+  it("rejects unavailable cross-tab locking before offering to carry the finding", () => {
+    const storage = memoryStorage();
+    vi.stubGlobal("navigator", {});
+    expect(createHandoff(storage, action)).toBeNull();
+    vi.stubGlobal("navigator", {
+      get locks() {
+        throw new Error("blocked");
+      },
+    });
+    expect(createHandoff(storage, action)).toBeNull();
+    expect(storage.data.size).toBe(0);
+  });
+
+  it("replaces a claimed scan with a content-free pointer, preserving the original deadline", async () => {
+    const { t, state, deps, id, remember } = await prepare();
+    const entry = () => JSON.parse([...t.storage.data.values()][0]);
+    const original = entry();
+    remember("other");
+    expect(entry()).toEqual(original);
+    remember();
+    expect(entry()).toEqual({ v: 3, ownerId: "u1", ...id, expiresAt: original.expiresAt });
+    expect(await claimHandoff(t.storage, t.ref, "other")).toEqual({ status: "unavailable" });
+    expect(await claimHandoff(t.storage, t.ref, "u1")).toEqual({ status: "receipt", ...id });
+    expect(resolveAuditReceipt(id, state.projects, state.opportunities)).toEqual({
+      action,
+      result: { status: "already-saved", ...id, projectName: "a" },
+    });
+    await expect(saveAuditAction(deps, t, "a")).rejects.toMatchObject({ reason: "unavailable" });
+    expect(deps.insertAtRevision).toHaveBeenCalledTimes(1);
+    expect(readHandoff(t.storage, t.ref, "u1", original.expiresAt)).toEqual({ status: "expired" });
+    expect(t.storage.length).toBe(0);
+  });
+
+  it("needs the same confirmed, non-deleted task, project and original evidence", async () => {
+    const { state, id } = await prepare();
+    const p = state.projects[0],
+      row = state.opportunities[0];
+    const valid = (projects: Project[], rows: Opportunity[]) =>
+      resolveAuditReceipt(id, projects, rows);
+    expect(valid([], [row])).toBeNull();
+    expect(valid([p], [])).toBeNull();
+    for (const override of [
+      { id: "other" },
+      { websiteUrl: "https://another.example" },
+      { setupComplete: false },
+    ])
+      expect(valid([{ ...p, ...override }], [row])).toBeNull();
+    for (const override of [
+      { id: "another" },
+      { projectId: "b" },
+      { deletedAt: action.observedAt },
+      { status: "Discarded" },
+      { status: "archived" },
+      { requestId: "free-audit:fake" },
+      { evidence: [] },
+    ]) {
+      expect(valid([p], [{ ...row, ...override } as Opportunity])).toBeNull();
+    }
+    expect(valid([p], [{ ...row, title: "An edited title" }])?.action).toEqual(action);
+  });
+
+  it("does not restore finding text on a second discard, a failed write or a malformed pointer", async () => {
+    const { t, remember, id } = await prepare();
+    remember();
+    discardHandoff(t.storage, t.ref, t.ownerId);
+    expect(readHandoff(t.storage, t.ref, t.ownerId)).toEqual({ status: "receipt", ...id });
+    const key = t.storage.key(0)!;
+    const valid = JSON.parse(t.storage.getItem(key)!);
+    for (const override of [
+      { projectId: null },
+      { opportunityId: "" },
+      { ownerId: undefined },
+      { expiresAt: Date.now() + HANDOFF_TTL_MS * 2 },
+    ]) {
+      t.storage.setItem(key, JSON.stringify({ ...valid, ...override }));
+      expect((await claimHandoff(t.storage, t.ref, t.ownerId)).status).toBe("unavailable");
+    }
+    const blocked = await prepare();
+    blocked.t.storage.setItem = () => {
+      throw new Error("quota");
+    };
+    blocked.remember();
+    expect(blocked.t.storage.length).toBe(0);
   });
 });
