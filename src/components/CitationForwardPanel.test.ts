@@ -917,6 +917,31 @@ describe("forward panel — honest states and real controls", () => {
     html = renderDetail();
     expect(html).toContain("citationForward.improvement.evidence.baseline_recorded");
     expect(html).not.toContain("citationChange.evidence.independentBaseline");
+    const currentDetails = h.queries["citation-improvement-attested"] as Q;
+    const currentList = h.queries["citation-improvements"] as Q;
+    for (const key of ["citation-improvements", "citation-improvement-attested"]) {
+      const current = h.queries[key] as Q;
+      h.queries[key] = { ...current, isFetching: true };
+      const loading = renderDetail();
+      expect(loading).not.toContain("data-readiness=");
+      expect(loading).toContain("citationForward.common.loading");
+      h.queries[key] = { ...current, isPaused: true };
+      expect(renderDetail()).toContain("citationForward.readiness.unavailable");
+      h.queries[key] = current;
+    }
+    h.queries["citation-improvements"] = ok({
+      improvements: [
+        { ...ownerHead, independentStatus: "disputed", verifiedEligible: false, verifiedAt: null },
+      ],
+    });
+    const dispute = renderDetail();
+    expect(dispute).toContain("citationChange.readiness.verified 0 2");
+    expect(dispute).toContain("citationChange.readiness.disputed 1");
+    h.queries["citation-improvements"] = currentList;
+    h.queries["citation-improvement-attested"] = ok(new Map());
+    expect(renderDetail()).toContain("citationForward.readiness.unavailable");
+    h.queries["citation-improvement-attested"] = currentDetails;
+
     // T (PR157 finding 4118473980): a bound receipt from an earlier approval epoch is named as such and the owner
     // inspection controls are withheld (no new inspection may bind that receipt); the audit block stays.
     h.queries["citation-improvement"] = ok(detailOf({ receiptCurrent: false }));
