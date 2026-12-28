@@ -3,6 +3,8 @@ const mocked = vi.hoisted(() => ({
   rpc: vi.fn(),
   update: vi.fn(),
   eq: vi.fn(),
+  match: vi.fn(),
+  select: vi.fn(),
   publish: vi.fn(),
   failure: vi.fn(),
 }));
@@ -18,13 +20,26 @@ import { PublishPreflightCapacityError } from "./publish-outcome";
 import { runScheduledPublishes } from "./publish-cron.server";
 beforeEach(() => {
   vi.resetAllMocks();
-  mocked.update.mockReturnValue({ eq: mocked.eq });
+  mocked.update.mockReturnValue({ eq: mocked.eq, match: mocked.match });
+  mocked.match.mockReturnValue({ select: mocked.select });
+  mocked.select.mockResolvedValue({ data: [{ id: "row" }], error: null });
   mocked.eq.mockResolvedValue({ error: null });
   mocked.failure.mockResolvedValue(undefined);
   mocked.rpc.mockImplementation(async (name) => ({
     data:
       name === "claim_scheduled_publishes"
-        ? [{ id: "row", user_id: "owner", project_id: "p", asset_id: "a", attempts: 1 }]
+        ? [
+            {
+              id: "row",
+              user_id: "owner",
+              project_id: "p",
+              asset_id: "a",
+              attempts: 1,
+              approved_version_hash: "a".repeat(64),
+              approved_dispatch: { isUpdate: false },
+              claimed_at: "2026-09-10T10:00:00.123456Z",
+            },
+          ]
         : [],
     error: null,
   }));
@@ -75,7 +90,36 @@ describe("scheduled publication refresh budget", () => {
     expect(mocked.update).toHaveBeenCalledWith(
       expect.objectContaining({ status: "review_required", retry_after: null }),
     );
-    expect(mocked.eq).toHaveBeenCalledWith("id", "row");
+    expect(mocked.match).toHaveBeenCalledWith({
+      id: "row",
+      status: "publishing",
+      claimed_at: "2026-09-10T10:00:00.123456Z",
+    });
+  });
+  it("does not claim a review hold when its old claim was already reaped", async () => {
+    mocked.publish.mockRejectedValue(
+      Object.assign(new Error("lost"), { permanent: true, publicationHold: true }),
+    );
+    mocked.select.mockResolvedValue({ data: [], error: null });
+    expect(await runScheduledPublishes()).toMatchObject({
+      published: 0,
+      failed: 0,
+      recordingFailed: 1,
+    });
+    expect(mocked.failure).not.toHaveBeenCalled();
+  });
+  it("retires a manually published first send without reporting a new publication", async () => {
+    mocked.publish.mockResolvedValue({
+      alreadyLive: true,
+      liveUrl: "https://site.example/article",
+    });
+    expect(await runScheduledPublishes()).toMatchObject({
+      published: 0,
+      alreadyLive: 1,
+      recordingFailed: 0,
+    });
+    expect(mocked.update).toHaveBeenCalledWith(expect.objectContaining({ status: "cancelled" }));
+    expect(mocked.update.mock.calls[0][0]).not.toHaveProperty("published_at");
   });
   it("bounds caller requests and does not let one failed row prevent other publications", async () => {
     mocked.rpc.mockImplementation(async (name) => ({
@@ -159,6 +203,8 @@ it("passes the claimed queue row id so only that row can authorise a live update
     actor: { actorId: "owner", initiator: "scheduler" },
     projectId: "p",
     queueId: "row",
+    approvedVersionHash: "a".repeat(64),
+    approvedUpdate: false,
   });
 });
 

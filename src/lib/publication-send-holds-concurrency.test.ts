@@ -95,9 +95,7 @@ it.skipIf(!bin)(
       `SELECT begin_publication_evidence('${user}','p','a','${id}','${snapshot.version.hash}',${json(snapshot)})`;
 
     const dir = mkdtempSync("/tmp/milo-pg-");
-    const data = join(dir, "data"),
-      ready = join(dir, "ready"),
-      script = join(dir, "first.sql");
+    const data = join(dir, "data");
     const options = {
       cwd: dir,
       env: {
@@ -153,11 +151,17 @@ it.skipIf(!bin)(
       // psql closes the result file before entering the DO block. Keep the
       // transaction open until the server confirms the second backend is
       // actually blocked by THIS transaction. No ordering by elapsed time.
-      writeFileSync(
-        script,
-        `BEGIN;
-      SET LOCAL ROLE service_role;
-      ${admit(first)}
+      const race = async (
+        before: string,
+        after: string,
+        finish: "COMMIT" | "ROLLBACK" = "COMMIT",
+      ) => {
+        const script = join(dir, randomUUID() + ".sql");
+        const ready = join(dir, randomUUID() + ".ready");
+        writeFileSync(
+          script,
+          `BEGIN;
+      ${before}
       \\g ${ready}
       RESET ROLE;
       DO $wait$
@@ -176,24 +180,27 @@ it.skipIf(!bin)(
       END;
       $wait$;
       SELECT 'blocked';
-      COMMIT;`,
-      );
-      const leader = promisify(execFile)(join(bin, "psql"), [...client, "-f", script], options);
-      const follower = (async () => {
-        const deadline = Date.now() + 7000;
-        while (!existsSync(ready) || !readFileSync(ready, "utf8").trim()) {
-          if (Date.now() > deadline) throw Error("First publication did not reach admission");
-          await delay(20);
-        }
-        expect(readFileSync(ready, "utf8").trim()).toBe("t");
-        return sql(`BEGIN; SET LOCAL application_name='milo_second'; SET LOCAL ROLE service_role;
-        ${admit(second)}; COMMIT;`);
-      })();
-      const [a, b] = await Promise.allSettled([leader, follower]);
-      if (a.status === "rejected") throw a.reason;
-      if (b.status === "rejected") throw b.reason;
-      expect(a.value.stdout.trim()).toBe("blocked");
-      expect(b.value).toBe("f");
+      ${finish};`,
+        );
+        const leader = promisify(execFile)(join(bin, "psql"), [...client, "-f", script], options);
+        const follower = (async () => {
+          const deadline = Date.now() + 7000;
+          while (!existsSync(ready) || !readFileSync(ready, "utf8").trim()) {
+            if (Date.now() > deadline) throw Error("Leader did not reach the lock barrier");
+            await delay(20);
+          }
+          expect(readFileSync(ready, "utf8").trim()).toBe("t");
+          return sql(`BEGIN; SET LOCAL application_name='milo_second';
+        ${after}; COMMIT;`);
+        })();
+        const [a, b] = await Promise.allSettled([leader, follower]);
+        if (a.status === "rejected") throw a.reason;
+        if (b.status === "rejected") throw b.reason;
+        expect(a.value.stdout.trim()).toBe("blocked");
+        return b.value;
+      };
+      const service = (input: string) => `SET LOCAL ROLE service_role; ${input}`;
+      expect(await race(service(admit(first)), service(admit(second)))).toBe("f");
       expect(
         sql(`SELECT count(*) FROM publication_evidence;
       SELECT count(*) FROM publication_send_holds;
@@ -203,6 +210,98 @@ it.skipIf(!bin)(
         AND e.id='${first}' AND e.outcome='started';
       SELECT count(*) FROM publication_evidence WHERE id='${second}';`),
       ).toBe("1\n1\n1\n0");
+
+      // Keep the first race's evidence intact. This separate asset exercises
+      // the actual manual admission RPC, queue guards and staged receipt trigger.
+      const original = { ...asset, id: "b", slug: "two", title: "Two" };
+      const edited = { ...original, markdown: "Replacement text" };
+      const initial = await capturePublicationSnapshot(original, project, []);
+      const replacement = await capturePublicationSnapshot(edited, project, []);
+      expect(replacement.version.hash).not.toBe(initial.version.hash);
+      const weekly = migration("20260910180000_weekly_executor.sql");
+      const manual = weekly.indexOf("CREATE FUNCTION public.schedule_approved_publication(");
+      expect(manual).toBeGreaterThan(0);
+      const staged = (name: string) =>
+        readFileSync(join("scripts/scheduled-version", name + ".sql"), "utf8");
+      sql(`BEGIN; ${weekly.slice(manual)}
+        ${migration("20260911105000_scheduled_publish_fairness.sql")}
+        COMMIT;
+        ${staged("stage")}
+        INSERT INTO workspace_entities VALUES('${user}','content','b',${json(original)});`);
+      const approve = (rev: number, hash: string) =>
+        `SELECT set_publication_approval('${user}','p','b',${rev},'${hash}',true)`;
+      const book = (rev: number, hash: string) =>
+        `schedule_approved_publication('${user}','p','b',${rev},'${hash}',now()+interval '1 hour')`;
+      expect(sql(`BEGIN; ${service(approve(1, initial.version.hash))}; COMMIT;`)).toBe("t");
+      // The fixture owner's edit must wait for the real scheduler's workspace lock.
+      // After it reapproves, the first booking still holds the old digest.
+      expect(
+        await race(
+          service(
+            `SELECT ${book(1, initial.version.hash)}->>'approved_version_hash'='${initial.version.hash}'`,
+          ),
+          `UPDATE workspace_meta SET rev=2 WHERE user_id='${user}';
+         UPDATE workspace_entities SET data=${json(edited)} WHERE user_id='${user}' AND collection='content' AND entity_id='b';
+         ${service(approve(2, replacement.version.hash))}`,
+        ),
+      ).toBe("t");
+      const oldId =
+        sql(`SELECT q.id FROM scheduled_publishes q JOIN publication_approvals a USING(user_id,project_id,asset_id)
+        WHERE q.status='pending' AND q.approved_version_hash='${initial.version.hash}' AND a.version_hash='${replacement.version.hash}' AND a.approved;`);
+      expect(oldId).toMatch(/^[a-f0-9-]{36}$/);
+      // The disposable fixture advances the row to the claimed state without
+      // changing the slot or the machine clock. PGlite covers the due-time RPC.
+      const markClaim = (id: string) =>
+        expect(
+          sql(`UPDATE scheduled_publishes SET status='publishing',attempts=attempts+1,claimed_at=now()
+        WHERE id='${id}' AND status='pending' RETURNING true;`),
+        ).toBe("t");
+      const attempt = randomUUID();
+      const scheduled = (queueId: string) =>
+        `begin_publication_evidence('${user}','p','b','${attempt}','${replacement.version.hash}',${json({ ...replacement, scheduledQueueId: queueId, scheduledWorkspaceRevision: 2 })})`;
+      const refused = (id: string) =>
+        service(`DO $verify$ BEGIN
+        PERFORM ${scheduled(id)};
+        RAISE EXCEPTION 'expected queue binding refusal';
+        EXCEPTION WHEN raise_exception THEN IF SQLERRM <> 'scheduled_version_claim_changed' THEN RAISE; END IF;
+        END; $verify$; SELECT true`);
+      markClaim(oldId);
+      expect(sql(`BEGIN; ${refused(oldId)}; COMMIT;`)).toBe("t");
+      const requeue = (id: string) =>
+        `UPDATE scheduled_publishes SET status='pending' WHERE id='${id}' AND status='publishing' RETURNING true`;
+      expect(sql(requeue(oldId) + ";")).toBe("t");
+      const freshId = sql(
+        `BEGIN; ${service(`SELECT ${book(2, replacement.version.hash)}->>'id'`)}; COMMIT;`,
+      );
+      expect(freshId).toMatch(/^[a-f0-9-]{36}$/);
+      expect(freshId).not.toBe(oldId);
+      markClaim(freshId);
+      // Admission has to contend on the queue row itself. Commit of the
+      // competing retry invalidates it. Rollback leaves exactly one valid claim.
+      expect(await race(requeue(freshId), refused(freshId))).toBe("t");
+      expect(
+        sql(`SELECT count(*) FROM publication_evidence WHERE asset_id='b';
+        SELECT count(*) FROM publication_send_holds WHERE asset_id='b';`),
+      ).toBe("0\n0");
+      markClaim(freshId);
+      expect(
+        await race(requeue(freshId), service(`SELECT ${scheduled(freshId)}`), "ROLLBACK"),
+      ).toBe("t");
+      expect(
+        sql(`SELECT count(*) FROM publication_evidence e JOIN scheduled_publishes q
+          ON q.id=(e.snapshot->>'scheduledQueueId')::uuid AND e.version_hash=q.approved_version_hash
+        JOIN publication_send_holds h ON h.attempt_id=e.id
+        WHERE q.id='${freshId}' AND q.status='publishing' AND e.id='${attempt}' AND e.asset_id='b';
+        SELECT count(*) FROM scheduled_publishes WHERE id='${oldId}' AND status='cancelled';`),
+      ).toBe("1\n1");
+      expect(() => sql(staged("rollback"))).toThrow(/scheduled_version_drain_active_queue/);
+      sql(`UPDATE scheduled_publishes SET status='failed' WHERE id='${freshId}';
+          ${staged("rollback")}`);
+      expect(
+        sql(
+          `SELECT snapshot->>'scheduledQueueId' FROM publication_evidence WHERE id='${attempt}';`,
+        ),
+      ).toBe(freshId);
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {
