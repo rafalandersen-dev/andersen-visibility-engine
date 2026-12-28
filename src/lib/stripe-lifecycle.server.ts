@@ -1136,6 +1136,7 @@ export async function validatedPrice(
 export async function savedBillingMarket(
   userId: string,
   lockedCurrency: string | null,
+  expectedCountry?: string,
 ): Promise<MarketResolution> {
   let country: Json | undefined;
   try {
@@ -1144,8 +1145,13 @@ export async function savedBillingMarket(
   } catch {
     return { ok: false, reason: "billing_country_uncertain" };
   }
+  const billingCountry = str(country?.country);
+  // Two different billing countries can share a price and currency. Require
+  // a fresh review when the profile has changed in another tab.
+  if (expectedCountry !== undefined && billingCountry.trim().toUpperCase() !== expectedCountry)
+    return { ok: false, reason: "checkout_context_changed" };
   return resolveServerMarket({
-    billingCountry: str(country?.country),
+    billingCountry,
     needsReview: country?.needs_review === true,
     lockedCurrency,
   });
@@ -1159,6 +1165,8 @@ export interface CheckoutSelection {
   /** Lowercase currency of the price the customer was shown. Only compared with
    * the currency resolved here, never used to pick a price. */
   expectedCurrency: string;
+  /** Required at the browser boundary. Only the persisted country chooses the market. */
+  expectedCountry?: string;
   /** The caller's own earlier checkout attempt, still open for another plan. */
   replacesRequestId?: string;
   mode: StripeMode;
@@ -1276,7 +1284,7 @@ export async function createStripeLifecycleCheckout(
     selection.seatQuantity > 1000
   )
     return { ok: false, reason: "seat_quantity_invalid" };
-  const market = await savedBillingMarket(selection.userId, null);
+  const market = await savedBillingMarket(selection.userId, null, selection.expectedCountry);
   if (!market.ok) return market;
   if (market.currency !== selection.expectedCurrency)
     return { ok: false, reason: "currency_changed" };

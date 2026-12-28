@@ -55,7 +55,15 @@ const FIXTURE_MODULES = {
 
 /** What each fixture-backed module re-exports from `fixture.js`. */
 const FIXTURE_EXPORTS = {
-  store: ["useStore", "setBillingProfile", "refreshEntitlement", "saveWorkspaceNow", "getState"],
+  store: [
+    "useStore",
+    "getConfirmedBillingCountry",
+    "useConfirmedBillingCountry",
+    "setBillingProfile",
+    "refreshEntitlement",
+    "saveWorkspaceNow",
+    "getState",
+  ],
   auth: ["useAuth"],
   shell: ["AppShell"],
   sandbox: ["StripeSandboxPanel"],

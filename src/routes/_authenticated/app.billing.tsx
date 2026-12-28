@@ -13,7 +13,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useAuth } from "@/lib/auth";
-import { useStore, setBillingProfile, refreshEntitlement, saveWorkspaceNow } from "@/lib/store";
+import {
+  useStore,
+  getState,
+  getConfirmedBillingCountry,
+  useConfirmedBillingCountry,
+  setBillingProfile,
+  refreshEntitlement,
+  saveWorkspaceNow,
+} from "@/lib/store";
 import { useAppLanguage, useT } from "@/i18n";
 import {
   billingCountryLabel,
@@ -115,8 +123,8 @@ function BillingPage() {
   const [vatId, setVatId] = useState(billingProfile?.vatId ?? "");
   const [savingProfile, setSavingProfile] = useState(false);
   // The profile store is optimistic. Checkout must wait for an acknowledged save.
-  const [savedCountry, setSavedCountry] = useState(billingProfile?.billingCountry);
-  const [profileSaveFailed, setProfileSaveFailed] = useState(false);
+  const confirmedCountry = useConfirmedBillingCountry(user?.id ?? null);
+  const savedCountry = confirmedCountry ?? undefined;
   const [portalBusy, setPortalBusy] = useState<"manage" | "cancel" | null>(null);
   const c = (key: ContinuityKey, vars?: Record<string, string>) =>
     continuityText(locale, key, vars);
@@ -132,7 +140,7 @@ function BillingPage() {
     savedCountry,
     formCountry: billingCountry,
     saving: savingProfile,
-    saveFailed: profileSaveFailed,
+    saveFailed: confirmedCountry === null,
     needsReview: billingProfile?.billingMarketNeedsReview,
   };
   const countryStatus = checkoutCountryStatus(countryInput);
@@ -258,6 +266,16 @@ function BillingPage() {
   }
 
   async function saveProfile() {
+    const epoch = session.epoch();
+    const workspace = getState();
+    if (
+      !userId ||
+      savingProfile ||
+      !sessionCurrent(epoch) ||
+      !workspace.hydrated ||
+      workspace.userId !== userId
+    )
+      return;
     setSavingProfile(true);
     try {
       const newMarket = billingCountry ? deriveBillingMarket(billingCountry) : undefined;
@@ -287,8 +305,11 @@ function BillingPage() {
         updatedAt: new Date().toISOString(),
       });
       await saveWorkspaceNow();
-      setSavedCountry(billingCountry || undefined);
-      setProfileSaveFailed(false);
+      if (!sessionCurrent(epoch)) return;
+      if (getConfirmedBillingCountry(userId) !== (billingCountry || undefined)) {
+        toast.error(t("billingScreen.saveFailed"));
+        return;
+      }
       // The saved billing country decides which catalogue a preview is priced
       // from, so an unconfirmed preview no longer applies. The verified
       // current money and any dispatched intent are untouched.
@@ -296,10 +317,9 @@ function BillingPage() {
       toast.success(t("billing.profileSaved"));
       if (needsReview) toast.message(t("billing.marketReview"));
     } catch {
-      setProfileSaveFailed(true);
-      toast.error(t("billingScreen.saveFailed"));
+      if (sessionCurrent(epoch)) toast.error(t("billingScreen.saveFailed"));
     } finally {
-      setSavingProfile(false);
+      if (sessionCurrent(epoch)) setSavingProfile(false);
     }
   }
 
@@ -364,7 +384,13 @@ function BillingPage() {
   }
 
   async function openCheckout(planId: PaidPlanId) {
-    if (!userId || savingProfile || checkoutBusy) return;
+    if (!userId || savingProfile || checkoutBusy || !sessionCurrent(session.epoch())) return;
+    // A profile write or account change may have landed since this click handler rendered.
+    if (
+      getConfirmedBillingCountry(userId) !== billingCountry ||
+      getState().billingProfile?.billingMarketNeedsReview
+    )
+      return;
     if (reviewFor(planId) !== "ready") {
       if (countryStatus === "ready") return;
       toast.error(t("billingScreen.reason.billingCountry"), {
@@ -384,11 +410,21 @@ function BillingPage() {
           newId: newIntentId,
           create: (request) =>
             createStripeLifecycleCheckoutFn({
-              data: { ...request, planId: request.planId as SellablePlanId },
+              data: {
+                ...request,
+                planId: request.planId as SellablePlanId,
+                expectedUserId: userId,
+                expectedCountry: billingCountry.trim().toUpperCase(),
+                expectedMode: testCheckout ? "test" : "live",
+              },
             }),
         });
         if (!sessionCurrent(epoch)) return;
         if (answer.ok) window.location.assign(answer.checkoutUrl);
+        else if (answer.reason === "checkout_context_changed") {
+          setLifecycle(null);
+          toast.error(c("continuity.status.unavailable"));
+        }
         // The price on screen follows the form; checkout charges the SAVED country.
         else if (
           answer.reason === "currency_changed" ||
@@ -891,7 +927,11 @@ function BillingPage() {
             </Field>
           ) : null}
           <Field label={t("billing.billingCountry")}>
-            <Select value={billingCountry || undefined} onValueChange={changeBillingCountry}>
+            <Select
+              value={billingCountry || undefined}
+              onValueChange={changeBillingCountry}
+              disabled={checkoutBusy || savingProfile}
+            >
               <SelectTrigger aria-label={t("billing.billingCountry")}>
                 <SelectValue placeholder="—" />
               </SelectTrigger>
@@ -923,7 +963,7 @@ function BillingPage() {
           <p className="mt-3 text-xs text-amber-600">{t("billing.marketReview")}</p>
         ) : null}
         <div className="mt-5 flex justify-end">
-          <Button type="button" onClick={saveProfile} disabled={savingProfile}>
+          <Button type="button" onClick={saveProfile} disabled={savingProfile || checkoutBusy}>
             {savingProfile ? "…" : t("billing.saveProfile")}
           </Button>
         </div>

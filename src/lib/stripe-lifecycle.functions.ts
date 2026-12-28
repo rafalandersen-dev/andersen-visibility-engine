@@ -8,10 +8,10 @@
  *
  * Everything else is caller-scoped: the owner, the Stripe account, the mode,
  * the customer, the prices and the return URLs are resolved on the server from
- * the authenticated identity. The client may send only a request id, a plan id,
- * a seat count and the currency it displayed, which is compared with the saved
- * billing country's currency and never picks a price; a customer id, price id,
- * owner id or account id in the request body is rejected by the strict validator.
+ * the authenticated identity. Checkout compares the signed-in user, mode,
+ * country and currency with the offer the browser displayed. None of these
+ * expectations can choose an account, provider mode or price. Client-supplied
+ * provider IDs and authority fields are rejected by the strict validator.
  *
  * Test mode is reachable only for an explicit, service-configured owner UUID
  * allowlist that is EMPTY by default, so a freshly deployed environment with no
@@ -28,6 +28,9 @@ import type { PlanId } from "./billing";
 export const stripeCheckoutInput = z
   .object({
     requestId: z.string().uuid(),
+    expectedUserId: z.string().uuid(),
+    expectedMode: z.enum(["test", "live"]),
+    expectedCountry: z.string().regex(/^[A-Z]{2}$/),
     planId: z.enum(["starter", "growth", "pro", "agency"]),
     seatQuantity: z.number().int().min(0).max(1000).optional(),
     currency: z.string().regex(/^[a-z]{3}$/),
@@ -63,17 +66,22 @@ export const createStripeLifecycleCheckoutFn = createServerFn({ method: "POST" }
   .inputValidator((input: unknown) => stripeCheckoutInput.parse(input))
   .handler(async ({ data, context }) => {
     const userId = String(context.userId);
+    if (userId !== data.expectedUserId)
+      return { ok: false as const, reason: "checkout_context_changed" };
     const { stripeLifecycleConfig, createStripeLifecycleCheckout } =
       await import("./stripe-lifecycle.server");
     const mode = stripeLifecycleConfig().modeFor(userId);
     // The hold is applied BEFORE any provider or database access.
     if (mode === null) return { ok: false as const, reason: "held" };
+    if (mode !== data.expectedMode)
+      return { ok: false as const, reason: "checkout_context_changed" };
     const result = await createStripeLifecycleCheckout({
       userId,
       requestId: data.requestId,
       planId: data.planId as PlanId,
       seatQuantity: data.seatQuantity ?? 0,
       expectedCurrency: data.currency,
+      expectedCountry: data.expectedCountry,
       replacesRequestId: data.replacesRequestId,
       mode,
     });
