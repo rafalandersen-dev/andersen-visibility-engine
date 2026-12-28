@@ -171,7 +171,8 @@ export const nlCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importeer eerst een vastgelegd antwoord.",
   "citationAuthoring.author.source": "Geciteerde bron (optioneel)",
   "citationAuthoring.author.sourceNone": "geen actieve bron",
-  "citationAuthoring.author.entityMatch": "Entiteitsovereenkomst",
+  "citationAuthoring.author.entityMatch":
+    "Is dit het juiste bedrijf? Controleer andere namen en de locatie om gelijknamige bedrijven uit te sluiten.",
   "citationAuthoring.entity.confirmed": "bevestigd",
   "citationAuthoring.entity.ambiguous": "onduidelijk",
   "citationAuthoring.entity.not_this_business": "niet dit bedrijf",

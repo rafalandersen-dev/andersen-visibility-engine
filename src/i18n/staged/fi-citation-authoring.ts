@@ -172,7 +172,8 @@ export const fiCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Tuo ensin tallennettu vastaus.",
   "citationAuthoring.author.source": "Viitattu lähde (valinnainen)",
   "citationAuthoring.author.sourceNone": "ei aktiivista lähdettä",
-  "citationAuthoring.author.entityMatch": "Toimijan vastaavuus",
+  "citationAuthoring.author.entityMatch":
+    "Onko tämä oikea yritys? Tarkista muut nimet ja sijainti, jotta voit sulkea pois samannimiset yritykset.",
   "citationAuthoring.entity.confirmed": "vahvistettu",
   "citationAuthoring.entity.ambiguous": "epäselvä",
   "citationAuthoring.entity.not_this_business": "ei tämä yritys",

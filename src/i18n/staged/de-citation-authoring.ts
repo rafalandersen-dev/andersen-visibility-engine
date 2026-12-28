@@ -173,7 +173,8 @@ export const deCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importieren Sie zuerst eine erfasste Antwort.",
   "citationAuthoring.author.source": "Zitierte Quelle (optional)",
   "citationAuthoring.author.sourceNone": "keine aktive Quelle",
-  "citationAuthoring.author.entityMatch": "Entitätsabgleich",
+  "citationAuthoring.author.entityMatch":
+    "Ist das das richtige Unternehmen? Prüfen Sie weitere Namen und den Standort, um gleichnamige Unternehmen auszuschließen.",
   "citationAuthoring.entity.confirmed": "bestätigt",
   "citationAuthoring.entity.ambiguous": "mehrdeutig",
   "citationAuthoring.entity.not_this_business": "nicht dieses Unternehmen",

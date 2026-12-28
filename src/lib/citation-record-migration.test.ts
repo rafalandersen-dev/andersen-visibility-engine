@@ -60,29 +60,36 @@ const finding = (
     { kind: "answer", id: ANSWER },
   ],
   reviewer = user,
-) => ({
-  findingId,
-  family: "citation_source" as const,
-  evidence,
-  entityMatch: "confirmed" as const,
-  capture: { answerComplete: true, citationsComplete: true },
-  observation: "The answer cites a competitor but not this business.",
-  hypothesis: null,
-  competitorCited: true,
-  ownCited: false,
-  recommendation: null,
-  support: [],
-  accuracy: [],
-  priority: {
-    harm: "medium" as const,
-    relevance: "medium" as const,
-    fixability: "medium" as const,
-  },
-  decision: "accepted" as const,
-  review: { reviewer, reviewedAt: now },
-  secondReview: null,
-  linkedTaskId: null,
-});
+) => {
+  // A referenced source may be inspectable without a saved answer. In that case the
+  // citation list and the presence of either domain are unknown.
+  const hasAnswer = evidence.some((e) => e.kind === "answer");
+  return {
+    findingId,
+    family: "citation_source" as const,
+    evidence,
+    entityMatch: "confirmed" as const,
+    capture: { answerComplete: hasAnswer, citationsComplete: hasAnswer },
+    observation: hasAnswer
+      ? "The answer cites a competitor but not this business."
+      : "The cited source documents the service.",
+    hypothesis: null,
+    competitorCited: hasAnswer ? true : null,
+    ownCited: hasAnswer ? false : null,
+    recommendation: null,
+    support: [],
+    accuracy: [],
+    priority: {
+      harm: "medium" as const,
+      relevance: "medium" as const,
+      fixability: "medium" as const,
+    },
+    decision: "accepted" as const,
+    review: { reviewer, reviewedAt: now },
+    secondReview: null,
+    linkedTaskId: null,
+  };
+};
 // The declared change.approvedVersion defaults to the bound version_hash and approvedBy to the owner, so a
 // bound improvement's declared approval facts reconcile with the actual approval (a mismatch is refused).
 // `verified` records an owner verification block with the before/after baseline captures it improves on.
@@ -388,6 +395,36 @@ describe("citation findings storage with server-derived, forgery-resistant prove
         secondReview: { reviewer: other, reviewedAt: now },
       }),
     ).rejects.toThrow();
+    expect(await findingCount()).toBe(0);
+  });
+  it("rejects a claim of complete answer evidence on a source alone before the database call", async () => {
+    const sourceOnly = finding("60000000-0000-4000-8000-000000000004", [
+      { kind: "source", id: SOURCE },
+    ]);
+    let calls = 0;
+    const disallow: KnowledgeRpc = async () => {
+      calls++;
+      throw Error("unexpected rpc");
+    };
+    for (const capture of [
+      { answerComplete: true, citationsComplete: false },
+      { answerComplete: false, citationsComplete: true },
+      { answerComplete: true, citationsComplete: true },
+    ]) {
+      await expect(
+        saveCitationFinding(
+          scope,
+          {
+            scope: panelScope,
+            finding: { ...sourceOnly, capture },
+            expectedVersion: 0,
+            expectedHeadId: null,
+          },
+          disallow,
+        ),
+      ).rejects.toThrow("select a saved answer");
+    }
+    expect(calls).toBe(0);
     expect(await findingCount()).toBe(0);
   });
   it("resolves a kind=source citation against a trusted in-scope source, unavailable once removed", async () => {

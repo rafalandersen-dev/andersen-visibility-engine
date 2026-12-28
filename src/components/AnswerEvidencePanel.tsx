@@ -8,6 +8,7 @@ import {
   answerEvidenceSchema,
   evidenceCohorts,
   evidenceFocusIds,
+  evidenceMeasurements,
   evidencePromptSchema,
   supersededAnswerIds,
   type AnswerEvidence,
@@ -127,6 +128,14 @@ function ProjectEvidence({
   }
   const label = (key: string) => t("answer." + key);
   const result = (v: boolean | null) => label(v === null ? "unknown" : v ? "yes" : "no");
+  function renderMeasurements(row: EvidenceRow) {
+    const { mention, ownCitation } = evidenceMeasurements(row);
+    return (
+      <p>
+        {label("mentions")}: {result(mention)} · {label("ownCitations")}: {result(ownCitation)}
+      </p>
+    );
+  }
   return (
     <section
       className="rounded-xl border p-5 mb-6 space-y-5"
@@ -470,10 +479,7 @@ function ProjectEvidence({
                   {label("brand")}: {row.prompt.data.brand} · {label("website")}:{" "}
                   {row.prompt.data.websiteUrl}
                 </p>
-                <p>
-                  {label("mentions")}: {result(row.analysis.mention)} · {label("ownCitations")}:{" "}
-                  {result(row.analysis.ownCitation)}
-                </p>
+                {renderMeasurements(row)}
                 <p>
                   {label("cost")}:{" "}
                   {row.input.reportedCostUsd === null

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   GAP_FAMILIES,
+  answerClaimIssues,
   findingSchema,
   improvementSchema,
   nativeOnlyFindingIssues,
@@ -49,7 +50,7 @@ const boundedFinding = findingSchema.superRefine((f, ctx) => {
     });
   // NEW-save boundary only (not the global schema / historical reads): a native-only finding may not
   // carry any invented answer-at-capture fact. Mixed answer+native and answer-only findings are unaffected.
-  for (const issue of nativeOnlyFindingIssues(f))
+  for (const issue of [...nativeOnlyFindingIssues(f), ...answerClaimIssues(f)])
     ctx.addIssue({ code: "custom", path: issue.split(":").slice(0, 1), message: issue });
 });
 const boundedImprovement = improvementSchema.superRefine((i, ctx) => {

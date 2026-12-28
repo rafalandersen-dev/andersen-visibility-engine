@@ -20,7 +20,7 @@ import {
   staleSelections,
   type AuthoringState,
 } from "./citation-authoring";
-import { findingSchema } from "./citation-finding";
+import { findingSchema, isCompetitorOnlyCitationGap } from "./citation-finding";
 
 const owner = "00000000-0000-4000-8000-000000000001";
 const ANSWER = "10000000-0000-4000-8000-000000000001";
@@ -71,6 +71,8 @@ describe("draftToFinding — exact findingSchema records for both families", () 
     ]);
     expect(out.finding.review).toEqual({ reviewer: owner, reviewedAt: now });
     expect(out.finding.decision).toBe("needs_second_review");
+    expect(out.finding.entityMatch).toBe("ambiguous");
+    expect(isCompetitorOnlyCitationGap(out.finding)).toBe(false);
     expect(out.finding.support[0]).toMatchObject({
       answerCapturedAt: capturedAt,
       sourceCapturedAt: "2026-09-10T09:30:00Z",
@@ -103,6 +105,7 @@ describe("draftToFinding — exact findingSchema records for both families", () 
     const out = draftToFinding(d, owner, now, capturedAt);
     expect(out.ok).toBe(true);
     if (!out.ok) return;
+    expect(out.finding.entityMatch).toBe("ambiguous");
     expect(out.finding.accuracy[0]).toMatchObject({
       factKind: "price",
       status: "outdated_now",
@@ -202,8 +205,7 @@ describe("draftToFinding — exact findingSchema records for both families", () 
     const d = newFindingDraft("60000000-0000-4000-8000-000000000004", "citation_source");
     d.scope = scope;
     d.answerId = ANSWER;
-    d.observation = "x";
-    d.entityMatch = "ambiguous";
+    d.observation = "A namesake appears in a different city.";
     d.decision = "accepted";
     const out = draftToFinding(d, owner, now, capturedAt);
     expect(out.ok).toBe(false);
@@ -427,11 +429,103 @@ describe("authoring state machine (component interaction contract, no DOM)", () 
     d.observation = "Observed once.";
     return d;
   };
+  const answer = { capturedAt, status: "complete", citationsComplete: true } as const;
   const reviewAt = (s: AuthoringState, nowIso: string) =>
-    authoringReducer(s, { type: "review", ownerId: owner, nowIso, answerCapturedAt: capturedAt });
+    authoringReducer(s, { type: "review", ownerId: owner, nowIso, answer });
   const start = (draft = ready()) =>
     authoringReducer(initialAuthoringState(identity), { type: "startNew", draft });
 
+  it.each([
+    ["failed", true, false],
+    ["truncated", true, false],
+    ["complete", false, true],
+  ] as const)(
+    "limits a %s capture without changing the prior record",
+    (status, citationsComplete, complete) => {
+      const draft = ready();
+      draft.entityMatch = "confirmed";
+      draft.ownCited = "yes";
+      const original = reviewAt(start(draft), now);
+      const partial = { capturedAt, status, citationsComplete };
+      expect(reviewedBindingCurrent(original, partial)).toBe(false);
+      const review = { type: "review", ownerId: owner, nowIso: now, answer: partial } as const;
+      const updated = authoringReducer(authoringReducer(original, { type: "back" }), review);
+      expect(updated.reviewed?.finding.capture).toEqual({
+        answerComplete: complete,
+        citationsComplete: false,
+      });
+      expect(updated.reviewed?.finding.ownCited).toBe(true);
+      expect(original.reviewed?.finding.capture).toEqual({
+        answerComplete: true,
+        citationsComplete: true,
+      });
+      expect(reviewedBindingCurrent(updated, partial)).toBe(true);
+      const gap = authoringReducer(
+        start({ ...draft, competitorCited: "yes", ownCited: "no" }),
+        review,
+      );
+      expect(gap.stage).toBe("edit");
+      expect(gap.issues.some((issue) => issue.startsWith("ownCited:"))).toBe(true);
+      const absence = authoringReducer(
+        start({ ...draft, competitorCited: "no", ownCited: "unknown", decision: "accepted" }),
+        review,
+      );
+      expect(absence.stage).toBe("edit");
+      expect(absence.issues.some((issue) => issue.startsWith("competitorCited:"))).toBe(true);
+    },
+  );
+  it("keeps a reviewer's conservative settings on complete evidence", () => {
+    const draft = { ...ready(), answerComplete: false, citationsComplete: false };
+    expect(reviewAt(start(draft), now).reviewed?.finding.capture).toEqual({
+      answerComplete: false,
+      citationsComplete: false,
+    });
+  });
+  it("keeps a saved confirmation and dated fact on edits, but requires fresh confirmation for new evidence", () => {
+    const d = ready();
+    d.entityMatch = "confirmed";
+    d.decision = "accepted";
+    d.accuracy = [
+      {
+        ...emptyAccuracy(),
+        claimSpan: "price",
+        fact: { factRowId: FACT_ROW, factId: FACT, factVersion: 2, factKind: "price" },
+      },
+    ];
+    const built = draftToFinding(d, owner, now, capturedAt);
+    if (!built.ok) throw new Error(built.issues.join());
+    const draft = draftFromRecord(built.finding, scope, { id: HEAD_V1, version: 1 });
+    const state = authoringReducer(initialAuthoringState(identity), { type: "startEdit", draft });
+    const edited = authoringReducer(state, { type: "edit", patch: { observation: "Updated." } });
+    expect(edited.draft).toMatchObject({
+      entityMatch: "confirmed",
+      decision: "accepted",
+      accuracy: d.accuracy,
+    });
+    for (const patch of [
+      { answerId: null },
+      { sourceId: SOURCE },
+      { scope: { ...scope, panelVersion: 3 } },
+      { natives: [{ id: RECORD, binding: null }] },
+    ]) {
+      const changed = authoringReducer(edited, { type: "edit", patch });
+      expect(changed.draft).toMatchObject({
+        entityMatch: "ambiguous",
+        decision: "needs_second_review",
+        accuracy: d.accuracy,
+        expectedHeadId: HEAD_V1,
+      });
+    }
+    const mismatch = authoringReducer(edited, {
+      type: "edit",
+      patch: { entityMatch: "not_this_business" },
+    });
+    expect(mismatch.draft).toMatchObject({
+      entityMatch: "not_this_business",
+      decision: "needs_second_review",
+    });
+    expect(built.finding.entityMatch).toBe("confirmed");
+  });
   it("freezes the reviewed payload: lost response + retry, busy/error re-renders and back/review resend the byte-identical record", () => {
     let s = reviewAt(start(), "2026-09-26T10:00:00.000Z");
     expect(s.stage).toBe("review");
@@ -517,7 +611,7 @@ describe("authoring state machine (component interaction contract, no DOM)", () 
       type: "review",
       ownerId: owner,
       nowIso: now,
-      answerCapturedAt: null,
+      answer: null,
     });
     expect(s.stage).toBe("edit");
     expect(s.reviewed).toBeNull();
@@ -529,14 +623,14 @@ describe("authoring state machine (component interaction contract, no DOM)", () 
       type: "review",
       ownerId: owner,
       nowIso: now,
-      answerCapturedAt: null,
+      answer: null,
     });
     expect(s.reviewed).toBeNull();
     s = authoringReducer(s, {
       type: "review",
       ownerId: owner,
       nowIso: now,
-      answerCapturedAt: "not-a-date",
+      answer: { ...answer, capturedAt: "not-a-date" },
     });
     expect(s.reviewed).toBeNull();
     // The evidence arrives: an EXPLICIT review freezes the answer's own capturedAt, never `now`.
@@ -556,13 +650,15 @@ describe("authoring state machine (component interaction contract, no DOM)", () 
     expect(w.reviewed!.finding.support[0].answerCapturedAt).not.toBe(now);
     // Binding revalidation before save: an unrelated refetch returning the same instant keeps the frozen record
     // current (a retry sends the same bytes); a vanished/changed instant makes it stale — never rebuilt silently.
-    expect(reviewedBindingCurrent(w, capturedAt)).toBe(true);
+    expect(reviewedBindingCurrent(w, answer)).toBe(true);
     const frozen = JSON.stringify(w.reviewed!.finding);
     w = authoringReducer(w, { type: "saveFailed", code: "citation_record_unavailable" });
-    expect(reviewedBindingCurrent(w, capturedAt)).toBe(true);
+    expect(reviewedBindingCurrent(w, answer)).toBe(true);
     expect(JSON.stringify(w.reviewed!.finding)).toBe(frozen);
     expect(reviewedBindingCurrent(w, null)).toBe(false);
-    expect(reviewedBindingCurrent(w, "2026-09-11T09:00:00Z")).toBe(false);
+    expect(reviewedBindingCurrent(w, { ...answer, capturedAt: "2026-09-11T09:00:00Z" })).toBe(
+      false,
+    );
     // The frozen payload is untouched by the stale binding; only an explicit new review would rebuild it.
     expect(JSON.stringify(w.reviewed!.finding)).toBe(frozen);
   });

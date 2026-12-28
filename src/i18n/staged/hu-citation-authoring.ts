@@ -171,7 +171,8 @@ export const huCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Először importáljon egy rögzített választ.",
   "citationAuthoring.author.source": "Hivatkozott forrás (nem kötelező)",
   "citationAuthoring.author.sourceNone": "nincs aktív forrás",
-  "citationAuthoring.author.entityMatch": "Entitásegyezés",
+  "citationAuthoring.author.entityMatch":
+    "Ez a keresett vállalkozás? Ellenőrizze a többi nevét és a helyét, hogy kizárja az azonos nevű vállalkozásokat.",
   "citationAuthoring.entity.confirmed": "megerősítve",
   "citationAuthoring.entity.ambiguous": "kétértelmű",
   "citationAuthoring.entity.not_this_business": "nem ez a vállalkozás",

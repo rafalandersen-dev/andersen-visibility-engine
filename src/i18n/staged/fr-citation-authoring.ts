@@ -176,7 +176,8 @@ export const frCitationAuthoring: Readonly<Record<string, string>> = {
   "citationAuthoring.author.answerNone": "Importez d'abord une réponse capturée.",
   "citationAuthoring.author.source": "Source citée (facultatif)",
   "citationAuthoring.author.sourceNone": "aucune source active",
-  "citationAuthoring.author.entityMatch": "Correspondance d'entité",
+  "citationAuthoring.author.entityMatch":
+    "Est-ce la bonne entreprise ? Vérifiez ses autres noms et sa localisation pour écarter les homonymes.",
   "citationAuthoring.entity.confirmed": "confirmée",
   "citationAuthoring.entity.ambiguous": "ambiguë",
   "citationAuthoring.entity.not_this_business": "pas cette entreprise",

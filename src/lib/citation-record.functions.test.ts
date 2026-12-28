@@ -1,8 +1,18 @@
 import { describe, expect, it, vi } from "vitest";
+import { findingSchema, isCompetitorOnlyCitationGap } from "./citation-finding";
+import { citationFindingStageSchema } from "./citation-record";
 const h = vi.hoisted(() => ({
   auth: Symbol("auth"),
   registered: [] as unknown[][],
   readF: vi.fn(),
+  answers: vi.fn().mockResolvedValue({
+    answers: [
+      {
+        id: "10000000-0000-4000-8000-000000000001",
+        input: { status: "complete", citationsComplete: true },
+      },
+    ],
+  }),
   saveF: vi.fn(),
   getF: vi.fn(),
   removeF: vi.fn(),
@@ -30,6 +40,7 @@ vi.mock("@tanstack/react-start", () => ({
     return b;
   },
 }));
+vi.mock("./answer-evidence.server", () => ({ readAnswerEvidence: h.answers }));
 vi.mock("./citation-record.server", () => ({
   readCitationFindings: h.readF,
   saveCitationFinding: h.saveF,
@@ -104,6 +115,113 @@ describe("citation record endpoint authentication", () => {
     expect(h.registered).toHaveLength(8);
     for (const registration of h.registered) expect(registration).toEqual([h.auth]);
   });
+  it.each([
+    ["truncated", true],
+    ["failed", false],
+    ["complete", false],
+  ] as const)(
+    "refuses a stronger capture claim than %s with citations %s",
+    async (status, citationsComplete) => {
+      h.answers.mockResolvedValueOnce({
+        answers: [{ id: answer, input: { status, citationsComplete } }],
+      });
+      const before = h.saveF.mock.calls.length;
+      await expect(
+        call(saveCitationFindingFn, { ...scope, scope: panelScope, finding }),
+      ).rejects.toThrow("citation_record_unavailable");
+      expect(h.answers).toHaveBeenLastCalledWith({ ownerId: owner, projectId: "p" });
+      expect(h.saveF).toHaveBeenCalledTimes(before);
+    },
+  );
+  it("checks every cited answer and fails closed if one is missing or belongs to another project", async () => {
+    const before = h.saveF.mock.calls.length;
+    const evidence = [...finding.evidence, { kind: "answer", id: other }];
+    await expect(
+      call(saveCitationFindingFn, {
+        ...scope,
+        scope: panelScope,
+        finding: { ...finding, evidence },
+      }),
+    ).rejects.toThrow("citation_record_unavailable");
+    expect(h.saveF).toHaveBeenCalledTimes(before);
+  });
+  it("lets a reviewer explicitly limit an incomplete observation without upgrading it", async () => {
+    const capture = { answerComplete: false, citationsComplete: false };
+    const limited = { ...finding, capture, decision: "needs_second_review", ownCited: null };
+    h.answers.mockResolvedValueOnce({
+      answers: [{ id: answer, input: { status: "truncated", citationsComplete: false } }],
+    });
+    await call(saveCitationFindingFn, { ...scope, scope: panelScope, finding: limited });
+    expect(h.saveF).toHaveBeenLastCalledWith(
+      { ownerId: owner, projectId: "p" },
+      expect.objectContaining({ finding: limited }),
+    );
+  });
+  it("preserves historical source notes without treating them as answer-level gaps", async () => {
+    const source = { ...finding, evidence: [{ kind: "source", id: other }] };
+    const prior = findingSchema.parse(source);
+    expect(isCompetitorOnlyCitationGap(prior)).toBe(false);
+    expect(() =>
+      call(saveCitationFindingFn, { ...scope, scope: panelScope, finding: source }),
+    ).toThrow();
+    const note = {
+      ...source,
+      capture: { answerComplete: false, citationsComplete: false },
+      ownCited: null,
+      competitorCited: null,
+    };
+    const reads = h.answers.mock.calls.length;
+    await call(saveCitationFindingFn, { ...scope, scope: panelScope, finding: note });
+    expect(h.answers).toHaveBeenCalledTimes(reads);
+    expect(h.saveF).toHaveBeenLastCalledWith(
+      { ownerId: owner, projectId: "p" },
+      expect.objectContaining({ finding: note }),
+    );
+  });
+  it.each([
+    [true, false],
+    [false, true],
+    [true, true],
+  ])("requires a real answer for completeness (%s, %s)", (answerComplete, citationsComplete) => {
+    const source = {
+      ...finding,
+      evidence: [{ kind: "source", id: other }],
+      capture: { answerComplete, citationsComplete },
+      ownCited: null,
+      competitorCited: null,
+    };
+    expect(
+      citationFindingStageSchema.safeParse({ scope: panelScope, finding: source }).success,
+    ).toBe(false);
+  });
+  it.each([
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "requires full capture for competitor absence (%s, %s)",
+    (answerComplete, citationsComplete) => {
+      const absence = {
+        ...finding,
+        capture: { answerComplete, citationsComplete },
+        ownCited: null,
+        competitorCited: false,
+      };
+      expect(findingSchema.safeParse(absence).success).toBe(true);
+      expect(
+        citationFindingStageSchema.safeParse({ scope: panelScope, finding: absence }).success,
+      ).toBe(false);
+      expect(() =>
+        call(saveCitationFindingFn, { ...scope, scope: panelScope, finding: absence }),
+      ).toThrow();
+      expect(
+        citationFindingStageSchema.safeParse({
+          scope: panelScope,
+          finding: { ...absence, competitorCited: true },
+        }).success,
+      ).toBe(true);
+    },
+  );
   it("binds reads and saves to the authenticated owner and refuses a mismatched owner", async () => {
     await call(readCitationFindingsFn, scope);
     expect(h.readF).toHaveBeenLastCalledWith({ ownerId: owner, projectId: "p" });

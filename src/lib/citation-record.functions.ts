@@ -19,6 +19,27 @@ export const saveCitationFindingFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     if (context.userId !== data.expectedOwnerId) throw Error("evidence_owner_changed");
+    // Evidence rows are immutable. Re-read from the signed-in project so the
+    // presence of a checkbox cannot turn an incomplete answer into proof of absence.
+    // The write RPC separately enforces project, capture and head bindings.
+    const refs = data.finding.evidence.filter((entry) => entry.kind === "answer");
+    if (refs.length) {
+      const { readAnswerEvidence } = await import("./answer-evidence.server");
+      const { answers } = await readAnswerEvidence({
+        ownerId: context.userId,
+        projectId: data.projectId,
+      });
+      const { answerComplete, citationsComplete } = data.finding.capture;
+      for (const ref of refs) {
+        const input = answers.find((row) => row.id.toLowerCase() === ref.id.toLowerCase())?.input;
+        if (
+          !input ||
+          ((answerComplete || citationsComplete) && input.status !== "complete") ||
+          (citationsComplete && !input.citationsComplete)
+        )
+          throw Error("citation_record_unavailable");
+      }
+    }
     return (await import("./citation-record.server")).saveCitationFinding(
       { ownerId: context.userId, projectId: data.projectId },
       {

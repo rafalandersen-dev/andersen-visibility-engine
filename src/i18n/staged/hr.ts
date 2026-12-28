@@ -307,7 +307,7 @@ export const HR_STAGED_BATCHES = [
     copy: hrCitationAuthoring,
     namespaces: ["citationAuthoring"],
     sourceRevision: "citation owner authoring candidate after a392775c",
-    sourceHash: "ffb6a332b8756b5467c8e06e740b9829d118f7c6112240a88046298922055c2a",
+    sourceHash: "cf1cdc304fd5d17b08fc433e94e5f52f8bded9930a9f42ff3a3e1c06d94904ec",
   },
   {
     name: "citation forward",
