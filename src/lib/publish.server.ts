@@ -262,7 +262,13 @@ async function runConnectorPublish(
 ) {
   const { assertAssetSourcesCurrent } = await import("./source-publication.server");
   const { assertPublicationApproved } = await import("./publication-approval.server");
-  await assertPublicationApproved(userId, asset, project, knownInternalPaths);
+  try {
+    await assertPublicationApproved(userId, asset, project, knownInternalPaths);
+  } catch (error) {
+    if (error instanceof Error && error.message === "publication_approval_required")
+      throw Object.assign(new PublishNotPossibleError(error.message), { publicationHold: true });
+    throw error;
+  }
   await assertAssetSourcesCurrent(userId, asset);
   const { withPublicationEvidence } = await import("./publication-evidence.server");
   return withPublicationEvidence({
@@ -354,7 +360,8 @@ export async function publishAssetServerSide(
       // An update must target the existing connector object. Without its id,
       // WordPress/Shopify would CREATE a duplicate, so refuse before any send.
       const unresolved = scheduledUpdateRefusal(asset, project);
-      if (unresolved) throw new PublishNotPossibleError(unresolved);
+      if (unresolved)
+        throw Object.assign(new PublishNotPossibleError(unresolved), { publicationHold: true });
       // The queue row was armed against one exact approved version of one live
       // destination. Refuse (permanently) if either moved since.
       const { publicationVersion } = await import("./publication-version");
@@ -363,7 +370,10 @@ export async function publishAssetServerSide(
         updateIntent,
         (await publicationVersion(asset, project, activeInternalPaths)).hash,
       );
-      if (refusal) throw new PublishNotPossibleError(refusal);
+      // Changes to the approved version or destination need a new review.
+      // Keep the original date and update intent available to the owner.
+      if (refusal)
+        throw Object.assign(new PublishNotPossibleError(refusal), { publicationHold: true });
       isUpdate = true;
     }
     return runConnectorPublish(asset, project, userId, activeInternalPaths, options.actor);

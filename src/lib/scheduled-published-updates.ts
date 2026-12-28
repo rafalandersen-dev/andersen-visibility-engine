@@ -17,7 +17,14 @@ export type ScheduledPublishedUpdate = NonNullable<ContentAsset["scheduledPublis
 export function hasPriorPublication(asset: ContentAsset): boolean {
   return (
     asset.livePublishStatus === "published" ||
-    (asset.livePublishStatus === "failed" && Boolean(asset.livePublishedAt || asset.liveUrl))
+    // Older clients also stamped an unsuccessful click as livePublishedAt.
+    (asset.livePublishStatus === "failed" &&
+      Boolean(
+        asset.liveUrl ||
+        asset.wordpressPostId ||
+        asset.shopifyArticleGid ||
+        (asset.livePublishedAt && asset.publishExternalId),
+      ))
   );
 }
 

@@ -61,6 +61,7 @@ import {
   firingUpdateIntent,
   isLivePublished,
   scheduledUpdateIntent,
+  scheduledUpdateRefusal,
 } from "./scheduled-published-updates";
 
 const owner = "00000000-0000-4000-8000-000000000001";
@@ -221,6 +222,22 @@ describe("scheduled published update at fire time", () => {
     expect(h.wp).not.toHaveBeenCalled();
   });
 
+  it.each(["approval", "version", "destination"])(
+    "parks a changed %s without losing the saved update",
+    async (change) => {
+      seed(armed());
+      if (change === "approval")
+        h.approved.mockRejectedValueOnce(new Error("publication_approval_required"));
+      if (change === "version")
+        h.version.mockResolvedValue({ algorithm: "milo-publication-v1", hash: "b".repeat(64) });
+      if (change === "destination") stored().wordpressPostId = 99;
+      await expect(fire()).rejects.toMatchObject({ permanent: true, publicationHold: true });
+      expect(stored().scheduledPublishAt).toBe(live.scheduledPublishAt);
+      expect(stored().scheduledPublishedUpdate?.queueId).toBe(QUEUE);
+      expect(h.wp).not.toHaveBeenCalled();
+    },
+  );
+
   it("refuses when the exact approval or the sources are no longer current", async () => {
     seed(armed());
     h.approved.mockRejectedValueOnce(new Error("publication_approval_required"));
@@ -266,6 +283,17 @@ describe("scheduled published update at fire time", () => {
     });
     await expect(fire()).rejects.toMatchObject({ permanent: true });
     expect(h.wp).not.toHaveBeenCalled();
+  });
+
+  it("does not mistake a failed click timestamp for a live receipt", () => {
+    const failed = {
+      id: "a",
+      projectId: "p",
+      livePublishStatus: "failed",
+      livePublishedAt: live.livePublishedAt,
+    } as ContentAsset;
+    expect(scheduledUpdateRefusal(failed, { connectorType: "wordpress" } as never)).toBeNull();
+    expect(scheduledUpdateIntent(failed, QUEUE, HASH)).toBeUndefined();
   });
 
   it("requires a fresh update intent for a previous publication after a failed edit", async () => {

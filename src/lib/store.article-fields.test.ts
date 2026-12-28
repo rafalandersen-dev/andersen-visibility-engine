@@ -26,6 +26,7 @@ vi.mock("sonner", () => ({ toast: { info: vi.fn(), error: vi.fn(), success: vi.f
 
 import {
   markContentAssetPublishedLive,
+  markContentAssetLivePublishFailed,
   hydrateForUser,
   saveWorkspaceNow,
   resetStore,
@@ -81,6 +82,29 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("Article Studio 2.0 ContentAsset fields persist", () => {
+  it.each([false, true])(
+    "stores failed attempts separately from a confirmed publish time (%s)",
+    async (existing) => {
+      seedServer();
+      await hydrateForUser("user1");
+      const prior = "2026-09-16T07:00:00Z";
+      const attempt = "2026-09-19T07:00:00Z";
+      if (existing)
+        markContentAssetPublishedLive("a1", {
+          liveUrl: "https://site.com/t",
+          livePublishedAt: prior,
+        });
+      markContentAssetLivePublishFailed("a1", "Not approved", attempt);
+      await saveWorkspaceNow();
+      resetStore();
+      await hydrateForUser("user1");
+      const current = getState().content[0];
+      expect(current.livePublishedAt).toBe(existing ? prior : undefined);
+      expect(current.livePublishAttemptedAt).toBe(attempt);
+      expect(current.livePublishStatus).toBe("failed");
+    },
+  );
+
   it("clears the source-held schedule after manual publication and persists that cleanup", async () => {
     seedServer();
     await hydrateForUser("user1");
