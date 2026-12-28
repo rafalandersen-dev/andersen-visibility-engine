@@ -1,5 +1,18 @@
 # Milo scanner verification · 28 December 2026
 
+## Release verification update
+
+The private retest completed on 28 December. The production cutover and validation are separate steps. The earlier baseline below records the original hold.
+
+- GitHub Actions [run 52195395187](https://github.com/rafalandersen-dev/andersen-visibility-engine/actions/runs/52195395187) passed on review commit `b3a142bfd5a00a8112533799fa7c6755ea7ff5a3` against `07effa74cca3875b1a0b3d1c0bc20f358d3a2d6b`. Both dependency versions passed 10,788 tests in 551 files, including all 51 local-listener tests, type checking, build and source identity. The independent implementation review found no blocking issue in that candidate. Recheck the integrated notice changes before release.
+- The staging Worker used the tested 2026-06-16 runtime and business-only Access. Gemini remained disconnected. At 00:32–00:34 UTC one synthetic page produced eight category scores and a fallback total of 17. Four repeats with fresh bot checks returned the same report ID and creation time. Request six was refused. The completed report omitted the test query and expired exactly 24 hours after storage.
+- Observed one fetch and one reserved analysis slot, five recorded attempts for one client, one ready report and a single daily row. A reservation is not a provider request. Cloudflare logged one fallback, four cached results and one rate limit. All six event payloads used the same 12-character client prefix, with no raw address, fixture marker, URL, page content or verification token visible.
+- Removed the staging domain, all eight test bindings, the temporary database key and the temporary widget. Scoped cleanup checked exact report ID, time bounds and counts in a single transaction. All seven verification counters returned to zero. The production widget remained intact.
+- Codex integrated the provider notices, the business eligibility check in all four scanner languages, the optional browser-only checker and regression tests. No provider contract was signed. The signed-in owner and Business plan were verified in the project workspace. Disclosure and transfer information describe the configured service and do not certify legal compliance.
+- No production cutover, billing change, paid transaction or first-customer subscription verification is inferred from this record.
+
+## Earlier baseline
+
 **Hold public activation.** The current copy checker remains the public experience. No public scanner route was enabled. The site key in the public app, primary domain and customer-facing DNS records were unchanged. No payment was made. See the [earlier baseline and rollback build](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md) and [operating procedure](PUBLIC-AUDIT-DEPLOY-RUNBOOK.md).
 
 ## Scope and evidence

@@ -79,13 +79,13 @@ so a production deploy creates them. Verify the approved SHA, compatibility date
 
 ## 4. App-side configuration
 
-Set in the Lovable project environment:
+The reviewed production build supplies one public value through Vite’s `.env.production`. The same-origin endpoint requires no override.
 
 - `VITE_TURNSTILE_SITE_KEY` — the Turnstile **site** key. Without it the production page shows the copy checker.
 - `VITE_PUBLIC_AUDIT_API_URL` — leave unset; the same-origin
   `/api/public-audit` path is the default.
 
-Republish the app so the site key is baked into the client bundle.
+Verify the built assets include the public identifier and do not contain server credentials. Publish only after both deployed routes return the expected response to the empty JSON check. The copy-only rollback is a forward commit removing the single public setting from `.env.production`, with no other site-key override, followed by a republish. An empty build environment override also takes priority. Do not rewrite history.
 
 ## 5. Post-deploy verification
 

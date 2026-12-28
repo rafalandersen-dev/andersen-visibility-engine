@@ -1,5 +1,5 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { LegalPage } from "@/components/LegalPage";
+import { LegalPage, LegalSection } from "@/components/LegalPage";
 import { LEGAL_IDENTITY } from "@/lib/legal";
 
 export const Route = createFileRoute("/subprocessors")({
@@ -31,17 +31,17 @@ const ROWS: Row[] = [
   {
     provider: "Supabase",
     purpose: "Authentication, database and storage",
-    data: "Account details, projects and content. When scanning is enabled, a separate database holds reports, request times, salted identifiers and daily totals.",
+    data: "Account details, projects and content. A separate scanner database in Stockholm, Sweden, holds reports, request times, salted identifiers and daily totals.",
   },
   {
     provider: "Cloudflare",
     purpose: "Domain services, request handling and abuse prevention",
-    data: "Domain queries. When the scanner is enabled, Workers and Turnstile process browser and network signals, including IP addresses. The Worker also handles the submitted URL, page content and report.",
+    data: "Domain queries and web requests. Turnstile checks IP addresses, browser and connection signals and the site origin. The scanner Worker handles the URL, language, verification token, IP address, page content and report.",
   },
   {
     provider: "Google Gemini API",
     purpose: "Generate a new public website report when the scanner is enabled",
-    data: "Requested language, page text, headings, descriptions and page signals. Public text may include contact details.",
+    data: "Requested language, a public text excerpt, headings, title, description, page signals and generated report. These may include names, roles or business contact details.",
   },
   {
     provider: "OpenAI",
@@ -101,14 +101,81 @@ function SubprocessorsPage() {
           </tbody>
         </table>
       </div>
-      <p>
-        Some providers may process information outside the European Economic Area. For details of
-        the entities, regions and transfer arrangements applicable to your account, contact{" "}
-        <a className="underline underline-offset-4" href={`mailto:${LEGAL_IDENTITY.supportEmail}`}>
-          {LEGAL_IDENTITY.supportEmail}
-        </a>
-        .
-      </p>
+      <LegalSection heading="Who handles the scanner and its web pages">
+        <p>
+          The companies below may process data outside the European Economic Area (EEA). Their
+          contracting addresses and the locations where they process data can differ. Where a
+          European Commission adequacy decision covers a transfer, it can be used for that transfer.
+          The EU Standard Contractual Clauses (SCCs) provide safeguards for transfers that need
+          them.
+        </p>
+        <ul className="list-disc space-y-3 pl-5">
+          <li>
+            <strong>Lovable Labs Incorporated (United States)</strong> hosts the web app. Its{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://lovable.dev/data-processing-agreement"
+            >
+              data processing agreement
+            </a>{" "}
+            covers users of published apps and incorporates SCCs for transfers outside the EEA
+            without an adequacy decision.
+          </li>
+          <li>
+            <strong>Supabase Pte. Ltd. (Singapore)</strong> hosts the scanner database in Stockholm.
+            Section 12 of its{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://supabase.com/legal/customer-resources/data-processing-addendum"
+            >
+              data processing addendum
+            </a>{" "}
+            incorporates SCCs for applicable international transfers.
+          </li>
+          <li>
+            <strong>Cloudflare, Inc. (United States)</strong> processes requests on our behalf. Its{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://www.cloudflare.com/cloudflare-customer-dpa/"
+            >
+              data processing addendum
+            </a>{" "}
+            covers eligible transfers under the EU–US Data Privacy Framework and provides SCCs for
+            restricted transfers. Cloudflare also acts as a separate controller when it uses signals
+            to improve bot detection. See the{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://www.cloudflare.com/turnstile-privacy-policy/"
+            >
+              Turnstile privacy notice
+            </a>
+            .
+          </li>
+          <li>
+            <strong>Google Cloud EMEA Limited (Ireland)</strong> provides the paid Gemini API.
+            Google and its providers may process prompts and responses in countries where they have
+            facilities. Google’s{" "}
+            <a
+              className="underline underline-offset-4"
+              href="https://business.safety.google/processorterms/"
+            >
+              data processing addendum
+            </a>{" "}
+            provides for a recognised transfer mechanism or, where unavailable, applicable SCCs.
+          </li>
+        </ul>
+        <p>
+          For details about a provider, its processing locations or a copy of the applicable
+          safeguards, contact{" "}
+          <a
+            className="underline underline-offset-4"
+            href={`mailto:${LEGAL_IDENTITY.supportEmail}`}
+          >
+            {LEGAL_IDENTITY.supportEmail}
+          </a>
+          .
+        </p>
+      </LegalSection>
       <p>
         See the{" "}
         <Link to="/privacy" className="underline underline-offset-4">

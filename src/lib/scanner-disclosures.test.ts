@@ -26,6 +26,8 @@ import { Route as Providers } from "@/routes/subprocessors";
 import { Route as Cookies } from "@/routes/cookies";
 import { Route as Terms } from "@/routes/terms";
 import { Route as Refunds } from "@/routes/refunds";
+import { Route as Security } from "@/routes/security";
+import { Route as Agreement } from "@/routes/dpa";
 
 const render = (route: { options: { component?: unknown } }) =>
   renderToStaticMarkup(createElement(route.options.component as ComponentType));
@@ -67,5 +69,26 @@ it("keeps Stripe payment disclosures conditional across the terms and refund pol
       "The seller, payment-provider, applicable tax and invoice details will be shown before you pay.",
     );
     expect(page).not.toMatch(/Stripe is the planned payment provider|checkout remains on hold/i);
+  }
+});
+
+it("keeps the scanner notice consistent with provider retention and the business terms", () => {
+  const policy = render(Privacy).replace(/\s+/g, " ");
+  const terms = render(Terms).replace(/\s+/g, " ");
+  for (const page of [policy, terms]) {
+    expect(page).toContain("55 days");
+    expect(page).toContain("24 hours");
+    expect(page).toContain("18");
+  }
+  expect(policy).toContain("seven days");
+  expect(policy).toContain("separate controller");
+  expect(policy).toContain("object to processing");
+  expect(terms).toContain('href="/privacy"');
+  for (const route of [Security, Agreement]) {
+    const text = render(route).replace(/\s+/g, " ");
+    expect(text).toMatch(/pseudonymous/i);
+    expect(text).not.toMatch(
+      /to be (confirmed|finalised|formalised|expanded)|anonymous website analytics/i,
+    );
   }
 });
