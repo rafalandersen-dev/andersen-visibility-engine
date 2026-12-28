@@ -49,7 +49,7 @@ vi.mock("./publication-version", () => ({
 }));
 vi.mock("./checklist", () => ({ publishBlockers: () => [] }));
 vi.mock("./publication-evidence.server", () => ({
-  withPublicationEvidence: ({ publish }: { publish: () => unknown }) => publish(),
+  withPublicationEvidence: vi.fn(({ publish }: { publish: () => unknown }) => publish()),
 }));
 vi.mock("./publish-targets", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./publish-targets")>()),
@@ -366,6 +366,19 @@ describe("scheduled delivery stays with the original CMS destination", () => {
 });
 
 describe("a claimed booking needs the saved schedule and an active queue row", () => {
+  it("passes the exact server claim to evidence admission independently of the article", async () => {
+    const { withPublicationEvidence } = await import("./publication-evidence.server");
+    await fire();
+    expect(withPublicationEvidence).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        ownerId: "owner",
+        actor: { actorId: "owner", initiator: "scheduler" },
+      }),
+      { queueId, publishAt, claimedAt },
+    );
+    expect(h.wp).toHaveBeenCalledOnce();
+  });
+
   it.each([
     "absent",
     "date only",

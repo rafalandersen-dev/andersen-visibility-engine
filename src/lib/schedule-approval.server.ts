@@ -1,3 +1,4 @@
+import { commitBooking, usesAtomicBookings } from "./booking-transaction.server";
 import { savedAssetKey } from "./schedule-snapshot";
 import { readWorkspaceRow } from "./workspace.server";
 import { publicationVersion } from "./publication-version";
@@ -51,9 +52,38 @@ export async function scheduleApprovedPublication(
   const unresolved = scheduledUpdateRefusal(asset, project);
   if (unresolved) throw new Error(unresolved);
   const version = await publicationVersion(asset, project, paths);
+  const atomic = usesAtomicBookings();
+  if (
+    atomic &&
+    (expectedAsset === undefined ||
+      expectedRev === undefined ||
+      (row.data.projects as Project[]).filter((p) => p.id === projectId).length !== 1)
+  )
+    throw new Error("schedule_changed");
   if (expectedAsset !== undefined) {
     const { checkPriorBooking } = await import("./schedule-booking.server");
-    await checkPriorBooking(ownerId, asset);
+    const prior = await checkPriorBooking(ownerId, asset);
+    if (atomic) {
+      const confirmed = await commitBooking({
+        owner: ownerId,
+        project,
+        content,
+        assetId,
+        action: "manual",
+        rev: row.rev,
+        expectedAsset,
+        expectedHash: version.hash,
+        prior,
+        requested: publishAt,
+        lease: null,
+      });
+      const { user_id: _owner, rev: _rev, ...queued } = confirmed;
+      return {
+        ...queued,
+        mirrored: true as const,
+        updateIntent: scheduledUpdateIntent(asset, queued.id, version.hash),
+      };
+    }
   }
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const db = supabaseAdmin as unknown as {

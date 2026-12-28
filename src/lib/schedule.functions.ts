@@ -114,18 +114,21 @@ export const scheduleContentPublishFn = createServerFn({ method: "POST" })
       data.expectedRev,
       data.expectedAsset,
     );
-    const { mirrorConfirmedBooking } = await import("./schedule-booking.server");
-    await mirrorConfirmedBooking(
-      userId,
-      {
-        projectId,
-        assetId: data.assetId,
-        publishAt: inserted.publish_at,
-        queueId: inserted.id,
-      },
-      inserted.updateIntent,
-    );
-
+    // The receipt belongs to the path that actually ran. Do not decide
+    // whether to write the article a second time from a later config read.
+    if (!("mirrored" in inserted && inserted.mirrored)) {
+      const { mirrorConfirmedBooking } = await import("./schedule-booking.server");
+      await mirrorConfirmedBooking(
+        userId,
+        {
+          projectId,
+          assetId: data.assetId,
+          publishAt: inserted.publish_at,
+          queueId: inserted.id,
+        },
+        inserted.updateIntent,
+      );
+    }
     console.info("[schedule.functions] scheduled", { projectId, publishAt: when.toISOString() });
     return toScheduledPublish(inserted as unknown as Row);
   });

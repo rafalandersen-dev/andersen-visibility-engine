@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   capturePublicationSnapshot,
   evidencePublicUrl,
@@ -506,4 +506,197 @@ it("retains manual connector identity and permanent uncertainty after evidence r
     else expect(shopifyArticleArgs(retained, project).articleGid).toBe("gid://shopify/Article/43");
     expect(retained.livePublishStatus).not.toBe("published");
   }
+});
+
+describe("scheduled evidence admission", () => {
+  const claimed = "begin_claimed_publication_v1";
+  const manual = "begin_publication_evidence";
+  const booking = {
+    queueId: "00000000-0000-4000-8000-000000000022",
+    publishAt: "2099-12-01T15:45:00.123456+05:45",
+    claimedAt: "2099-12-01T10:00:00.123457Z",
+  };
+  function attempt() {
+    const rpc = vi
+      .fn<import("./project-knowledge.server").KnowledgeRpc>()
+      .mockResolvedValue({ data: true, error: null });
+    return {
+      ownerId,
+      project,
+      paths: [],
+      rpc,
+      outcome,
+      asset: {
+        ...asset,
+        scheduledPublishAt: "2099-12-01T10:00:00.123456Z",
+        scheduledPublishStatus: "pending" as const,
+        scheduledPublishQueueId: booking.queueId,
+      },
+      actor: { actorId: ownerId, initiator: "scheduler" as const },
+      publish: vi.fn(async () => ({ success: true, liveUrl: "https://site.invalid/article" })),
+    };
+  }
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it("binds the exact worker claim, evidence snapshot and actor to one admission", async () => {
+    vi.stubEnv("MILO_BOOKING_MODE", "atomic-v1");
+    const args = attempt();
+    const snapshot = await capturePublicationSnapshot(args.asset, project, []);
+    await withPublicationEvidence(args, booking);
+    expect(args.rpc.mock.calls.map(([name]) => name)).toEqual([
+      claimed,
+      "record_publication_actor",
+      "finish_publication_evidence",
+    ]);
+    const id = args.rpc.mock.calls[0][1].p_id;
+    expect(id).toEqual(expect.any(String));
+    expect(id).not.toBe(booking.queueId);
+    expect(args.rpc.mock.calls[0][1]).toEqual({
+      p_user: ownerId,
+      p_project: project.id,
+      p_asset: asset.id,
+      p_id: id,
+      p_hash: snapshot.version.hash,
+      p_snapshot: snapshot,
+      p_queue_id: booking.queueId,
+      p_publish_at: booking.publishAt,
+      p_claimed_at: booking.claimedAt,
+    });
+    expect(args.rpc.mock.calls[1][1]).toMatchObject({
+      p_actor: ownerId,
+      p_initiator: "scheduler",
+      p_id: id,
+    });
+    expect(args.rpc.mock.calls[2][1]).toMatchObject({ p_outcome: "published", p_id: id });
+    expect(args.publish).toHaveBeenCalledOnce();
+    expect(args.rpc.mock.invocationCallOrder[1]).toBeLessThan(
+      args.publish.mock.invocationCallOrder[0],
+    );
+    expect(args.publish.mock.invocationCallOrder[0]).toBeLessThan(
+      args.rpc.mock.invocationCallOrder[2],
+    );
+  });
+
+  it.each([undefined, "legacy"])(
+    "retains the original six-argument worker RPC with mode %s",
+    async (mode) => {
+      vi.stubEnv("MILO_BOOKING_MODE", mode);
+      const args = attempt();
+      await withPublicationEvidence(args, booking);
+      expect(args.rpc.mock.calls[0][0]).toBe(manual);
+      expect(Object.keys(args.rpc.mock.calls[0][1]).sort()).toEqual([
+        "p_asset",
+        "p_hash",
+        "p_id",
+        "p_project",
+        "p_snapshot",
+        "p_user",
+      ]);
+      expect(args.publish).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("blocks interactive admission on an unsupported booking mode", async () => {
+    vi.stubEnv("MILO_BOOKING_MODE", "atomic-v11");
+    const args = {
+      ...attempt(),
+      asset,
+      actor: { actorId: ownerId, initiator: "interactive" as const },
+    };
+    await expect(withPublicationEvidence(args)).rejects.toMatchObject({ permanent: true });
+    await expect(withManualPublicationEvidence(args)).rejects.toMatchObject({ permanent: true });
+    expect(args.rpc).not.toHaveBeenCalled();
+    expect(args.publish).not.toHaveBeenCalled();
+  });
+
+  it("does not import a claim from a manual request or a saved article", async () => {
+    vi.stubEnv("MILO_BOOKING_MODE", "atomic-v1");
+    const args = attempt();
+    const userInput = {
+      ...args,
+      actor: { actorId: ownerId, initiator: "interactive" as const },
+      booking,
+      claim: booking,
+      ...booking,
+      asset: { ...asset, booking, ...booking },
+    };
+    await withManualPublicationEvidence(userInput);
+    expect(args.rpc.mock.calls[0][0]).toBe(manual);
+    expect(Object.keys(args.rpc.mock.calls[0][1]).sort()).toEqual([
+      "p_asset",
+      "p_hash",
+      "p_id",
+      "p_project",
+      "p_snapshot",
+      "p_user",
+    ]);
+    expect(args.rpc.mock.calls[1][1]).toMatchObject({ p_initiator: "interactive" });
+  });
+
+  it.each([
+    "missing",
+    "wrong actor",
+    "interactive",
+    "missing actor",
+    "wrong queue",
+    "different slot",
+    "wrong mirror",
+    "early claim",
+    "rounded claim",
+    "invalid id",
+    "nil id",
+    "invalid mode",
+  ])("refuses %s without using manual admission", async (change) => {
+    vi.stubEnv("MILO_BOOKING_MODE", change === "invalid mode" ? "unrecognized" : "atomic-v1");
+    const args = attempt();
+    const claim = { ...booking };
+    if (change === "wrong queue") claim.queueId = "00000000-0000-4000-8000-000000000023";
+    if (change === "invalid id" || change === "nil id") {
+      claim.queueId = change === "invalid id" ? "bad-id" : "00000000-0000-0000-0000-000000000000";
+      args.asset.scheduledPublishQueueId = claim.queueId;
+    }
+    if (change === "different slot") claim.publishAt = "2099-12-01T10:00:00.123455Z";
+    if (change === "wrong mirror") args.asset.scheduledPublishAt = "2099-12-01T10:00:00.123455Z";
+    if (change === "early claim") claim.claimedAt = "2099-12-01T10:00:00.123455Z";
+    if (change === "rounded claim") claim.claimedAt = "2099-12-01T10:00:00.1234570Z";
+    const actor =
+      change === "missing actor"
+        ? undefined
+        : change === "interactive"
+          ? { actorId: ownerId, initiator: "interactive" as const }
+          : change === "wrong actor"
+            ? { ...args.actor, actorId: "00000000-0000-4000-8000-000000000012" }
+            : args.actor;
+    await expect(
+      withPublicationEvidence({ ...args, actor }, change === "missing" ? undefined : claim),
+    ).rejects.toMatchObject({ permanent: true });
+    expect(args.rpc).not.toHaveBeenCalled();
+    expect(args.publish).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["refused", { data: false, error: null }],
+    ["lost", null],
+    ["unavailable", { data: null, error: { message: "private diagnostics" } }],
+    ["missing error", { data: true, error: undefined }],
+    ["inconsistent", { data: true, error: { message: "private diagnostics" } }],
+    ["malformed", { data: "true", error: null }],
+    ["accepted but unfinished", { data: true, error: null, status: 202 }],
+  ] as const)(
+    "never retries through the manual API on a %s worker reply",
+    async (_change, reply) => {
+      vi.stubEnv("MILO_BOOKING_MODE", "atomic-v1");
+      const args = attempt();
+      if (reply === null) args.rpc.mockRejectedValueOnce(Error("private diagnostics"));
+      else args.rpc.mockResolvedValueOnce(reply);
+      await expect(withPublicationEvidence(args, booking)).rejects.toMatchObject({
+        permanent: true,
+        publicationHold: true,
+      });
+      expect(args.rpc).toHaveBeenCalledExactlyOnceWith(claimed, expect.any(Object));
+      expect(args.publish).not.toHaveBeenCalled();
+    },
+  );
 });

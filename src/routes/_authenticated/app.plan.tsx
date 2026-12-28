@@ -725,6 +725,12 @@ function PlanPage() {
         }
       }
       const code = error instanceof Error ? error.message : "";
+      if (code === "publication_in_flight") {
+        setDropIntent(null);
+        toast.error(bookingCopy[locale].previousSend);
+        await refresh();
+        return;
+      }
       if (
         code === "schedule_changed" ||
         (attempted &&

@@ -9,7 +9,9 @@ import {
   updateWorkspaceRow,
   type WorkspaceData,
 } from "./workspace.server";
-import type { ContentAsset } from "./types";
+import type { ContentAsset, Project } from "./types";
+import { commitBooking, usesAtomicBookings } from "./booking-transaction.server";
+import { savedAssetKey } from "./schedule-snapshot";
 
 type Scope = { projectId: string; assetId: string };
 type Booking = Scope & { publishAt: string; queueId: string };
@@ -81,7 +83,7 @@ export async function activeRow(owner: string, scope: Scope, mode?: "claim") {
 }
 
 // Older and automatic bookings can lack a queue id on the asset. Resolve the
-// current booking before showing the confirmation, then pin it through PATCH.
+// current booking before showing the confirmation, then pin it through the cancellation.
 export async function inspectCancellation(
   owner: string,
   expected: Omit<Confirmed, "queueId"> & { queueId?: string },
@@ -185,6 +187,51 @@ export async function cancelConfirmedBooking(owner: string, booking: Confirmed) 
     !mirrorMatches(scopedAsset(workspace.data, booking), booking)
   )
     return changed();
+  if (usesAtomicBookings()) {
+    const asset = scopedAsset(workspace.data, booking);
+    const projects = ((workspace.data.projects as Project[] | undefined) ?? []).filter(
+      (p) => p.id === booking.projectId,
+    );
+    if (projects.length !== 1) return changed();
+    const inspected = await activeRow(owner, booking);
+    if (
+      !inspected ||
+      inspected.id !== booking.queueId ||
+      !sameSlot(inspected.publish_at, booking.publishAt)
+    )
+      return changed();
+    if (inspected.status === "publishing")
+      return { cancelled: false as const, reason: "in_flight" as const };
+    if (inspected.status !== booking.status) return changed();
+    try {
+      await commitBooking({
+        owner,
+        project: projects[0],
+        content: workspace.data.content as ContentAsset[],
+        assetId: booking.assetId,
+        action: "cancel",
+        rev: workspace.rev,
+        expectedAsset: await savedAssetKey(asset),
+        expectedHash: null,
+        prior: { id: inspected.id, publishAt: inspected.publish_at, status: booking.status },
+        requested: null,
+        lease: null,
+      });
+    } catch (error) {
+      // Only a definitive refusal can be explained by a worker that won
+      // the claim in between. An unknown outcome must stay unconfirmed.
+      if (!(error instanceof Error) || error.message !== "schedule_changed") throw error;
+      const latest = await activeRow(owner, booking);
+      if (
+        latest?.status === "publishing" &&
+        latest.id === booking.queueId &&
+        sameSlot(latest.publish_at, booking.publishAt)
+      )
+        return { cancelled: false as const, reason: "in_flight" as const };
+      return changed();
+    }
+    return { cancelled: true as const };
+  }
   const result = await supabaseAdmin
     .from("scheduled_publishes")
     .update({ status: "cancelled", updated_at: new Date().toISOString() })
@@ -249,7 +296,7 @@ export async function checkPriorBooking(owner: string, asset: ContentAsset) {
       asset.scheduledPublishedUpdate
     )
       return changed();
-    return;
+    return null;
   }
   if (
     !row ||
@@ -257,4 +304,5 @@ export async function checkPriorBooking(owner: string, asset: ContentAsset) {
     !mirrorMatches(asset, { ...scope, status, publishAt: row.publish_at, queueId: row.id })
   )
     return changed();
+  return { id: row.id, publishAt: row.publish_at, status };
 }

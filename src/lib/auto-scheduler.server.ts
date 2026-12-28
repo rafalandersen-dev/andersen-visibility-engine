@@ -41,6 +41,7 @@ import { GenerationResultUnavailableError } from "./generation-result.server";
 import { generateContentCore, generateOpportunitiesCore } from "./ai.functions";
 import { readWorkspaceRow, mutateWorkspace, type WorkspaceData } from "./workspace.server";
 import { buildActiveInternalPaths } from "./publish-targets";
+import { usesAtomicBookings } from "./booking-transaction.server";
 import { publishBlockers } from "./checklist";
 import { approveHook, newHookFromProposal, validateHook } from "./hook";
 import { isSitemapInventoryFresh } from "./sitemap";
@@ -69,6 +70,9 @@ export interface ProjectRunReport {
   generated: number;
   armed: number;
   held: number;
+  /** A submitted booking may already be live in the queue. Do not count
+   * it as either a confirmed booking or a draft held for review. */
+  unconfirmed?: number;
   /** Slots outside the quota-capped target. Never double count these as attempted work. */
   quotaSkipped: number;
   /** Empty slots within the target (missing candidates, failed or stopped work). */
@@ -89,7 +93,7 @@ class SchedulerPartialFailure extends Error {
     super(error instanceof Error ? error.message : "Scheduler recovery review required.");
     this.report = {
       ...report,
-      held: Math.max(0, report.generated - report.armed),
+      held: Math.max(0, report.generated - report.armed - (report.unconfirmed ?? 0)),
       flaggedEmpty: Math.max(0, report.target - report.generated),
       error: this.message,
     };
@@ -328,6 +332,8 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
         if (control.engine !== "monthly") continue;
         const cfg = savedConfig(project);
         if (!cfg) throw new Error("invalid_scheduler_config");
+        // Validate configuration before acquiring a lease or spending on generation.
+        if (cfg.mode === "auto_publish") usesAtomicBookings();
         const current = { ownerId: userId, projectId: project.id, cfg, revision: control.revision };
         const lease = await acquireSchedulerLease(
           userId,
@@ -393,6 +399,7 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
               generated: p.generated,
               armed: p.armed,
               held: p.held,
+              ...(p.unconfirmed ? { unconfirmed: p.unconfirmed } : {}),
               quotaSkipped: p.quotaSkipped,
               summaryEmailStatus: p.summaryEmailStatus ?? null,
               error: p.error ?? null,
@@ -572,11 +579,7 @@ async function runForProject(
   }> = [];
   async function persistPrepared(batch: typeof prepared) {
     // Persist each completed article before starting another provider operation.
-    // Deliberately WITHOUT schedule mirrors: the queue row is inserted first and
-    // the mirror second (same order as the interactive scheduling fn), so a crash
-    // between the two can never strand an "Approved + Goes live ..." asset that no
-    // queue row will ever publish. A queue row without a mirror is harmless (the
-    // runner publishes it; only the editor badge is missing).
+    // The booking step owns the schedule fields once the draft is saved.
     const acceptedAndDrafted = acceptedSuggestionIds.filter((id) =>
       batch.some((p) => p.opportunity.id === id),
     );
@@ -636,14 +639,14 @@ async function runForProject(
     });
 
     report.generated++;
-    // ---- 6. Arm go-lives (auto_publish only): queue row FIRST, mirror second --
+    // ---- 6. Arm go-lives (auto_publish only) ----
     for (const p of batch) {
       // A recovery/owner save may have won while generation was returning.
       // Only a draft inserted by this mutation can inherit its auto approval.
       if (!p.armable || !persisted.result.newAssetIds.includes(p.asset.id)) continue;
       try {
         const { armSchedulerPublication } = await import("./scheduler-approval.server");
-        await armSchedulerPublication(
+        const booking = await armSchedulerPublication(
           userId,
           p.asset,
           liveProject,
@@ -651,11 +654,27 @@ async function runForProject(
           lease,
           p.slot.publishAt,
         );
-      } catch {
-        report.notes.push(`"${p.asset.title}": queue insert failed — left as a ready draft.`);
+        report.armed++;
+        if (booking === "atomic") continue;
+      } catch (error) {
+        if (error instanceof Error && error.message === "schedule_unconfirmed") {
+          report.unconfirmed = 1;
+          report.notes.push(
+            `The booking for "${p.asset.title}" may already be queued. Check the schedule before making changes.`,
+          );
+          // Stop this project, preserving the existing recovery path. Never
+          // resubmit an admission or add a second mirror after a lost reply.
+          throw error;
+        }
+        if (error instanceof Error && error.message === "publication_in_flight") {
+          report.notes.push(
+            `A previous send of "${p.asset.title}" is unresolved. Check publication history and the destination before scheduling or publishing it again.`,
+          );
+          continue;
+        }
+        report.notes.push(`Check the schedule and review "${p.asset.title}" before booking it.`);
         continue;
       }
-      report.armed++;
       try {
         const { mirrorAutomaticBooking } = await import("./schedule-booking.server");
         await mirrorAutomaticBooking(
@@ -802,7 +821,9 @@ async function sendSummaryEmail(
   const body = JSON.stringify({
     from: "Milo Growth <noreply@milogrowth.com>",
     to: [report.summaryEmailTo],
-    subject: `Milo auto-scheduler — ${report.projectName}: ${report.generated} drafted for ${monthLabel}`,
+    subject: report.unconfirmed
+      ? `Milo auto-scheduler — Check the ${monthLabel} schedule for ${report.projectName}`
+      : `Milo auto-scheduler — ${report.projectName}: ${report.generated} drafted for ${monthLabel}`,
     html: lines.filter(Boolean).join("\n"),
   });
   // Identical overlapping calls share an in-flight guard and a provider key across
