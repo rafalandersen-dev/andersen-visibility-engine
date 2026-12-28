@@ -1057,6 +1057,44 @@ describe("compact idle/queued planning read", () => {
     expect(h.runStage).not.toHaveBeenCalled();
   });
 
+  it.each(["compact", "fallback"])(
+    "skips provider work when the owner books the last open slot during lease acquisition (%s)",
+    async (path) => {
+      h.from.mockReturnValue(compactBuilder([projectRow()], path === "compact" ? 1 : 2));
+      // Leave Tuesday as the only possible research request. No display mirror
+      // or changed workspace revision can reveal the new booking to the runner.
+      workspace.opportunities = [];
+      queue.push({ assetId: "thursday", publishAt: "2026-09-17T07:00:00Z", status: "pending" });
+      h.acquire.mockImplementationOnce(async () => {
+        queue.push({ assetId: "tuesday", publishAt: "2026-09-15T07:00:00Z", status: "pending" });
+        return "00000000-0000-4000-8000-000000000010";
+      });
+
+      const result = await runWeeklyProject(scope, now);
+      expect(h.acquire).toHaveBeenCalledOnce();
+      expect(h.release).toHaveBeenCalledOnce();
+      expect(h.discover).not.toHaveBeenCalled();
+      expect(h.generate).not.toHaveBeenCalled();
+      expect(h.image).not.toHaveBeenCalled();
+      expect(h.refresh).not.toHaveBeenCalled();
+      expect(h.runStage).not.toHaveBeenCalled();
+      expect(h.arm).not.toHaveBeenCalled();
+      expect(result).toMatchObject({ queued: 2, uncovered: 0 });
+    },
+  );
+
+  it("pauses fallback work when the queue cannot be verified under lease", async () => {
+    h.from.mockReturnValue(compactBuilder([projectRow()], null));
+    h.acquire.mockImplementationOnce(async () => {
+      h.readiness.mockRejectedValueOnce(new Error("scheduler_control_unavailable"));
+      return "00000000-0000-4000-8000-000000000010";
+    });
+    expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "recovery-required" });
+    expect(h.release).toHaveBeenCalledOnce();
+    expect(h.refresh).not.toHaveBeenCalled();
+    expect(h.runStage).not.toHaveBeenCalled();
+  });
+
   it("stops if scheduling control changes between planning and final readiness", async () => {
     h.from.mockReturnValue(compactBuilder([projectRow()]));
     const original = h.readiness.getMockImplementation()!;
