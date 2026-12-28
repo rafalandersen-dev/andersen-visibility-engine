@@ -17,6 +17,8 @@ export type ProjectEndpointDeps = {
   audit: (event: ProjectEndpointEvent) => Promise<void>;
   // Trusted host supplies the admission key. Never accept a client header.
   sourceKey: string;
+  // A private host accepts only the client it configured, even if the registry is shared.
+  requiredClient?: { id: string; callback: string };
   now?: () => number;
 };
 
@@ -138,6 +140,14 @@ export async function projectEndpoint(kind: Kind, req: Request, deps: ProjectEnd
     if (!raw || raw.length > MAX_BYTES || req.signal.aborted) return fail();
     const params = parse(raw);
     if (!params) return fail();
+    const expected = deps.requiredClient;
+    if (
+      expected &&
+      (params.client_id !== expected.id ||
+        (!(token && params.grant_type === "refresh_token") &&
+          params.redirect_uri !== expected.callback))
+    )
+      return fail();
     const client = await checkRateLimit(RATE_BUCKETS.tokenClient, group + params.client_id, limits);
     if (!client.allowed) return done(429, { error: "slow_down" }, client.retryAfterSec);
     if (req.signal.aborted) return fail();

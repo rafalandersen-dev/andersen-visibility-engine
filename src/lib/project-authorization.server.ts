@@ -12,7 +12,7 @@ const state = z
   .min(1)
   .max(512)
   .regex(/^[!-~]+$/);
-const redirect = z
+export const projectCallback = z
   .string()
   .min(1)
   .max(2048)
@@ -28,7 +28,7 @@ const request = z
   .object({
     client_id: clientId,
     response_type: z.literal("code"),
-    redirect_uri: redirect,
+    redirect_uri: projectCallback,
     scope: z
       .string()
       .max(128)
@@ -44,7 +44,7 @@ const context = z
     req: uuid,
     handle: uuid,
     clientId,
-    redirectUri: redirect,
+    redirectUri: projectCallback,
     resource: audience,
     state,
   })

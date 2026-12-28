@@ -3,6 +3,10 @@ import {
   isolatedRollback,
   PROJECT_RESOURCE,
 } from "../../scripts/mcp-project-lifecycle/isolated-design.mjs";
+import {
+  privateDesign,
+  privateRollback,
+} from "../../scripts/mcp-project-lifecycle/private-design.mjs";
 import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
@@ -1052,6 +1056,104 @@ it.skipIf(!bin)(
         SELECT has_function_privilege('service_role','public.consume_refresh_token(text,timestamptz)','EXECUTE');
         COMMIT;`),
       ).toBe("t\n15\n0\n0\n1\n0\n1\nt");
+
+      // One fresh database and one install-to-teardown session. Both owners
+      // have the project. Both apps and callbacks qualify in the public registry.
+      sql("CREATE DATABASE private_fixture TEMPLATE template0;");
+      database = "private_fixture";
+      const outsider = randomUUID(),
+        registration = randomUUID(),
+        alternate = randomUUID();
+      const otherCallback = "https://client.example/other";
+      const emailTag = `encode(sha256(convert_to('${owner}:reviewer@studio.example','UTF8')),'hex')`;
+      const trial = `'${owner}','${registration}','${source}','${redirect}',${emailTag}`;
+      const trialCode = tag(),
+        trialAccess = tag();
+      const trialRequest = (clientId: string, callback: string) =>
+        `public.pilot_project_request('${clientId}','${callback}','milo.projects.read','${challenge}','state')`;
+      const legacy = `SELECT
+        (SELECT jsonb_agg(to_jsonb(c) ORDER BY c.id) FROM public.oauth_clients c) AS registry,
+        (SELECT jsonb_agg(to_jsonb(t) ORDER BY t.id) FROM public.oauth_tokens t) AS tokens`;
+      // Catch refusals inside a subtransaction. The receipt assertion stays
+      // outside the exception handler so a successful call cannot pass as denied.
+      const refuse = (expression: string) => `
+        BEGIN
+          receipt := (${expression})::text;
+        EXCEPTION WHEN integrity_constraint_violation OR insufficient_privilege OR raise_exception
+          THEN receipt := NULL;
+        END;
+        IF receipt IS NOT NULL THEN RAISE EXCEPTION 'unexpected trial receipt'; END IF;`;
+      expect(
+        sql(`
+        SELECT current_database(),inet_server_addr() IS NULL; SHOW data_directory;
+        ${fixture(owner, false, false)}
+        ALTER TABLE auth.users ADD COLUMN email text, ADD COLUMN email_confirmed_at timestamptz;
+        UPDATE auth.users SET email='reviewer@studio.example',email_confirmed_at=now() WHERE id='${owner}';
+        INSERT INTO auth.users(id,email,email_confirmed_at) VALUES ('${outsider}','other@studio.example',now());
+        INSERT INTO public.workspace_meta(user_id) VALUES ('${outsider}');
+        INSERT INTO public.workspace_entities(user_id,collection,entity_id,data) VALUES
+          ('${owner}','projects','records','{"id":"records","name":"Synthetic"}'),
+          ('${outsider}','projects','records','{"id":"records","name":"Synthetic"}');
+        INSERT INTO public.oauth_clients(id,client_id,client_name,redirect_uris) VALUES
+          ('${registration}','${source}','Synthetic',ARRAY['${redirect}','${otherCallback}']),
+          ('${alternate}','another_app','Second',ARRAY['${redirect}']);
+        INSERT INTO public.oauth_tokens(user_id,client_id,scope,resource,access_token_hash,access_expires_at)
+          VALUES ('${owner}','${source}','milo.projects.read','https://milogrowth.com/api/mcp','${old}',clock_timestamp()+interval '1 hour');
+        CREATE TEMP TABLE saved_legacy AS ${legacy};
+        SET pilot_disconnect.fixture='hosted-disposable-pg';
+        ${privateDesign()}
+        SELECT count(*) FROM pg_roles WHERE rolname IN ('anon','authenticated','service_role')
+          AND NOT has_function_privilege(oid,'pilot_bound.configure_trial(uuid,uuid,text,text,text)','EXECUTE');
+        BEGIN;
+        ${service}
+        SELECT public.pilot_project_trial(${trial});
+        DO $closed$ DECLARE receipt text;
+        BEGIN
+          ${refuse(trialRequest(source, redirect))}
+        END; $closed$;
+        COMMIT;
+        SELECT count(*) FROM pilot_oauth.oauth_authorization_requests;
+        SELECT pilot_bound.configure_trial(${trial});
+        BEGIN;
+        ${service}
+        SELECT public.pilot_project_trial(${trial}),
+          public.pilot_project_trial('${owner}','${alternate}','${source}','${redirect}',${emailTag});
+        DO $trial$ DECLARE receipt text; req uuid; handle uuid; approved uuid;
+        BEGIN
+          ${refuse(trialRequest(source, otherCallback))}
+          ${refuse(trialRequest("another_app", redirect))}
+          req := ${trialRequest(source, redirect)};
+          IF req IS NULL THEN RAISE EXCEPTION 'no trial request'; END IF;
+          ${refuse(`public.pilot_project_prepare('${outsider}','records','${source}',req,clock_timestamp()+interval '1 hour')`)}
+          handle := (public.pilot_project_prepare(${identity},req,clock_timestamp()+interval '1 hour')->>'handle')::uuid;
+          approved := public.pilot_project_approve(${identity},req,handle,'${trialCode}');
+          IF approved IS NULL OR handle IS NULL THEN RAISE EXCEPTION 'no trial approval'; END IF;
+          IF public.pilot_project_exchange('${source}','authorization_code','${trialCode}','${trialAccess}',
+            '${tag()}','${redirect}','${challenge}','${PROJECT_RESOURCE}') IS NULL
+            THEN RAISE EXCEPTION 'no trial exchange'; END IF;
+        END; $trial$;
+        SELECT public.pilot_project_resolve('${trialAccess}')->>'ownerId'='${owner}';
+        COMMIT;
+        SELECT
+          (SELECT count(*) FROM pilot_oauth.oauth_authorization_requests),
+          (SELECT count(*) FROM pilot_disconnect.pair),
+          (SELECT count(*) FROM pilot_life.project),
+          (SELECT count(*) FROM pilot_life.choice),
+          (SELECT count(*) FROM pilot_bound.review),
+          (SELECT count(*) FROM pilot_oauth.oauth_authorization_codes),
+          (SELECT count(*) FROM pilot_oauth.oauth_consents),
+          (SELECT count(*) FROM pilot_oauth.oauth_tokens),
+          (SELECT count(*) FROM pilot_bound.issued);
+        UPDATE auth.users SET email='changed@studio.example' WHERE id='${owner}';
+        BEGIN;
+        ${service}
+        SELECT public.pilot_project_trial(${trial}), public.pilot_project_resolve('${trialAccess}') IS NULL;
+        COMMIT;
+        ${privateRollback()}
+        SELECT count(*) FROM pg_proc WHERE pronamespace='public'::regnamespace AND proname ~ '^pilot_project_';
+        SELECT count(*) FROM pg_namespace WHERE nspname IN ('pilot_oauth','pilot_disconnect','pilot_life','pilot_bound');
+        SELECT a.registry=b.registry,a.tokens=b.tokens FROM saved_legacy a CROSS JOIN (${legacy}) b;`),
+      ).toBe(`private_fixture|t\n${data}\n3\nf\n0\nt\nt|f\nt\n1|1|1|1|1|1|1|1|1\nf|t\n0\n0\nt|t`);
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {
