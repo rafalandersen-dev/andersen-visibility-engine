@@ -70,6 +70,8 @@ export const Route = createFileRoute("/api/auto-scheduler/run")({
               armed: p.armed,
               held: p.held,
               flaggedEmpty: p.flaggedEmpty,
+              quotaSkipped: p.quotaSkipped,
+              summaryEmailStatus: p.summaryEmailStatus ?? null,
               error: p.error ?? null,
             })),
           });

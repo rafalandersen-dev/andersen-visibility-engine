@@ -82,3 +82,20 @@ it("refuses an unknown engine after authentication", async () => {
   expect(mocks.backlinks).not.toHaveBeenCalled();
   expect(mocks.monthly).not.toHaveBeenCalled();
 });
+it("reports monthly quota gaps and summary status without exposing the recipient", async () => {
+  mocks.monthly.mockResolvedValueOnce({
+    planned: 0,
+    workspaces: 1,
+    projects: [
+      {
+        projectId: "p",
+        quotaSkipped: 2,
+        summaryEmailStatus: "unconfirmed",
+        summaryEmailTo: "fixture@example.test",
+      },
+    ],
+  });
+  const result = await (await call("Bearer synthetic-scheduler-secret", "monthly")).json();
+  expect(result.projects[0]).toMatchObject({ quotaSkipped: 2, summaryEmailStatus: "unconfirmed" });
+  expect(result.projects[0]).not.toHaveProperty("summaryEmailTo");
+});
