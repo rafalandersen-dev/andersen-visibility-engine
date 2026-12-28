@@ -185,6 +185,63 @@ describe("server operational alert conditions", () => {
     });
     expect(events).toEqual([]);
   });
+  describe("manual deadlines across multiple linked drafts", () => {
+    const current = { ...asset, id: "replacement", opportunityId: opportunity.id };
+    const original = { ...asset, opportunityId: opportunity.id, status: "Approved" as const };
+    const overdue = { ...opportunity, currentContentAssetId: current.id };
+    const slot = { ...scheduled, publishAt: "2026-09-09T10:00:00Z" };
+    const pending = {
+      projects: [{ ...project, autoScheduler: undefined }],
+      now: new Date("2026-09-06T10:00:00Z"),
+      opportunities: [overdue],
+      assets: [current, original],
+      scheduled: [slot],
+    };
+    const manual = (change: Parameters<typeof scan>[0]) =>
+      scan({ ...pending, ...change }).filter((e) => e.kind === "manual_overdue");
+    it.each(["pending", "publishing", "review_required"] as const)(
+      "avoids a second task when a different draft is %s",
+      (status) => {
+        expect(manual({ scheduled: [{ ...slot, status }] })).toEqual([]);
+        expect(
+          manual({
+            opportunities: [{ ...overdue, currentContentAssetId: undefined }],
+            assets: [
+              current,
+              { ...original, opportunityId: undefined, sourceOpportunityId: opportunity.id },
+            ],
+            scheduled: [{ ...slot, status }],
+          }),
+        ).toEqual([]);
+      },
+    );
+    it.each(["cancelled", "failed", "published"] as const)(
+      "does not hide current work because a previous draft was %s",
+      (status) => {
+        expect(manual({ scheduled: [{ ...slot, status }] })).toMatchObject([
+          { targetId: opportunity.id },
+        ]);
+      },
+    );
+    it("ignores an unrelated task, a missing draft and cross-project references", () => {
+      for (const change of [
+        {
+          assets: [
+            current,
+            { ...original, opportunityId: "other", sourceOpportunityId: opportunity.id },
+          ],
+        },
+        { assets: [current] },
+        { assets: [current, { ...original, projectId: "elsewhere" }] },
+        { scheduled: [{ ...slot, projectId: "elsewhere" }] },
+      ])
+        expect(manual(change)).toMatchObject([{ targetId: opportunity.id }]);
+    });
+    it("keeps a legitimate approval request for the replacement", () => {
+      const events = scan({ ...pending, now });
+      expect(events).toMatchObject([{ kind: "approval_due", targetId: current.id }]);
+    });
+  });
   it("keeps the same failure incident key across CMS retries", () => {
     const first = scan({
       assets: [asset],

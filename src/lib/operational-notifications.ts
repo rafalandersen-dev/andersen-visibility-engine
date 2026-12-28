@@ -123,9 +123,15 @@ export function operationalNotifications(args: {
         lease.acquiredAt,
       );
     }
+    // A replacement may be current while an older draft still owns the slot.
+    // Use the queue and the same opportunity precedence as publish-outcome.
+    const activeOpportunityIds = new Set<string>();
     for (const q of queue) {
       const asset = byId.get(q.assetId);
       if (!asset || asset.livePublishStatus === "published") continue;
+      const linkedId = asset.opportunityId ?? asset.sourceOpportunityId;
+      if (linkedId && ["pending", "publishing", "review_required"].includes(q.status))
+        activeOpportunityIds.add(linkedId);
       if (q.status === "failed") {
         add("publication_failed", asset.id, asset.title, q.publishAt, `${q.id}:${q.publishAt}`, {
           queueId: q.id,
@@ -227,7 +233,11 @@ export function operationalNotifications(args: {
           due.toISOString(),
           `${opportunity.dueAt}:${asset.updatedAt}`,
         );
-      } else if (left < 0 && effectivePublishMode(project) !== "autoPublishApproved") {
+      } else if (
+        left < 0 &&
+        !activeOpportunityIds.has(opportunity.id) &&
+        effectivePublishMode(project) !== "autoPublishApproved"
+      ) {
         add(
           "manual_overdue",
           opportunity.id,
