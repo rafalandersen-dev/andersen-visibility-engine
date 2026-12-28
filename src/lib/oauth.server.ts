@@ -629,7 +629,7 @@ export function validateAccessTokenRow(row: Row | null, nowMs: number): Resolved
   if (!row) return null;
   if (row.revoked_at) return null;
   const exp = typeof row.access_expires_at === "string" ? Date.parse(row.access_expires_at) : 0;
-  if (!exp || exp < nowMs) return null;
+  if (!exp || exp <= nowMs) return null;
   if (String(row.resource ?? "") !== MCP_RESOURCE_URL) return null;
   return {
     userId: String(row.user_id ?? ""),
@@ -1116,7 +1116,7 @@ export async function processTokenRequest(
     // Naturally expired → plain rejection, no family kill.
     const rExp =
       typeof row.refresh_expires_at === "string" ? Date.parse(row.refresh_expires_at) : 0;
-    if (!rExp || rExp < deps.nowMs) return badGrant;
+    if (!rExp || rExp <= deps.nowMs) return badGrant;
     // Optional scope param must equal the original grant (no narrowing in v1).
     const originalScope = String(row.scope ?? "");
     if (typeof params.scope === "string" && params.scope.trim()) {
@@ -1626,11 +1626,10 @@ export async function listGrantsForUser(userId: string): Promise<ConnectedAppVie
 }
 
 /**
- * Revoke ALL of one user's grants for one client: every live oauth_tokens row
- * and every active oauth_consents row gets revoked_at. Both updates filter by
- * user_id, so another user's grants are unreachable; a client_id the user has
- * no grants for simply matches zero rows (safe no-op — no existence leak).
- * Throws if a write fails so callers never report success on a failed revoke.
+ * Disconnect the authenticated owner's selected client. Invalidate outstanding
+ * codes before its tokens. These writes are separate and do not serialize with
+ * an issuance already in flight. Leave active consents available for retry on
+ * partial failure, and never report that an incomplete disconnect succeeded.
  */
 export async function revokeGrantsForUserClient(
   userId: string,
@@ -1639,6 +1638,19 @@ export async function revokeGrantsForUserClient(
 ): Promise<void> {
   if (!userId || !clientId) return;
   const db = await admin();
+  let codesCleared = false;
+  try {
+    const { error } = await db
+      .from("oauth_authorization_codes")
+      .update({ consumed_at: nowIso })
+      .eq("user_id", userId)
+      .eq("client_id", clientId)
+      .is("consumed_at", null)
+      .gt("expires_at", nowIso);
+    codesCleared = !error;
+  } catch {
+    // Still revoke existing tokens when the code store is unavailable.
+  }
   const { error: tokenErr } = await db
     .from("oauth_tokens")
     .update({ revoked_at: nowIso })
@@ -1646,6 +1658,7 @@ export async function revokeGrantsForUserClient(
     .eq("client_id", clientId)
     .is("revoked_at", null);
   if (tokenErr) throw new Error("revoke_tokens_failed");
+  if (!codesCleared) throw new Error("revoke_codes_failed");
   const { error: consentErr } = await db
     .from("oauth_consents")
     .update({ revoked_at: nowIso })

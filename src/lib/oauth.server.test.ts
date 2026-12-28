@@ -899,9 +899,9 @@ describe("processTokenRequest — refresh_token grant (rotation + reuse detectio
     expect(body(r).error).toBe("invalid_grant");
     expect(familyRevokes).toEqual(["family-1"]);
   });
-  it("naturally expired token → invalid_grant WITHOUT family kill", async () => {
+  it.each([0, 1])("naturally expired token (%i ms) returns invalid_grant without family revocation", async (delta) => {
     const { deps, familyRevokes } = makeDeps({
-      refresh: { ...refreshRow, refresh_expires_at: new Date(NOW - 1).toISOString() },
+      refresh: { ...refreshRow, refresh_expires_at: new Date(NOW - delta).toISOString() },
     });
     const r = await processTokenRequest(true, refreshParams, deps);
     expect(body(r).error).toBe("invalid_grant");
@@ -1029,6 +1029,7 @@ describe("validateAccessTokenRow", () => {
   };
   it("returns null for unknown, revoked, expired, or wrong-audience rows (uniform 401)", () => {
     expect(validateAccessTokenRow(null, NOW)).toBeNull();
+    expect(validateAccessTokenRow({ ...row, access_expires_at: new Date(NOW).toISOString() }, NOW)).toBeNull();
     expect(validateAccessTokenRow({ ...row, revoked_at: "2026-01-01" }, NOW)).toBeNull();
     expect(
       validateAccessTokenRow({ ...row, access_expires_at: new Date(NOW - 1).toISOString() }, NOW),

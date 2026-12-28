@@ -550,6 +550,10 @@ function multiTableFake(data: Record<string, unknown[]>, log: QueryLog[], update
         entry.filters.push({ op: "is", key, value });
         return chain;
       };
+      chain.gt = (key: string, value: unknown) => {
+        entry.filters.push({ op: "gt", key, value });
+        return chain;
+      };
       chain.in = (key: string, value: unknown) => {
         entry.filters.push({ op: "in", key, value });
         return chain;
@@ -625,14 +629,21 @@ describe("listGrantsForUser", () => {
 });
 
 describe("revokeGrantsForUserClient", () => {
-  it("revokes live tokens AND active consents, always filtered to user + client", async () => {
+  it("invalidates unused codes, tokens and consents only for the selected owner and app", async () => {
     const log: QueryLog[] = [];
     h.from = multiTableFake({}, log);
     await revokeGrantsForUserClient("user1", "client1", "2026-07-08T00:00:00.000Z");
 
     const updates = log.filter((l) => l.kind === "update");
-    expect(updates.map((u) => u.table)).toEqual(["oauth_tokens", "oauth_consents"]);
-    for (const u of updates) {
+    expect(updates.map((u) => u.table)).toEqual(["oauth_authorization_codes", "oauth_tokens", "oauth_consents"]);
+    expect(updates[0].columnsOrPayload).toEqual({ consumed_at: "2026-07-08T00:00:00.000Z" });
+    expect(updates[0].filters).toEqual([
+      { op: "eq", key: "user_id", value: "user1" },
+      { op: "eq", key: "client_id", value: "client1" },
+      { op: "is", key: "consumed_at", value: null },
+      { op: "gt", key: "expires_at", value: "2026-07-08T00:00:00.000Z" },
+    ]);
+    for (const u of updates.slice(1)) {
       expect(u.columnsOrPayload).toEqual({ revoked_at: "2026-07-08T00:00:00.000Z" });
       expect(u.filters).toEqual([
         { op: "eq", key: "user_id", value: "user1" },
@@ -648,6 +659,18 @@ describe("revokeGrantsForUserClient", () => {
     };
     await revokeGrantsForUserClient("", "client1", "now");
     await revokeGrantsForUserClient("user1", "", "now");
+  });
+
+  it.each(["error", "exception"])("continues token revocation after a code %s and leaves the consent available for retry", async (failure) => {
+    const log: QueryLog[] = [];
+    h.from = (table) => {
+      if (table !== "oauth_authorization_codes") return multiTableFake({}, log)(table);
+      if (failure === "exception") throw new Error("transport detail");
+      return multiTableFake({}, log, { message: "db_down" })(table);
+    };
+    await expect(revokeGrantsForUserClient("user1", "client1", "now")).rejects.toThrow("revoke_codes_failed");
+    expect(log.some((row) => row.table === "oauth_tokens")).toBe(true);
+    expect(log.some((row) => row.table === "oauth_consents")).toBe(false);
   });
 
   it("throws when a revocation write fails", async () => {
