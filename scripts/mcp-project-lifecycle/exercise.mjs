@@ -369,15 +369,12 @@ try {
     assert.equal(await active(peer), true);
     await grant("rename");
   });
-  await test("a label change cannot hide replacement of the ID, business, site or a malformed label", async () => {
+  await test("a rename cannot hide replacement of the ID, business, site or a missing text field", async () => {
     const changes = [
       { id: "different" },
       { businessName: "Different" },
       { websiteUrl: "https://changed.example" },
       { name: null },
-      { name: "   " },
-      { name: "x".repeat(201) },
-      { name: "control\ncharacter" },
     ];
     for (const [i, change] of changes.entries()) {
       const key = "replacement_" + i;
@@ -391,6 +388,34 @@ try {
       await service();
       await no(old);
       assert.equal((await prepare(key)).handle, null);
+    }
+  });
+  await test("invalid text temporarily blocks selection and correction always needs fresh consent", async () => {
+    const key = "formatting";
+    await insert(key);
+    await service();
+    for (const name of [
+      "Trailing ",
+      " Leading",
+      "   ",
+      "",
+      "x".repeat(201),
+      "control\ncharacter",
+    ]) {
+      const old = await grant(key),
+        pending = await prepare(key);
+      await asOwner();
+      await batch(key, profile(key, name));
+      await service();
+      await no(old);
+      assert.equal((await prepare(key)).handle, null);
+      await asOwner();
+      await batch(key, profile(key));
+      await service();
+      await no(old);
+      assert.equal(await approve(pending), null);
+      const fresh = await grant(key);
+      assert.notEqual(fresh.grant, old.grant);
     }
   });
   await test("direct owner replacement then restoration cannot revive a watched identity", async () => {

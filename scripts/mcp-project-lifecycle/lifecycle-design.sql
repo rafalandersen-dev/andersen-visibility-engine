@@ -52,17 +52,15 @@ REVOKE ALL ON ALL TABLES IN SCHEMA pilot_life FROM PUBLIC, anon, authenticated, 
 -- non-identity profile edit invalidates old handles/grants, requiring renewed consent.
 -- A display name is editable together with other setup fields. Rotate the generation
 -- on such saves, even when changing the name back. A changed identity, deleted key
--- or malformed replacement label must never become eligible by simply editing again.
+-- or missing/non-text label retires the key. A text formatting error only blocks
+-- pinning until corrected. Both edits still invalidate the previous generation.
 CREATE FUNCTION pilot_life.project_changed() RETURNS trigger
 LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 BEGIN
   IF ROW(OLD.data->'id', OLD.data->'businessName', OLD.data->'websiteUrl')
      IS DISTINCT FROM ROW(NEW.data->'id', NEW.data->'businessName', NEW.data->'websiteUrl')
      OR NEW.data->'id' IS DISTINCT FROM to_jsonb(NEW.entity_id)
-     OR jsonb_typeof(NEW.data->'name') IS DISTINCT FROM 'string'
-     OR length(NEW.data->>'name') NOT BETWEEN 1 AND 200
-     OR NEW.data->>'name' <> btrim(NEW.data->>'name')
-     OR NEW.data->>'name' ~ '[[:cntrl:]]' THEN
+     OR jsonb_typeof(NEW.data->'name') IS DISTINCT FROM 'string' THEN
     UPDATE pilot_life.project SET live_owner=NULL,live_kind=NULL,live_key=NULL
       WHERE owner_id=OLD.user_id AND project_id=OLD.entity_id AND live_owner IS NOT NULL;
   ELSE
