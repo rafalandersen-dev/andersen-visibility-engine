@@ -8,6 +8,7 @@ import {
   type AnswerEvidence,
   type EvidenceFocus,
 } from "@/lib/answer-evidence";
+import { captureContextSchema } from "@/lib/citation-panel";
 const h = vi.hoisted(() => ({
   state: { prompts: [] as unknown[], answers: [] as unknown[] },
   locale: "en",
@@ -210,6 +211,146 @@ describe("domain coverage and exact drill-down (CG-03A)", () => {
     h.state = { prompts: [prompt], answers };
   });
 
+  describe("study history and ordinary comparisons", () => {
+    const context = captureContextSchema.parse({
+      panelId: "abcdef00-0000-4000-8000-0000000000de",
+      panelVersion: 1,
+      slot: { round: 1, questionId: "JD-D01" },
+      brandRunId: null,
+      session: {
+        freshSession: true,
+        personalisation: "non_personalised",
+        signedIn: "signed_out",
+        memory: "off",
+        customInstructions: "none",
+        connectedTools: "none",
+        temporaryChat: "yes",
+      },
+      location: {
+        inQuestion: "Gdańsk",
+        collectionCountry: "Sweden <SE>",
+        collectionCity: "Malmö & <script>",
+        devicePermission: "denied",
+        vpn: false,
+      },
+      language: { prompt: "pl", interface: "en", answer: "Swedish <sv>" },
+      surface: {
+        service: base.surface,
+        interface: "web",
+        mode: base.mode,
+        searchMode: null,
+        modelLabel: base.modelVersion,
+        webSearchEvidenced: "unknown",
+      },
+      time: { capturedAt: base.capturedAt, intendedSlotAt: base.capturedAt, delayMinutes: 0 },
+      instructions: { questionText: prompt.data.prompt, extraInstruction: null, priorMessages: 0 },
+      capture: { screenshotRef: null, missingReason: null },
+      deviationNotes: [],
+    });
+    const study = answer(ids.rival, {
+      captureContext: context,
+      rawAnswer: "Study <img src=x>",
+      citations: ["https://rival.example.org/study"],
+    });
+    const ordinary = answer(ids.own, { citations: ["https://jasny-dom.example.com/a"] });
+    const studyRecords = (html: string): string[] =>
+      html.match(/<details\b[^>]*data-panel-record="true"[^>]*>[\s\S]*?<\/details>/g) ?? [];
+    const expectNoOrdinaryCorrection = (record: string) => {
+      for (const [button] of record.matchAll(/<button\b[^>]*>[\s\S]*?<\/button>/g)) {
+        if (button.includes("answer.correct") || button.includes('data-answer-correct="true"'))
+          expect(button).toMatch(/<button\b[^>]*\bdisabled=""/);
+      }
+    };
+
+    it("keeps a study-only window visible with its validated, escaped collection details", () => {
+      h.state = { prompts: [prompt], answers: [study] };
+      const html = render();
+      expect(html).toContain('data-study-count="1"');
+      expect(html).not.toContain("answerCoverage.noneInWindow");
+      expect(html).not.toContain("<article");
+      expect(html).not.toContain("data-domain-coverage");
+      expect(html).not.toContain("Review local recommendations");
+      const records = studyRecords(html);
+      expect(records).toHaveLength(1);
+      const [record] = records;
+      expect(record).toContain("Study &lt;img src=x&gt;");
+      expect(record).toContain("manualCapture.collectionCountry");
+      expect(record).toContain("Sweden &lt;SE&gt;");
+      expect(record).toContain("manualCapture.collectionCity");
+      expect(record).toContain("Malmö &amp; &lt;script&gt;");
+      expect(record).toContain("manualCapture.answerLanguage");
+      expect(record).toContain("Swedish &lt;sv&gt;");
+      expect(html).not.toMatch(/<script>|<img\b/);
+      expectNoOrdinaryCorrection(record);
+    });
+
+    it("keeps malformed context in history without presenting unvalidated fields or coverage", () => {
+      const malformed = answer(ids.empty, {
+        captureContext: { ...context, panelVersion: 0 },
+        rawAnswer: "Unresolved sample",
+      });
+      const opaque = answer(ids.failed, { captureContext: {}, rawAnswer: "Opaque sample" });
+      h.state = { prompts: [prompt], answers: [malformed, opaque] };
+      const html = render();
+      expect(html).toContain('data-study-count="2"');
+      expect(html).not.toContain("answerCoverage.noneInWindow");
+      expect(html).not.toContain("<article");
+      expect(html).not.toContain("Sweden");
+      expect(html).not.toContain("Malmö");
+      expect(html).not.toContain("Swedish");
+      const records = studyRecords(html);
+      expect(records).toHaveLength(2);
+      expect(records[0]).toContain("Unresolved sample");
+      expect(records[1]).toContain("Opaque sample");
+      records.forEach(expectNoOrdinaryCorrection);
+    });
+
+    it("shows the ordinary market and prompt language without counting the study in that comparison", () => {
+      h.state = { prompts: [prompt], answers: [study, ordinary] };
+      const html = render();
+      const articles = html.match(/<article\b[^>]*>[\s\S]*?<\/article>/g) ?? [];
+      expect(articles).toHaveLength(1);
+      expect(articles[0]).toMatch(/Target market[^·]*PL/);
+      expect(articles[0]).toMatch(/Prompt language[^·]*pl/);
+      expect(articles[0]).toContain('data-quality-total="1"');
+      expect(articles[0]).toContain('data-domain="rival.example.org" data-present="0"');
+      expect(articles[0]).toContain('data-domain="jasny-dom.example.com" data-present="1"');
+      expect(studyRecords(html)).toHaveLength(1);
+      expect(html.replace(studyRecords(html)[0], "")).toMatch(
+        /<button\b(?![^>]*\sdisabled="")[^>]*data-answer-correct="true"/,
+      );
+    });
+
+    it("filters ordinary evidence exactly and rejects a study key as a drill-down", () => {
+      h.state = { prompts: [prompt], answers: [study, ordinary] };
+      const [panelGroup, regularGroup] = evidenceCohorts(
+        [study, ordinary],
+        "2020-01-01",
+        "2030-01-01",
+      );
+      const html = render({ key: regularGroup.key, kind: "eligible" });
+      expect(html).toContain('data-evidence-focus="eligible"');
+      expect(html).toContain(ids.own);
+      expect(html).not.toContain(ids.rival);
+      expect(studyRecords(html)).toHaveLength(0);
+      const stale = render({ key: panelGroup.key, kind: "present", host: "rival.example.org" });
+      expect(stale).not.toContain("data-evidence-focus");
+      expect(stale).toContain(ids.own);
+      expect(studyRecords(stale)).toHaveLength(1);
+    });
+
+    it("translates localized unknown model placeholders in comparisons and raw details", () => {
+      h.state = {
+        prompts: [prompt],
+        answers: [answer(ids.own, { modelVersion: "Nieznane", reportedCostUsd: 0 })],
+      };
+      const html = render();
+      expect(html).not.toContain("Nieznane");
+      expect(html.match(/<article\b[^>]*>[\s\S]*?<\/article>/)?.[0]).toContain("answer.unknown");
+      expect(html.slice(html.indexOf(ids.own))).toContain("answer.unknown");
+    });
+  });
+
   it("shows x of the same n per declared domain, the source of the numbers and the quality split", () => {
     const html = render();
     expect(html).toContain("answerCoverage.source {&quot;n&quot;:3}");
@@ -332,6 +473,19 @@ describe("domain coverage and exact drill-down (CG-03A)", () => {
     expect(html).not.toContain("data-evidence-focus");
     expect(html).not.toContain('aria-pressed="true"');
     for (const id of Object.values(ids)) expect(html).toContain(id);
+  });
+
+  it("keeps the same owner's entry controls mounted but disabled while a cached read fails", () => {
+    h.query = { isError: true };
+    const html = render();
+    expect(html).toMatch(/<details[^>]*hidden=""[^>]*>[\s\S]*?data-answer-entry="true"/);
+    expect(html).toMatch(/<select[^>]*data-answer-prompt="true"[^>]* disabled=""/);
+    expect(html).toMatch(/data-answer-entry="true"[\s\S]*?<fieldset[^>]* disabled=""/);
+    expect(html).toMatch(/data-answer-export="true"[^>]* disabled=""/);
+    expect(html).not.toContain("data-answer-correct");
+    expect(html).not.toContain("data-domain-coverage");
+    expect(html).not.toContain(ids.own);
+    expect(html).not.toContain(prompt.data.prompt);
   });
 
   it("read errors and loading never render coverage numbers", () => {

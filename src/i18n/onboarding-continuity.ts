@@ -58,7 +58,13 @@ const en = {
     "Catalogue price for your saved billing country ({country}): {price} per month.",
   "continuity.review.current": "{plan} is already your current plan. There is nothing to confirm.",
   "continuity.review.paidAlready":
-    "You already have a paid plan. Use the subscription section below to change it.",
+    "You already have a paid plan. You can change it in the subscription section.",
+  "continuity.review.unlistedCountry":
+    "Checkout requires a listed billing country. If yours is missing, contact support before choosing a paid plan.",
+  "continuity.review.marketReview":
+    "Your billing country needs review. Contact support before starting checkout.",
+  "continuity.review.saveFailed":
+    "We couldn’t save your billing profile. Save it again before continuing.",
   "continuity.review.needsCountry":
     "Save your billing country below first. The price and currency depend on it, and we do not guess it.",
   "continuity.review.unsavedCountry":
@@ -129,8 +135,13 @@ const pl: Copy = {
   "continuity.review.price":
     "Cena katalogowa dla zapisanego kraju rozliczeniowego ({country}): {price} miesięcznie.",
   "continuity.review.current": "{plan} to już Twój obecny plan. Nie ma czego potwierdzać.",
-  "continuity.review.paidAlready":
-    "Masz już płatny plan. Zmienisz go w sekcji subskrypcji poniżej.",
+  "continuity.review.paidAlready": "Masz już płatny plan. Zmienisz go w sekcji subskrypcji.",
+  "continuity.review.unlistedCountry":
+    "Aby zapłacić, wybierz swój kraj rozliczeniowy z listy. Jeśli go brakuje, skontaktuj się z pomocą przed wyborem płatnego planu.",
+  "continuity.review.marketReview":
+    "Twój kraj rozliczeniowy wymaga weryfikacji. Przed płatnością skontaktuj się z pomocą.",
+  "continuity.review.saveFailed":
+    "Nie udało się zapisać profilu rozliczeniowego. Zapisz go ponownie, aby kontynuować.",
   "continuity.review.needsCountry":
     "Najpierw zapisz poniżej kraj rozliczeniowy. Od niego zależą cena i waluta, a my go nie zgadujemy.",
   "continuity.review.unsavedCountry":
@@ -199,7 +210,13 @@ const sv: Copy = {
     "Katalogpris för ditt sparade faktureringsland ({country}): {price} per månad.",
   "continuity.review.current": "{plan} är redan din nuvarande plan. Det finns inget att bekräfta.",
   "continuity.review.paidAlready":
-    "Du har redan en betald plan. Ändra den i abonnemangsavsnittet nedan.",
+    "Du har redan en betald plan. Du kan ändra det under Abonnemang.",
+  "continuity.review.unlistedCountry":
+    "Välj ditt faktureringsland i listan för att betala. Om landet saknas, kontakta supporten innan du väljer ett betalabonnemang.",
+  "continuity.review.marketReview":
+    "Ditt faktureringsland behöver granskas. Kontakta supporten innan du betalar.",
+  "continuity.review.saveFailed":
+    "Det gick inte att spara din faktureringsprofil. Spara den igen för att fortsätta.",
   "continuity.review.needsCountry":
     "Spara först ditt faktureringsland nedan. Pris och valuta beror på det, och vi gissar det inte.",
   "continuity.review.unsavedCountry":
@@ -270,7 +287,13 @@ const da: Copy = {
     "Katalogpris for dit gemte faktureringsland ({country}): {price} om måneden.",
   "continuity.review.current": "{plan} er allerede din nuværende plan. Der er intet at bekræfte.",
   "continuity.review.paidAlready":
-    "Du har allerede en betalt plan. Skift den i abonnementsafsnittet nedenfor.",
+    "Du har allerede en betalt plan. Du kan ændre det under Abonnement.",
+  "continuity.review.unlistedCountry":
+    "Vælg dit faktureringsland på listen for at betale. Hvis landet mangler, skal du kontakte support, før du vælger et betalt abonnement.",
+  "continuity.review.marketReview":
+    "Dit faktureringsland skal gennemgås. Kontakt support, før du betaler.",
+  "continuity.review.saveFailed":
+    "Vi kunne ikke gemme din faktureringsprofil. Gem den igen for at fortsætte.",
   "continuity.review.needsCountry":
     "Gem først dit faktureringsland nedenfor. Pris og valuta afhænger af det, og vi gætter det ikke.",
   "continuity.review.unsavedCountry":

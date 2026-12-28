@@ -127,6 +127,7 @@ const rejectLater = (message, ms) =>
 /* -------------------------------------------------------------------------- */
 
 const initialState = () => ({
+  hydrated: true,
   projects: [{ id: "fixture-project", appLanguage: fixture.locale }],
   activeProjectId: "fixture-project",
   billingProfile: {
@@ -148,6 +149,7 @@ const initialState = () => ({
   userId: fixture.userId,
 });
 fixture.state = initialState();
+fixture.savedBillingProfile = fixture.state.billingProfile;
 
 export const getState = () => fixture.state;
 const setState = (fn) => {
@@ -171,12 +173,26 @@ export const useStore = (selector) => {
   return ref.current;
 };
 
+export const getConfirmedBillingCountry = (userId) =>
+  userId === fixture.state.userId &&
+  shallowEqual(fixture.state.billingProfile, fixture.savedBillingProfile)
+    ? fixture.savedBillingProfile?.billingCountry
+    : null;
+export const useConfirmedBillingCountry = (userId) =>
+  useSyncExternalStore(
+    subscribe,
+    () => getConfirmedBillingCountry(userId),
+    () => null,
+  );
+
 export const setBillingProfile = (profile) => {
   record("store.setBillingProfile", { billingCountry: profile.billingCountry });
   setState((s) => ({ ...s, billingProfile: profile }));
 };
 export const saveWorkspaceNow = async () => {
   record("store.saveWorkspaceNow", {});
+  fixture.savedBillingProfile = fixture.state.billingProfile;
+  notify();
 };
 /** The LEGACY entitlement mirror. It exists so the harness can show that the
  * screen does not depend on it; it never changes the commercial summary. */
@@ -719,6 +735,7 @@ export function reset(next = {}) {
   fixture.projectedPlanId = "growth";
   fixture.projectedSeats = 2;
   fixture.state = initialState();
+  fixture.savedBillingProfile = fixture.state.billingProfile;
   fixture.mountRevision++;
   notify();
 }

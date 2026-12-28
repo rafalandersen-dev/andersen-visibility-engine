@@ -2195,6 +2195,18 @@ describe("caller-scoped checkout creation", () => {
     expect(mocks.fetch).not.toHaveBeenCalled();
     expect(mocks.rpc).not.toHaveBeenCalled();
   });
+  it("holds the original offer if a second tab changes the country inside the same currency", async () => {
+    rpcTable({ stripe_commercial_billing_country: [{ country: "FR", needs_review: false }] });
+    expect(await create({ expectedCountry: "DE", expectedCurrency: "eur" })).toEqual({
+      ok: false,
+      reason: "checkout_context_changed",
+    });
+    expect(rpcArgs("stripe_claim_checkout_request")).toHaveLength(0);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(await create({ expectedCountry: "FR", expectedCurrency: "eur" })).toMatchObject({
+      ok: true,
+    });
+  });
   it("charges the saved billing country's currency, never another one", async () => {
     const sek = {
       STRIPE_PRICE_PRO_BASE_TEST: "price_tpro:prod_tpro:eur:month,price_tsek:prod_tpro:sek:month",

@@ -42,8 +42,9 @@ export function onboardingRedirectNeeded(input: {
   return input.projects.length === 0 || !isProjectSetupComplete(active);
 }
 
-/** The conversation home normally remains exempt. A validated pricing link has its
- * own destination after hydration. Never intercept an explicit project or conversation. */
+/** A public pricing selection lands at home, while signing back into a billing
+ * offer returns directly to Billing. Preserve the plan through required setup
+ * in both cases. Never intercept an explicit project or conversation. */
 export function signupDestination(input: {
   pathname: string;
   searchStr: string;
@@ -51,11 +52,17 @@ export function signupDestination(input: {
   projects: readonly Project[];
   activeProjectId: string | null | undefined;
 }) {
-  if (input.pathname !== "/app" && input.pathname !== "/app/") return null;
+  const home = input.pathname === "/app" || input.pathname === "/app/";
+  const billing = input.pathname === "/app/billing" || input.pathname === "/app/billing/";
+  if (!home && !billing) return null;
   const params = new URLSearchParams(input.searchStr);
   if (["owner", "project", "conversation"].some((k) => params.has(k))) return null;
-  const interest = parseSignupInterest({ plan: params.get("plan"), market: params.get("market") });
+  const single = (key: "plan" | "market") =>
+    params.getAll(key).length === 1 ? params.get(key) : undefined;
+  const interest = parseSignupInterest({ plan: single("plan"), market: single("market") });
   if (!interest) return null;
+  const paidPlan = interest.plan && interest.plan !== "freePreview" ? interest.plan : undefined;
+  if (billing && !paidPlan) return null;
   const active = input.projects.find((p) => p.id === input.activeProjectId) ?? input.projects[0];
   if (!input.isOwner && (!active || !isProjectSetupComplete(active))) {
     return {
@@ -63,7 +70,7 @@ export function signupDestination(input: {
       search: { plan: interest.plan, market: interest.region },
     } as const;
   }
-  return interest.plan && interest.plan !== "freePreview"
-    ? ({ to: "/app/billing", search: { plan: interest.plan } } as const)
-    : null;
+  // Billing already has its review link. Only home needs to navigate there,
+  // and display region must never override the saved billing country.
+  return home && paidPlan ? ({ to: "/app/billing", search: { plan: paidPlan } } as const) : null;
 }

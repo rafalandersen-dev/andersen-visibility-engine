@@ -14,6 +14,7 @@ const h = vi.hoisted(() => ({
   options: [] as { queryKey: unknown[]; queryFn: () => unknown }[],
 }));
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => "en",
   useT: () => (key: string, vars?: Record<string, unknown>) =>
     vars ? `${key} ${JSON.stringify(vars)}` : key,
 }));

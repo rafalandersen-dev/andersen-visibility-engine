@@ -835,6 +835,31 @@ export function useConfirmedOpportunities(): readonly Opportunity[] {
   );
 }
 
+/**
+ * A rejected save leaves the optimistic profile in memory across remounts.
+ * Return null until this account's entire profile matches its confirmed
+ * baseline. Undefined means the confirmed profile has no billing country.
+ */
+export function getConfirmedBillingCountry(userId: string | null): string | undefined | null {
+  if (
+    !userId ||
+    state.userId !== userId ||
+    !state.hydrated ||
+    !lastSavedDoc ||
+    !shallowEqual(state.billingProfile, lastSavedDoc.billingProfile)
+  )
+    return null;
+  return state.billingProfile?.billingCountry;
+}
+
+export function useConfirmedBillingCountry(userId: string | null) {
+  return useSyncExternalStore(
+    subscribeWorkspaceSaveStatus,
+    () => getConfirmedBillingCountry(userId),
+    () => null,
+  );
+}
+
 /** Reactive global workspace persistence status for the shell (SSR: not ready). */
 export function useWorkspaceSaveStatus(): WorkspaceSaveStatus {
   return useSyncExternalStore(

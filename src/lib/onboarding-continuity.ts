@@ -16,7 +16,8 @@ export function paidPlanInterest(plan: unknown): PaidPlanId | undefined {
 
 /** The handoff travels in this tab's own address, never in device storage. */
 export function billingHandoffPlan(search: string): PaidPlanId | undefined {
-  return paidPlanInterest(new URLSearchParams(search).get("plan"));
+  const plans = new URLSearchParams(search).getAll("plan");
+  return plans.length === 1 ? paidPlanInterest(plans[0]) : undefined;
 }
 
 export type CheckoutMode = "loading" | "unavailable" | "held" | "test" | "live";
@@ -38,33 +39,46 @@ export function checkoutMode(
   return status.liveCheckoutHeld === false ? "live" : "held";
 }
 
-export type HandoffReview =
-  | "loading"
-  | "unavailable"
-  | "held"
-  | "current"
-  | "paidAlready"
-  | "needsCountry"
-  | "unsavedCountry"
-  | "ready";
-
-/** Only "ready" may offer the continue control. Checkout charges the SAVED country. */
-export function billingHandoffReview(input: {
-  plan: PaidPlanId;
-  summary: { planId: PlanId | null; access: "free" | "paid" | "unknown" } | null;
-  summaryLoading: boolean;
-  mode: CheckoutMode;
+interface CheckoutCountry {
   savedCountry?: string;
   formCountry?: string;
-}): HandoffReview {
+  needsReview?: boolean;
+  saving?: boolean;
+  saveFailed?: boolean;
+}
+
+/** Mirror the checkout service's saved-country checks on both entry points.
+ * Previously saved two-letter codes retain their market. Never price from a
+ * display region or treat the OTHER selector option as a country code. */
+export function checkoutCountryStatus(input: CheckoutCountry) {
+  if (input.saving) return "loading";
+  if (input.saveFailed) return "saveFailed";
+  if (input.needsReview) return "marketReview";
+  if (input.formCountry && !/^[A-Z]{2}$/.test(input.formCountry.trim().toUpperCase()))
+    return "unlistedCountry";
+  if (!input.savedCountry) return "needsCountry";
+  if (input.formCountry !== input.savedCountry) return "unsavedCountry";
+  return "ready";
+}
+
+export type HandoffReview =
+  ReturnType<typeof checkoutCountryStatus> | "unavailable" | "held" | "current" | "paidAlready";
+
+/** Only "ready" may offer the continue control. Checkout charges the SAVED country. */
+export function billingHandoffReview(
+  input: CheckoutCountry & {
+    plan: PaidPlanId;
+    summary: { planId: PlanId | null; access: "free" | "paid" | "unknown" } | null;
+    summaryLoading: boolean;
+    mode: CheckoutMode;
+  },
+): HandoffReview {
   if (!input.summary) return input.summaryLoading ? "loading" : "unavailable";
   if (input.summary.planId === input.plan) return "current";
   if (input.summary.access === "paid") return "paidAlready";
   if (input.summary.access !== "free") return "unavailable";
   if (input.mode !== "test" && input.mode !== "live") return input.mode;
-  if (!input.savedCountry) return "needsCountry";
-  if (input.formCountry !== input.savedCountry) return "unsavedCountry";
-  return "ready";
+  return checkoutCountryStatus(input);
 }
 
 export type FirstStep =

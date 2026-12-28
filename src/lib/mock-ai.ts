@@ -775,12 +775,19 @@ function opportunityFromFinding(finding: AuditFinding, project: Project): Opport
   });
 }
 
-export async function runSiteAudit(projectId: string, websiteUrl?: string) {
+export async function runSiteAudit(projectId: string, websiteUrl?: string, retryIntent = false) {
   return runOwnedProducer(`audit:${projectId}`, "unretained", async (session) => {
     const { project, services } = requireProject(projectId);
     const url = (websiteUrl ?? project.websiteUrl ?? "").trim();
 
-    const res = await generateAuditFn({ data: { project, services, websiteUrl: url } });
+    const res = await generateAuditFn({
+      data: {
+        project,
+        services,
+        websiteUrl: url,
+        ...(retryIntent === true ? { retryIntent: true } : {}),
+      },
+    });
     if (!res || !Array.isArray(res.findings) || res.findings.length === 0) {
       throw new Error("AI returned no audit findings. Please try again.");
     }

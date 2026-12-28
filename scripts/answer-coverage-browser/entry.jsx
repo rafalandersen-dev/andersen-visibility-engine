@@ -4,6 +4,7 @@
 // are synthetic (auth.js, store.js, functions.js); the network guard in index.html refuses every request.
 //
 //   index.html?locale=en|pl|sv|da&variant=ready|empty|error[&check=1]
+//   index.html?draft=1[&locale=en|pl|sv|da] for the independent prompt-switch check
 //
 // Without check=1 the page stays interactive for manual review. With check=1 a scripted check clicks the
 // real controls, asserts hard-coded expected counts and answer ids, and writes a JSON report to #results and
@@ -15,20 +16,23 @@ import { AnswerEvidencePanel } from "@/components/AnswerEvidencePanel";
 import { analyzeAnswer } from "@/lib/answer-evidence";
 import { translate } from "@/i18n";
 import { fixture } from "./fixture.js";
+import { draftDataset, checkDraft } from "./draft.js";
 
 const params = new URLSearchParams(location.search);
+const draft = params.get("draft") === "1";
 const locale = ["en", "pl", "sv", "da"].includes(params.get("locale"))
   ? params.get("locale")
   : "en";
-const variant = ["ready", "empty", "error"].includes(params.get("variant"))
-  ? params.get("variant")
-  : "ready";
+const variant =
+  !draft && ["ready", "empty", "error"].includes(params.get("variant"))
+    ? params.get("variant")
+    : "ready";
 const check = params.get("check") === "1";
 fixture.locale = locale;
 fixture.variant = variant;
 document.documentElement.lang = locale;
 try {
-  localStorage.removeItem("milo.uiLocale");
+  if (!draft) localStorage.removeItem("milo.uiLocale");
 } catch {
   // Storage may be unavailable; the synthetic project language then decides.
 }
@@ -157,6 +161,7 @@ fixture.datasets.p =
           row(ID.d1, { surface: SURFACE_D, citations: [cite(OWN)], citationsComplete: false }),
         ],
       };
+if (draft) fixture.datasets.p = draftDataset(prompt, row, ID);
 fixture.datasets.q = {
   prompts: [{ ...prompt, id: "abcdef00-0000-4000-8000-0000000000c2" }],
   answers: [
@@ -211,12 +216,12 @@ createRoot(document.getElementById("root")).render(
     <App />
   </QueryClientProvider>,
 );
-if (check) void runCheck();
+if (check || draft) void runCheck();
 
 // ---- scripted check -----------------------------------------------------------------------------------
 async function runCheck() {
   const report = {
-    fixture: "answer-coverage",
+    fixture: draft ? "answer-draft" : "answer-coverage",
     locale,
     variant,
     viewport: { width: innerWidth, height: innerHeight },
@@ -229,6 +234,10 @@ async function runCheck() {
     report.invoked = fixture.invoked;
     window.__coverageFixtureReport = report;
     out.textContent = JSON.stringify(report, null, 2);
+    if (draft && report.completed) {
+      out.prepend(report.passed ? "PASS\n" : "FAIL\n");
+      out.scrollIntoView({ block: "start" });
+    }
   };
   const tick = () => new Promise((r) => setTimeout(r, 30));
   async function waitFor(fn, what, ms = 5000) {
@@ -300,7 +309,9 @@ async function runCheck() {
   const A = () => group(SURFACE_A, "synthetic-model-1")[0];
   const ALL = Object.values(ID).filter((id) => id !== ID.q1);
 
-  if (variant === "error") {
+  if (draft) {
+    await checkDraft({ panel, step, waitFor, assert, eq, tick }, fixture.datasets.p);
+  } else if (variant === "error") {
     await step("a failed read shows an error and no coverage", async () => {
       await waitFor(() => panel()?.querySelector('[role="alert"]'), "read error");
       assert(!panel().querySelector("[data-domain-coverage]"), "no coverage after a failed read");

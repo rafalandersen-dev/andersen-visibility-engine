@@ -51,6 +51,7 @@ import {
 const OWNER = "00000000-0000-4000-8000-000000000001";
 const OTHER = "00000000-0000-4000-8000-000000000002";
 const REQUEST = "00000000-0000-4000-8000-0000000000aa";
+const shown = { expectedUserId: OWNER, expectedCountry: "SE", expectedMode: "test" } as const;
 const call = (fn: unknown, userId: string, data?: unknown) =>
   (fn as (args: unknown) => Promise<Record<string, unknown>>)({ context: { userId }, data });
 
@@ -109,14 +110,19 @@ describe("authentication and the activation hold", () => {
       sandboxAvailable: false,
       checkoutAvailable: true,
     });
-    await call(createStripeLifecycleCheckoutFn, OTHER, request);
+    await call(createStripeLifecycleCheckoutFn, OTHER, {
+      ...request,
+      ...shown,
+      expectedUserId: OTHER,
+      expectedMode: "live",
+    });
     expect(mocks.checkout).toHaveBeenLastCalledWith(
       expect.objectContaining({ userId: OTHER, mode: "live" }),
     );
     await call(createStripeLifecyclePortalFn, OTHER, { requestId: REQUEST });
     expect(mocks.portal).toHaveBeenLastCalledWith(expect.objectContaining({ mode: "live" }));
     // The tester keeps paying with test details.
-    await call(createStripeLifecycleCheckoutFn, OWNER, request);
+    await call(createStripeLifecycleCheckoutFn, OWNER, { ...request, ...shown });
     expect(mocks.checkout).toHaveBeenLastCalledWith(
       expect.objectContaining({ userId: OWNER, mode: "test" }),
     );
@@ -126,6 +132,7 @@ describe("authentication and the activation hold", () => {
     mocks.config.mockReturnValue(configFor([]));
     expect(
       await call(createStripeLifecycleCheckoutFn, OWNER, {
+        ...shown,
         requestId: REQUEST,
         planId: "pro",
         currency: "sek",
@@ -138,6 +145,7 @@ describe("authentication and the activation hold", () => {
     mocks.config.mockReturnValue(configFor([OTHER]));
     expect(
       await call(createStripeLifecycleCheckoutFn, OWNER, {
+        ...shown,
         requestId: REQUEST,
         planId: "pro",
         currency: "sek",
@@ -150,6 +158,7 @@ describe("authentication and the activation hold", () => {
     mocks.config.mockReturnValue(configFor([OWNER], false));
     expect(
       await call(createStripeLifecycleCheckoutFn, OWNER, {
+        ...shown,
         requestId: REQUEST,
         planId: "pro",
         currency: "sek",
@@ -174,9 +183,47 @@ describe("authentication and the activation hold", () => {
 });
 
 describe("caller scoping", () => {
+  it.each([
+    [OWNER, "test", OTHER],
+    [OWNER, "live", OWNER],
+    [OTHER, "test", OTHER],
+  ] as const)(
+    "requires the displayed account %s and mode %s to match the caller %s",
+    async (expectedUserId, expectedMode, authenticated) => {
+      mocks.config.mockReturnValue(configFor([OWNER], true, true));
+      const data = {
+        ...shown,
+        expectedUserId,
+        expectedMode,
+        requestId: REQUEST,
+        planId: "starter",
+        currency: "sek",
+      };
+      expect(await call(createStripeLifecycleCheckoutFn, authenticated, data)).toEqual({
+        ok: false,
+        reason: "checkout_context_changed",
+      });
+      expect(mocks.checkout).not.toHaveBeenCalled();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+  it.each([
+    { expectedCountry: "OTHER" },
+    { expectedCountry: undefined },
+    { expectedUserId: undefined },
+    { expectedMode: undefined },
+    { expectedMode: "sandbox" },
+    { expectedCountry: "US " },
+    { expectedUserId: "owner" },
+  ])("refuses an incomplete or invalid display check %o", (override) => {
+    const data = { ...shown, requestId: REQUEST, planId: "starter", currency: "sek", ...override };
+    expect(() => call(createStripeLifecycleCheckoutFn, OWNER, data)).toThrow();
+    expect(mocks.checkout).not.toHaveBeenCalled();
+  });
   it("uses the authenticated identity and a server-chosen test mode", async () => {
     expect(
       await call(createStripeLifecycleCheckoutFn, OWNER, {
+        ...shown,
         requestId: REQUEST,
         planId: "pro",
         seatQuantity: 2,
@@ -193,12 +240,14 @@ describe("caller scoping", () => {
       planId: "pro",
       seatQuantity: 2,
       expectedCurrency: "sek",
+      expectedCountry: "SE",
       mode: "test",
     });
     // The session id is not returned to the client; only the URL it must open.
     expect(
       Object.keys(
         await call(createStripeLifecycleCheckoutFn, OWNER, {
+          ...shown,
           requestId: REQUEST,
           planId: "pro",
           currency: "sek",
@@ -211,6 +260,7 @@ describe("caller scoping", () => {
     mocks.checkout.mockResolvedValue({ ok: false, reason: "subscription_exists" });
     expect(
       await call(createStripeLifecycleCheckoutFn, OWNER, {
+        ...shown,
         requestId: REQUEST,
         planId: "pro",
         currency: "sek",
@@ -267,7 +317,7 @@ describe("caller scoping", () => {
     ["a missing currency", { requestId: REQUEST, planId: "pro" }],
     ["a malformed currency", { requestId: REQUEST, planId: "pro", currency: "SEK " }],
   ])("rejects %s before any server work", async (_label, data) => {
-    expect(() => call(createStripeLifecycleCheckoutFn, OWNER, data)).toThrow();
+    expect(() => call(createStripeLifecycleCheckoutFn, OWNER, { ...shown, ...data })).toThrow();
     expect(mocks.checkout).not.toHaveBeenCalled();
     expect(mocks.fetch).not.toHaveBeenCalled();
   });
@@ -281,7 +331,12 @@ describe("caller scoping", () => {
 
   it("keeps the checkout validator strict about its whole shape", () => {
     expect(
-      stripeCheckoutInput.safeParse({ requestId: REQUEST, planId: "pro", currency: "sek" }).success,
+      stripeCheckoutInput.safeParse({
+        ...shown,
+        requestId: REQUEST,
+        planId: "pro",
+        currency: "sek",
+      }).success,
     ).toBe(true);
     expect(stripeCheckoutInput.safeParse({}).success).toBe(false);
   });

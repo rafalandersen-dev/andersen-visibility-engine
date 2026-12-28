@@ -100,7 +100,9 @@ import {
   setState,
   getWorkspaceSaveStatus,
 } from "@/lib/store";
+import { generateAuditFn } from "@/lib/ai.functions";
 import {
+  runSiteAudit,
   generateMetadata,
   generateSeoOpportunities,
   evaluateContentQuality,
@@ -204,6 +206,28 @@ beforeEach(async () => {
   await hydrateForUser("user1");
 });
 afterEach(() => vi.unstubAllGlobals());
+
+describe("website audit retry transport", () => {
+  it("keeps the original and next ordinary request unmarked and shares the duplicate guard", async () => {
+    const url = "https://site.example/";
+    vi.mocked(generateAuditFn).mockClear();
+    for (const retry of [undefined, true, false]) {
+      const pending = runSiteAudit("p1", url, retry);
+      await flush();
+      const request = vi.mocked(generateAuditFn).mock.calls.at(-1)?.[0]?.data;
+      expect(request).toEqual({
+        project: expect.objectContaining({ id: "p1" }),
+        services: [],
+        websiteUrl: url,
+        ...(retry ? { retryIntent: true } : {}),
+      });
+      await expect(runSiteAudit("p1", url, !retry)).rejects.toThrow("Already generating");
+      h.reject("generateAuditFn", new Error("test failure"));
+      await expect(pending).rejects.toThrow("test failure");
+    }
+    expect(generateAuditFn).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe("AW cases with the correct outcome", () => {
   it("(a) settles after the ordinary sign-out cleanup: typed stale outcome, nothing written, nothing saved", async () => {
