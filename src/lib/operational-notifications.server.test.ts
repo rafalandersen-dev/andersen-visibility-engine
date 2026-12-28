@@ -5,7 +5,14 @@ import {
   runOperationalNotificationSweep,
   notificationRowSchema,
 } from "./operational-notifications.server";
-const mocks = vi.hoisted(() => ({ workspace: vi.fn(), rpc: vi.fn(), query: vi.fn(), eq: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  workspace: vi.fn(),
+  rpc: vi.fn(),
+  query: vi.fn(),
+  eq: vi.fn(),
+  signal: vi.fn(),
+  retry: vi.fn(),
+}));
 vi.mock("./workspace.server", () => ({ readWorkspaceRow: mocks.workspace }));
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: {
@@ -19,6 +26,14 @@ vi.mock("@/integrations/supabase/client.server", () => ({
         }),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockReturnThis(),
+        abortSignal(signal: AbortSignal) {
+          mocks.signal(table, signal);
+          return q;
+        },
+        retry(enabled: boolean) {
+          mocks.retry(table, enabled);
+          return q;
+        },
         then(resolve: (v: unknown) => unknown, reject: (e: unknown) => unknown) {
           return mocks.query(table).then(resolve, reject);
         },
@@ -140,39 +155,135 @@ describe("server notification snapshot boundary", () => {
       notificationRowSchema.safeParse({ ...row, detail: { ...detail, total: 2 } }).success,
     ).toBe(false);
   });
-  it("keeps other operational events available when the allowance source fails", async () => {
-    mocks.workspace.mockResolvedValue({
-      rev: 7,
-      data: {
-        projects: [
-          {
-            id: "p",
-            name: "Project",
-            businessName: "Business",
-            autoScheduler: { enabled: true, weekdays: [2], publishTime: "09:00", timeZone: "UTC" },
-          },
-        ],
-        content: [],
-        opportunities: [],
-      },
-    });
-    mocks.query.mockImplementation(async (table) =>
-      table === "ai_usage" ? { data: null, error: {} } : { data: [], error: null, count: 0 },
-    );
-    expect(await refreshOperationalNotifications("owner", new Date("2026-09-07T10:00:00Z"))).toBe(
-      true,
-    );
-    const events = mocks.rpc.mock.calls.find(
-      (call) => call[0] === "sync_operational_notifications",
-    )![1].p_events;
-    expect(events.map((event: { kind: string }) => event.kind)).toContain("cadence_gap");
-    expect(events.map((event: { kind: string }) => event.kind)).toContain(
-      "generation_capacity_unavailable",
-    );
-    expect(events.map((event: { kind: string }) => event.kind)).not.toContain(
-      "generation_capacity_low",
-    );
-  });
+  it.each(["error", "verified"])(
+    "keeps other operational events available with an allowance result of %s",
+    async (result) => {
+      mocks.workspace.mockResolvedValue({
+        rev: 7,
+        data: {
+          projects: [
+            {
+              id: "p",
+              name: "Project",
+              businessName: "Business",
+              autoScheduler: {
+                enabled: true,
+                weekdays: [2],
+                publishTime: "09:00",
+                timeZone: "UTC",
+              },
+            },
+          ],
+          content: [],
+          opportunities: [],
+        },
+      });
+      mocks.query.mockImplementation(async (table) =>
+        table === "ai_usage"
+          ? result === "error"
+            ? { data: null, error: {} }
+            : { data: [{ used: 1000 }], error: null }
+          : { data: [], error: null, count: 0 },
+      );
+      expect(await refreshOperationalNotifications("owner", new Date("2026-09-07T10:00:00Z"))).toBe(
+        true,
+      );
+      const events = mocks.rpc.mock.calls.find(
+        (call) => call[0] === "sync_operational_notifications",
+      )![1].p_events;
+      expect(events.map((event: { kind: string }) => event.kind).sort()).toEqual([
+        "cadence_gap",
+        result === "error" ? "generation_capacity_unavailable" : "generation_capacity_low",
+      ]);
+    },
+  );
+  it.each(["entitlements", "user_roles", "ai_usage"])(
+    "keeps publication alerts and queues one digest when %s stalls past month end",
+    async (stalled) => {
+      vi.useFakeTimers();
+      const start = new Date("2026-09-30T23:59:55.000Z");
+      vi.setSystemTime(start);
+      const owner = "00000000-0000-4000-8000-000000000001";
+      vi.stubEnv("OPERATIONAL_EMAIL_ENABLED", "true");
+      vi.stubEnv("OPERATIONAL_EMAIL_ALLOWED_USER_IDS", owner);
+      mocks.workspace.mockResolvedValue({
+        rev: 7,
+        data: {
+          projects: [
+            {
+              id: "p",
+              name: "Project",
+              businessName: "Business",
+              autoScheduler: {
+                enabled: true,
+                weekdays: [2],
+                publishTime: "09:00",
+                timeZone: "UTC",
+              },
+            },
+          ],
+          content: [
+            {
+              id: "a",
+              title: "Article",
+              projectId: "p",
+              status: "Approved",
+              updatedAt: "2026-09-01T10:00:00Z",
+            },
+          ],
+        },
+      });
+      const failed = {
+        id: "00000000-0000-4000-8000-000000000002",
+        project_id: "p",
+        asset_id: "a",
+        publish_at: "2026-09-04T09:00:00Z",
+        status: "failed",
+        attempts: 3,
+        created_at: "2026-09-01T09:00:00Z",
+      };
+      const empty = { data: [], error: null, count: 0 };
+      let finish!: (value: typeof empty) => void;
+      const late = new Promise<typeof empty>((resolve) => {
+        finish = resolve;
+      });
+      mocks.query.mockImplementation(async (table) => {
+        if (table === stalled) return late;
+        if (table === "scheduled_publishes") return { data: [failed], error: null, count: 1 };
+        return empty;
+      });
+      const syncs = () =>
+        mocks.rpc.mock.calls.filter(([name]) => name === "sync_operational_notifications");
+      const queues = () =>
+        mocks.rpc.mock.calls.filter(([name]) => name === "queue_operational_email_digest");
+      const refresh = refreshOperationalNotifications(owner, start);
+      await vi.waitFor(() => expect(mocks.query).toHaveBeenCalledWith(stalled));
+      expect(syncs()).toHaveLength(0);
+      expect(queues()).toHaveLength(0);
+      expect(mocks.signal).toHaveBeenCalledTimes(3);
+      expect(mocks.retry).toHaveBeenCalledWith(stalled, false);
+      await vi.advanceTimersByTimeAsync(10000);
+      expect(await refresh).toBe(true);
+      expect(mocks.signal.mock.calls.every(([, signal]) => signal.aborted)).toBe(true);
+      expect(syncs()).toHaveLength(1);
+      const events = syncs()[0][1].p_events;
+      expect(events.map((event: { kind: string }) => event.kind).sort()).toEqual([
+        "cadence_gap",
+        "generation_capacity_unavailable",
+        "publication_failed",
+      ]);
+      const warning = events.find(
+        (event: { kind: string }) => event.kind === "generation_capacity_unavailable",
+      );
+      expect(warning.detail).toMatchObject({ usagePeriod: "2026-09", plannedPeriod: "2026-10" });
+      expect(warning.detail).not.toHaveProperty("remaining");
+      expect(queues()).toEqual([["queue_operational_email_digest", { p_user: owner }]]);
+      finish(empty);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(syncs()).toHaveLength(1);
+      expect(queues()).toHaveLength(1);
+    },
+  );
   it.each(["weekly", "paused"])(
     "excludes %s projects from monthly capacity alerts",
     async (engine) => {

@@ -135,6 +135,12 @@ export const bgEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "От {source}",
   "editorScreen.empty":
     "Отворете Плана и създайте свързана чернова от възможност. Черновата ще се появи тук.",
+  "editorScreen.cancelBeforeDelete":
+    "Отменете планираната публикация, преди да изтриете статията. Ако публикуването е започнало, изчакайте резултата.",
+  "editorScreen.deleteUnconfirmed":
+    "Изтриването не е потвърдено. Обновете страницата и проверете статията, преди да опитате отново.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo не успя да потвърди часа за публикуване. Проверете графика, преди да опитате отново.",
   "editorScreen.deleted": "Елементът на съдържанието е изтрит",
   "editorScreen.deleteDescription":
     "Това премахва окончателно тази чернова от редактора. Свързаната възможност остава. Проверете Плана за насрочено публикуване.",

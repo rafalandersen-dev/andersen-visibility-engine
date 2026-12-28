@@ -390,10 +390,14 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
             completed.publishAt,
           ),
         );
-        const { writeScheduleMirror } = await import("./publish.server");
-        await bounded(writeScheduleMirror(scope.ownerId, asset.id, completed.publishAt)).catch(
-          () => undefined,
-        );
+        const { mirrorAutomaticBooking } = await import("./schedule-booking.server");
+        await bounded(
+          mirrorAutomaticBooking(
+            scope.ownerId,
+            { projectId: scope.projectId, assetId: asset.id },
+            completed.publishAt,
+          ),
+        ).catch(() => undefined);
         action = "queued";
         return await report();
       } catch (error) {

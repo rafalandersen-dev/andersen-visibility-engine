@@ -120,9 +120,23 @@ describe("operational digest delivery boundary", () => {
       p_outcome: "unknown",
     });
   });
-  it("does not mislabel a provider success:false as accepted", async () => {
-    send.mockResolvedValueOnce({ success: false });
+  it.each([
+    { success: false },
+    { success: "false" },
+    { success: "true" },
+    { success: 1 },
+    { success: {} },
+    {},
+    null,
+  ])("records an unconfirmed response as unknown without retrying (case %#)", async (response) => {
+    send.mockResolvedValueOnce(response as { success: boolean });
     expect(await deliverOneOperationalDigest(deps)).toBe("unknown");
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(rpc).toHaveBeenLastCalledWith("finish_operational_email_delivery", {
+      p_id: id,
+      p_lease: lease,
+      p_outcome: "unknown",
+    });
   });
   it("does not resend when accepted-result reconciliation fails", async () => {
     rpc.mockImplementation(async (name: string) => ({

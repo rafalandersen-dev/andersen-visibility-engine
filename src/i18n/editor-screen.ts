@@ -138,6 +138,12 @@ export const editorScreenCopy: Record<OnboardingLanguage, Readonly<Record<string
     "editorScreen.create.source": "From {source}",
     "editorScreen.empty":
       "Open Plan and create a linked draft from an opportunity. The draft will appear here.",
+    "editorScreen.cancelBeforeDelete":
+      "Cancel the scheduled publication before deleting this article. If publishing has started, wait for the outcome.",
+    "editorScreen.deleteUnconfirmed":
+      "Deletion could not be confirmed. Refresh and check the article before trying again.",
+    "editorScreen.scheduleUnconfirmed":
+      "Milo could not confirm the booking. Check the schedule before trying again.",
     "editorScreen.deleted": "Content asset deleted",
     "editorScreen.deleteDescription":
       "This permanently removes this draft from the editor. Its linked opportunity stays. Check Plan for any scheduled publication.",
@@ -307,6 +313,12 @@ export const editorScreenCopy: Record<OnboardingLanguage, Readonly<Record<string
     "editorScreen.create.source": "Źródło: {source}",
     "editorScreen.empty":
       "Otwórz Plan i utwórz powiązany szkic na podstawie możliwości SEO. Szkic pojawi się tutaj.",
+    "editorScreen.cancelBeforeDelete":
+      "Zanim usuniesz artykuł, anuluj zaplanowaną publikację. Jeśli publikacja już trwa, poczekaj na jej wynik.",
+    "editorScreen.deleteUnconfirmed":
+      "Nie udało się potwierdzić usunięcia. Odśwież widok i sprawdź artykuł przed kolejną próbą.",
+    "editorScreen.scheduleUnconfirmed":
+      "Nie udało się potwierdzić terminu publikacji. Sprawdź harmonogram przed kolejną próbą.",
     "editorScreen.deleted": "Materiał usunięty",
     "editorScreen.deleteDescription":
       "Trwale usuwa ten szkic z edytora. Powiązana możliwość SEO pozostaje. Sprawdź w Planie zaplanowane publikacje.",
@@ -475,6 +487,12 @@ export const editorScreenCopy: Record<OnboardingLanguage, Readonly<Record<string
     "editorScreen.create.source": "Från {source}",
     "editorScreen.empty":
       "Öppna Plan och skapa ett länkat utkast från en möjlighet. Utkastet visas här.",
+    "editorScreen.cancelBeforeDelete":
+      "Avbryt den schemalagda publiceringen innan du tar bort artikeln. Om publiceringen redan har börjat, vänta tills den är klar.",
+    "editorScreen.deleteUnconfirmed":
+      "Det gick inte att bekräfta borttagningen. Uppdatera sidan och kontrollera artikeln innan du försöker igen.",
+    "editorScreen.scheduleUnconfirmed":
+      "Det gick inte att bekräfta tiden för publicering. Kontrollera schemat innan du försöker igen.",
     "editorScreen.deleted": "Innehållsmaterialet har tagits bort",
     "editorScreen.deleteDescription":
       "Detta tar permanent bort utkastet från redigeraren. Den länkade möjligheten finns kvar. Kontrollera Plan för eventuell schemalagd publicering.",
@@ -643,6 +661,12 @@ export const editorScreenCopy: Record<OnboardingLanguage, Readonly<Record<string
     "editorScreen.create.source": "Fra {source}",
     "editorScreen.empty":
       "Åbn Plan, og opret et tilknyttet udkast ud fra en mulighed. Udkastet vises her.",
+    "editorScreen.cancelBeforeDelete":
+      "Annuller den planlagte udgivelse, før du sletter artiklen. Hvis udgivelsen er i gang, skal du vente, til den er færdig.",
+    "editorScreen.deleteUnconfirmed":
+      "Sletningen kunne ikke bekræftes. Opdater siden, og tjek artiklen, før du prøver igen.",
+    "editorScreen.scheduleUnconfirmed":
+      "Udgivelsestidspunktet kunne ikke bekræftes. Tjek tidsplanen, før du prøver igen.",
     "editorScreen.deleted": "Indholdsmaterialet er slettet",
     "editorScreen.deleteDescription":
       "Dette sletter udkastet permanent fra editoren. Den tilknyttede mulighed bevares. Se Plan for eventuelle planlagte publiceringer.",

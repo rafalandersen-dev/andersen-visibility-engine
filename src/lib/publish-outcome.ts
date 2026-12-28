@@ -5,6 +5,7 @@
  * the decision logic — which asset, which project, what the blob looks like
  * afterwards — is unit-testable without a database or a request context.
  */
+import { instantKey } from "./schedule-instant";
 import type { ContentAsset, Project, WordPressPublishResult, ShopifyPublishResult } from "./types";
 import type { WorkspaceData } from "./workspace.server";
 
@@ -156,9 +157,26 @@ export function findAssetAndProject(
 export const CLEARED_SCHEDULE_FIELDS: Partial<ContentAsset> = {
   sourceHeldPublishAt: undefined,
   scheduledPublishAt: undefined,
+  scheduledPublishQueueId: undefined,
   scheduledPublishStatus: undefined,
   scheduledPublishedUpdate: undefined,
 };
+
+/** Legacy and automatic mirrors can have only the time. Each recorded ID
+ * must independently match, even when a replacement reused the instant. */
+export function matchesScheduledBooking(
+  asset: ContentAsset,
+  booking: { queueId: string; publishAt: string },
+): boolean {
+  return (
+    asset.scheduledPublishStatus === "pending" &&
+    instantKey(booking.publishAt) !== null &&
+    instantKey(asset.scheduledPublishAt ?? "") === instantKey(booking.publishAt) &&
+    (asset.scheduledPublishQueueId === undefined ||
+      asset.scheduledPublishQueueId === booking.queueId) &&
+    (!asset.scheduledPublishedUpdate || asset.scheduledPublishedUpdate.queueId === booking.queueId)
+  );
+}
 
 /**
  * Patch one asset inside the blob, immutably. Touches nothing else.
@@ -235,6 +253,7 @@ export function scheduledPublishFailurePatch(
     scheduledPublishStatus: "failed",
     scheduledPublishError: message,
     scheduledPublishAt: undefined,
+    scheduledPublishQueueId: undefined,
     scheduledPublishedUpdate: undefined,
     ...(preserveSourceSchedule
       ? { sourceHeldPublishAt: asset.scheduledPublishAt ?? asset.sourceHeldPublishAt }

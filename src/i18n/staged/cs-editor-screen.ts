@@ -133,6 +133,12 @@ export const csEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Ze zdroje {source}",
   "editorScreen.empty":
     "Otevřete Plán a vytvořte propojený návrh z příležitosti. Návrh se zobrazí zde.",
+  "editorScreen.cancelBeforeDelete":
+    "Před smazáním článku zrušte naplánované zveřejnění. Pokud už zveřejňování začalo, počkejte na výsledek.",
+  "editorScreen.deleteUnconfirmed":
+    "Smazání se nepodařilo potvrdit. Než to zkusíte znovu, obnovte stránku a zkontrolujte článek.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo nemohlo potvrdit termín zveřejnění. Než to zkusíte znovu, zkontrolujte plán.",
   "editorScreen.deleted": "Obsahová položka smazána",
   "editorScreen.deleteDescription":
     "Tímto trvale odstraníte návrh z editoru. Propojená příležitost zůstane. Případné naplánované zveřejnění zkontrolujte v Plánu.",

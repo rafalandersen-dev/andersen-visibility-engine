@@ -109,7 +109,7 @@ export async function deliverOneTeamDigest(
       ...recipient,
       ...renderOperationalDigest(body, "collaborators"),
     });
-    if (!result.success) throw new Error("transport_unconfirmed");
+    if (result?.success !== true) throw new Error("transport_unconfirmed");
   } catch {
     await finish("unknown");
     return "unknown";

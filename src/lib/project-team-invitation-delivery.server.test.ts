@@ -106,6 +106,25 @@ describe("saved invitation delivery", () => {
     const allowed = { ...deps(), ownerAllowed: teamInvitationEmailAllowedForOwner };
     expect(await deliverOneTeamInvitation(allowed)).toBe("accepted");
   });
+  it.each([
+    { success: false },
+    { success: "false" },
+    { success: "true" },
+    { success: 1 },
+    { success: {} },
+    {},
+    null,
+  ])("records an unconfirmed response as unknown without retrying (case %#)", async (response) => {
+    const d = deps();
+    d.send.mockResolvedValueOnce(response as { success: boolean });
+    expect(await deliverOneTeamInvitation(d)).toBe("unknown");
+    expect(d.send).toHaveBeenCalledTimes(1);
+    expect(d.rpc).toHaveBeenLastCalledWith("finish_project_team_invitation_delivery", {
+      p_id: id,
+      p_lease: id,
+      p_outcome: "unknown",
+    });
+  });
   it("does not retry an uncertain transport", async () => {
     const d = deps();
     d.send.mockRejectedValue(new Error("timeout"));

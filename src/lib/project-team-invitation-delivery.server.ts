@@ -139,7 +139,7 @@ export async function deliverOneTeamInvitation(deps: Dependencies) {
       ...target,
       ...renderTeamInvitation(c.role, c.locale),
     });
-    if (!sent.success) throw new Error("transport_unconfirmed");
+    if (sent?.success !== true) throw new Error("transport_unconfirmed");
   } catch {
     await finish("unknown");
     return "unknown";

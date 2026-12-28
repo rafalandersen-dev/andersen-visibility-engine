@@ -136,6 +136,12 @@ export const hrEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Izvor: {source}",
   "editorScreen.empty":
     "Otvorite Plan i izradite povezani nacrt iz prilike. Nacrt će se pojaviti ovdje.",
+  "editorScreen.cancelBeforeDelete":
+    "Otkažite zakazanu objavu prije brisanja članka. Ako je objavljivanje već počelo, pričekajte ishod.",
+  "editorScreen.deleteUnconfirmed":
+    "Brisanje nije potvrđeno. Osvježite stranicu i provjerite članak prije ponovnog pokušaja.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo nije uspio potvrditi termin objave. Provjerite raspored prije ponovnog pokušaja.",
   "editorScreen.deleted": "Stavka sadržaja izbrisana",
   "editorScreen.deleteDescription":
     "Ovim se nacrt trajno uklanja iz uređivača. Povezana prilika ostaje. Provjerite u Planu postoji li zakazana objava.",

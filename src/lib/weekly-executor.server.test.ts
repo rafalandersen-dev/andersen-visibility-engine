@@ -36,7 +36,7 @@ vi.mock("./weekly-test-window.server", async (importOriginal) => ({
   readWeeklyTestWindow: h.testWindow,
 }));
 vi.mock("./ai-usage.server", () => ({ assertImageGenerationAllowed: h.imageAllowed }));
-vi.mock("./publish.server", () => ({ writeScheduleMirror: h.mirror }));
+vi.mock("./schedule-booking.server", () => ({ mirrorAutomaticBooking: h.mirror }));
 vi.mock("./workspace.server", () => ({ readWorkspaceRow: h.read, updateWorkspaceRow: h.update }));
 vi.mock("./weekly-preparation.server", () => ({
   readWeeklyPreparation: h.readiness,
@@ -296,7 +296,11 @@ describe("weekly executor integrated orchestration without live providers", () =
       });
       if (mirrorFails) h.mirror.mockRejectedValueOnce(new Error("workspace_unavailable"));
       expect(await runWeeklyProject(scope, now)).toMatchObject({ action: "queued" });
-      expect(h.mirror).toHaveBeenCalledWith(scope.ownerId, asset.id, asset.autoSchedulerPlannedAt);
+      expect(h.mirror).toHaveBeenCalledWith(
+        scope.ownerId,
+        { projectId: scope.projectId, assetId: asset.id },
+        asset.autoSchedulerPlannedAt,
+      );
       expect(h.arm.mock.invocationCallOrder[0]).toBeLessThan(h.mirror.mock.invocationCallOrder[0]);
       expect(queue).toHaveLength(1);
       expect(h.generate).toHaveBeenCalledTimes(1);

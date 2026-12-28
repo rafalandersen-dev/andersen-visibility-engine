@@ -656,24 +656,18 @@ async function runForProject(
         continue;
       }
       report.armed++;
-      await mutateWorkspace(userId, (data) => {
-        const wsContent = Array.isArray(data.content) ? (data.content as ContentAsset[]) : [];
-        return {
-          data: {
-            ...data,
-            content: wsContent.map((a) =>
-              a.id === p.asset.id
-                ? {
-                    ...a,
-                    scheduledPublishAt: p.slot.publishAt,
-                    scheduledPublishStatus: "pending" as const,
-                  }
-                : a,
-            ),
-          },
-          result: null,
-        };
-      }).catch(() => undefined); // mirror is UI-only; the queue row is the truth
+      try {
+        const { mirrorAutomaticBooking } = await import("./schedule-booking.server");
+        await mirrorAutomaticBooking(
+          userId,
+          { projectId: liveProject.id, assetId: p.asset.id },
+          p.slot.publishAt,
+        );
+      } catch {
+        report.notes.push(
+          "A booking was queued but its editor status could not be confirmed. Refresh the schedule before making changes.",
+        );
+      }
     }
   }
   for (const [i, opportunity] of candidates.entries()) {

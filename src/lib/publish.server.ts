@@ -12,6 +12,7 @@
  * with the browser path (`publish-targets.ts`, `*Direct` functions) so a
  * scheduled publish and a manual one can never diverge.
  */
+import { instantKey } from "./schedule-instant";
 import {
   mutateWorkspace as mutateWorkspaceUnserialized,
   type WorkspaceData,
@@ -29,6 +30,8 @@ import {
   isShopify,
   isWordPress,
   shopifyArticleArgs,
+  shopifyBlogFor,
+  wpPostTypeFor,
   wpPublishArgs,
 } from "./publish-targets";
 import { unresolvedInternalLinks } from "./markdown";
@@ -38,6 +41,7 @@ import {
   scheduledPublishFailurePatch,
   applyPublishSuccess,
   findAssetAndProject,
+  matchesScheduledBooking,
   CLEARED_SCHEDULE_FIELDS,
   PublishNotPossibleError,
   PublishRecordingFailedError,
@@ -46,6 +50,7 @@ import {
 import {
   firingUpdateIntent,
   isLivePublished,
+  liveIdentity,
   scheduledUpdateRefusal,
   updateRefusal,
 } from "./scheduled-published-updates";
@@ -72,6 +77,51 @@ function scheduledTarget(data: WorkspaceData, assetId: string, projectId: string
   return target;
 }
 
+// One local attempt shared with the failure recorder. The predicate, including
+// any endpoint addresses, stays in memory and never enters a receipt or error.
+interface ScheduledDelivery {
+  matches?: (asset: ContentAsset, project: Project) => boolean;
+}
+
+function deliveryIdentity(asset: ContentAsset, project: Project): string {
+  const update = asset.scheduledPublishedUpdate;
+  const instant = instantKey(asset.scheduledPublishAt ?? "");
+  const target = isWordPress(project)
+    ? [project.wordpress?.siteUrl, wpPostTypeFor(asset, project)]
+    : isShopify(project)
+      ? [
+          project.shopify?.shopDomain,
+          shopifyBlogFor(asset, project),
+          project.shopify?.defaultBlogHandle,
+        ]
+      : [project.publishEndpoint, project.livePublishEndpoint];
+  return JSON.stringify([
+    project.id,
+    asset.projectId,
+    asset.id,
+    project.connectorType ?? "custom",
+    project.websiteUrl,
+    target,
+    asset.publishDestinationType ?? project.defaultDestinationType ?? "blogPost",
+    asset.republishTargetUrl,
+    liveIdentity(asset),
+    asset.livePublishStatus,
+    asset.livePublishedAt,
+    asset.scheduledPublishStatus,
+    instant ?? asset.scheduledPublishAt,
+    asset.scheduledPublishQueueId,
+    update?.queueId,
+    update?.versionHash,
+    update?.identity,
+  ]);
+}
+
+function bindDelivery(delivery: ScheduledDelivery, asset: ContentAsset, project: Project) {
+  const expected = deliveryIdentity(asset, project);
+  delivery.matches = (current, ownerProject) =>
+    deliveryIdentity(current, ownerProject) === expected;
+}
+
 /**
  * Run the connector call for one asset. Pure I/O against the external site —
  * no workspace writes, so the caller decides how to record the outcome.
@@ -80,6 +130,7 @@ async function runConnectorPublishTransport(
   asset: ContentAsset,
   project: Project,
   userId: string,
+  delivery: ScheduledDelivery,
   knownInternalPaths: string[] = [],
 ): Promise<{ result: ServerPublishResult; assetPatch: Partial<ContentAsset> }> {
   const publishedAt = new Date().toISOString();
@@ -213,7 +264,11 @@ async function runConnectorPublishTransport(
       const current = scheduledTarget(data, asset.id, project.id);
       // Do not attach this draft ID to an article or project edited between
       // the recheck and a revision-guarded write (including a CAS retry).
-      if (JSON.stringify(current) !== JSON.stringify(checked)) throw customDraftHeld();
+      if (
+        !delivery.matches?.(current.asset, current.project) ||
+        JSON.stringify(current) !== JSON.stringify(checked)
+      )
+        throw customDraftHeld();
       return {
         data: applyAssetPatch(data, asset.id, {
           publishStatus: "sent",
@@ -226,6 +281,10 @@ async function runConnectorPublishTransport(
     }).catch(() => {
       throw customDraftHeld();
     });
+    // The acknowledged draft is the only destination change made by this
+    // attempt. Its ID is now expected on both live success and live failure.
+    if (draft.externalId)
+      bindDelivery(delivery, { ...asset, publishExternalId: draft.externalId }, project);
   }
 
   const res = await publishLiveDirect({
@@ -258,6 +317,7 @@ async function runConnectorPublish(
   project: Project,
   userId: string,
   knownInternalPaths: string[],
+  delivery: ScheduledDelivery,
   actor?: { actorId: string; initiator: "interactive" | "scheduler" },
 ) {
   const { assertAssetSourcesCurrent } = await import("./source-publication.server");
@@ -277,7 +337,8 @@ async function runConnectorPublish(
     project,
     paths: knownInternalPaths,
     actor,
-    publish: () => runConnectorPublishTransport(asset, project, userId, knownInternalPaths),
+    publish: () =>
+      runConnectorPublishTransport(asset, project, userId, delivery, knownInternalPaths),
     outcome: (r) => ({
       success: true,
       liveUrl: r.result.liveUrl,
@@ -300,8 +361,10 @@ export async function publishAssetServerSide(
     actor?: { actorId: string; initiator: "interactive" | "scheduler" };
     /** The firing queue row; the only thing that can authorise a live UPDATE. */
     queueId?: string;
+    delivery?: ScheduledDelivery;
   },
 ): Promise<ServerPublishResult> {
+  const delivery: ScheduledDelivery = options.delivery ?? {};
   let isUpdate = false;
   // 1. Read-only pass to decide what to do (no write yet — the connector call
   //    is the slow part and we do not want to hold a rev across it).
@@ -310,6 +373,13 @@ export async function publishAssetServerSide(
     const row = await readWorkspaceRow(userId);
     if (!row) throw new PublishNotPossibleError("The workspace no longer exists.");
     const { asset, project } = scheduledTarget(row.data, assetId, options.projectId);
+    bindDelivery(delivery, asset, project);
+    if (
+      options.queueId &&
+      asset.scheduledPublishQueueId !== undefined &&
+      asset.scheduledPublishQueueId !== options.queueId
+    )
+      throw new PublishNotPossibleError("The scheduled booking changed before this send.");
 
     // The owner can change the project's live mode or withdraw editorial
     // consent after arming and before the queue fires.
@@ -376,7 +446,14 @@ export async function publishAssetServerSide(
         throw Object.assign(new PublishNotPossibleError(refusal), { publicationHold: true });
       isUpdate = true;
     }
-    return runConnectorPublish(asset, project, userId, activeInternalPaths, options.actor);
+    return runConnectorPublish(
+      asset,
+      project,
+      userId,
+      activeInternalPaths,
+      delivery,
+      options.actor,
+    );
   })();
 
   // 2. Record the outcome under the rev guard (retries on a lost race).
@@ -388,7 +465,18 @@ export async function publishAssetServerSide(
   //    would CREATE a second copy on the customer's site. Rethrow as permanent.
   try {
     await mutateWorkspace(userId, (data) => {
-      scheduledTarget(data, assetId, options.projectId);
+      const { asset, project } = scheduledTarget(data, assetId, options.projectId);
+      // The original connector receipt still stands. Never associate it with
+      // another site, object or booking, even when a revision race forces a retry.
+      if (
+        !delivery.matches?.(asset, project) ||
+        (options.queueId &&
+          asset.scheduledPublishQueueId !== undefined &&
+          asset.scheduledPublishQueueId !== options.queueId) ||
+        (asset.scheduledPublishedUpdate &&
+          asset.scheduledPublishedUpdate.queueId !== options.queueId)
+      )
+        return { data, result: null };
       const patch = {
         ...assetPatch,
         livePublishStatus: "published" as const,
@@ -442,22 +530,19 @@ export async function recordScheduledPublishFailure(
   preserveSourceSchedule = false,
   // The legacy stale-claim reaper returns only owner and asset identifiers.
   projectId?: string,
-  booking?: { queueId: string; publishAt: string },
+  booking?: { queueId: string; publishAt: string; delivery?: ScheduledDelivery },
 ): Promise<void> {
   await mutateWorkspace(userId, (data) => {
-    const { asset } =
+    const { asset, project } =
       projectId === undefined
         ? findAssetAndProject(data, assetId)
         : scheduledTarget(data, assetId, projectId);
     // The owner may have moved the slot after a stale worker was reaped.
     // Recheck the mirror on every revision retry before writing this failure.
-    // First sends have a time only. Updates also carry a specific queue ID.
     if (
       booking &&
-      (asset.scheduledPublishStatus !== "pending" ||
-        Date.parse(asset.scheduledPublishAt ?? "") !== Date.parse(booking.publishAt) ||
-        (asset.scheduledPublishedUpdate &&
-          asset.scheduledPublishedUpdate.queueId !== booking.queueId))
+      (!matchesScheduledBooking(asset, booking) ||
+        (booking.delivery && !booking.delivery.matches?.(asset, project)))
     )
       return { data, result: null };
     return {
@@ -469,35 +554,4 @@ export async function recordScheduledPublishFailure(
       result: null,
     };
   });
-}
-
-/** Clear the schedule mirror when a queued publish is cancelled by the user. */
-export async function clearScheduleMirror(userId: string, assetId: string): Promise<void> {
-  await mutateWorkspace(userId, (data) => ({
-    data: applyAssetPatch(data, assetId, {
-      ...CLEARED_SCHEDULE_FIELDS,
-      scheduledPublishError: undefined,
-    }),
-    result: null,
-  }));
-}
-
-/** Mirror a newly armed schedule onto the asset so the UI can render it. */
-export async function writeScheduleMirror(
-  userId: string,
-  assetId: string,
-  publishAt: string,
-  updateIntent?: ContentAsset["scheduledPublishedUpdate"],
-): Promise<void> {
-  await mutateWorkspace(userId, (data) => ({
-    data: applyAssetPatch(data, assetId, {
-      scheduledPublishAt: publishAt,
-      // Explicit undefined: a first-publication row must not inherit an old intent.
-      scheduledPublishedUpdate: updateIntent,
-      sourceHeldPublishAt: undefined,
-      scheduledPublishStatus: "pending",
-      scheduledPublishError: undefined,
-    }),
-    result: null,
-  }));
 }

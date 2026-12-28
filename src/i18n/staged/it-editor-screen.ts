@@ -136,6 +136,12 @@ export const itEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Da {source}",
   "editorScreen.empty":
     "Apri il Piano e crea una bozza collegata a un’opportunità. La bozza comparirà qui.",
+  "editorScreen.cancelBeforeDelete":
+    "Annulla la pubblicazione programmata prima di eliminare l’articolo. Se la pubblicazione è già iniziata, attendi l’esito.",
+  "editorScreen.deleteUnconfirmed":
+    "Non è stato possibile confermare l’eliminazione. Aggiorna la pagina e controlla l’articolo prima di riprovare.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo non ha potuto confermare l’orario di pubblicazione. Controlla il calendario prima di riprovare.",
   "editorScreen.deleted": "Contenuto eliminato",
   "editorScreen.deleteDescription":
     "Questa azione rimuove definitivamente la bozza dall’editor. L’opportunità collegata rimane. Controlla il Piano per eventuali pubblicazioni programmate.",

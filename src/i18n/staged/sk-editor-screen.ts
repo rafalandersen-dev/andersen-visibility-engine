@@ -134,6 +134,12 @@ export const skEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Zo zdroja {source}",
   "editorScreen.empty":
     "Otvorte Plán a vytvorte prepojený návrh z príležitosti. Návrh sa zobrazí tu.",
+  "editorScreen.cancelBeforeDelete":
+    "Pred odstránením článku zrušte naplánované zverejnenie. Ak sa už zverejňovanie začalo, počkajte na výsledok.",
+  "editorScreen.deleteUnconfirmed":
+    "Odstránenie sa nepodarilo potvrdiť. Pred ďalším pokusom obnovte stránku a skontrolujte článok.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo nedokázalo potvrdiť termín zverejnenia. Pred ďalším pokusom skontrolujte harmonogram.",
   "editorScreen.deleted": "Položka obsahu bola vymazaná",
   "editorScreen.deleteDescription":
     "Týmto sa tento návrh natrvalo odstráni z editora. Prepojená príležitosť zostane. V Pláne skontrolujte prípadné naplánované zverejnenie.",

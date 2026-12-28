@@ -133,6 +133,12 @@ export const etEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.generate": "Genereeri: {type}",
   "editorScreen.create.source": "Allikas: {source}",
   "editorScreen.empty": "Ava plaan ja loo võimalusest seotud mustand. Mustand ilmub siia.",
+  "editorScreen.cancelBeforeDelete":
+    "Enne artikli kustutamist tühista ajastatud avaldamine. Kui avaldamine on juba alanud, oota tulemust.",
+  "editorScreen.deleteUnconfirmed":
+    "Kustutamist ei saanud kinnitada. Värskenda lehte ja kontrolli artiklit enne uuesti proovimist.",
+  "editorScreen.scheduleUnconfirmed":
+    "Milo ei saanud avaldamisaega kinnitada. Enne uuesti proovimist kontrolli ajakava.",
   "editorScreen.deleted": "Sisuüksus on kustutatud",
   "editorScreen.deleteDescription":
     "See eemaldab mustandi redaktorist jäädavalt. Sellega seotud võimalus jääb alles. Kontrolli plaanist võimalikku ajastatud avaldamist.",

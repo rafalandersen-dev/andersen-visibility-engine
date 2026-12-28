@@ -136,6 +136,12 @@ export const gaEditorScreen: Readonly<Record<string, string>> = {
   "editorScreen.create.source": "Foinse: {source}",
   "editorScreen.empty":
     "Oscail an plean agus cruthaigh dréacht nasctha ó dheis. Taispeánfar an dréacht anseo.",
+  "editorScreen.cancelBeforeDelete":
+    "Cuir an foilsiú sceidealaithe ar ceal sula scriosann tú an t-alt seo. Má tá an foilsiú tosaithe, fan leis an toradh.",
+  "editorScreen.deleteUnconfirmed":
+    "Níorbh fhéidir an scriosadh a dheimhniú. Athlódáil an leathanach agus seiceáil an t-alt sula mbainfidh tú triail eile as.",
+  "editorScreen.scheduleUnconfirmed":
+    "Ní raibh Milo in ann am an fhoilsithe a dheimhniú. Seiceáil an sceideal sula mbainfidh tú triail eile as.",
   "editorScreen.deleted": "Scriosadh an mhír ábhair",
   "editorScreen.deleteDescription":
     "Baineann sé seo an dréacht seo den eagarthóir go buan. Fanann an deis nasctha. Seiceáil sa phlean an bhfuil foilsiú sceidealaithe ar bith ann.",
