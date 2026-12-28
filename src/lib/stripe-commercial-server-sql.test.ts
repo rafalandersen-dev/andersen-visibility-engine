@@ -35,7 +35,7 @@ import {
   readCommercialSubscriptionState,
   selectionFingerprintInput,
 } from "./stripe-commercial";
-import { planPrice } from "./billing";
+import { deriveBillingMarket, planPrice } from "./billing";
 import { STRIPE_LIFECYCLE_API_VERSION, buildPriceRegistry } from "./stripe-lifecycle";
 import {
   APPROVED_MINOR,
@@ -49,7 +49,6 @@ import {
   COMMERCIAL_SUBSCRIPTION_LIVE,
   DEFAULT_PRICE_OBJECTS,
   LIVE_PRICE_IDS,
-  LIVE_PRODUCT_IDS,
   PRICE_IDS,
   PRODUCT_IDS,
   REFUND_INVOICE,
@@ -5003,10 +5002,55 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
     routes["GET /v1/subscriptions"] = () => json(list([subscription]));
   };
 
-  describe("first paid checkout through signed deliveries and SQL", () => {
+  // Snapshot of the five public monthly price lists in minor units. No
+  // provider IDs or credentials are needed. Never derive the expected fixture
+  // amounts from the same resolver that is being tested.
+  describe.each([
+    ["PL", "pln", "starter", 24900],
+    ["PL", "pln", "growth", 59900],
+    ["PL", "pln", "pro", 119900],
+    ["PL", "pln", "agency", 199900],
+    ["DE", "eur", "starter", 7900],
+    ["DE", "eur", "growth", 14900],
+    ["DE", "eur", "pro", 29900],
+    ["DE", "eur", "agency", 44900],
+    ["GB", "gbp", "starter", 6900],
+    ["GB", "gbp", "growth", 12900],
+    ["GB", "gbp", "pro", 24900],
+    ["GB", "gbp", "agency", 37900],
+    ["SE", "sek", "starter", 79900],
+    ["SE", "sek", "growth", 149900],
+    ["SE", "sek", "pro", 299900],
+    ["SE", "sek", "agency", 449900],
+    ["DK", "dkk", "starter", 54900],
+    ["DK", "dkk", "growth", 99900],
+    ["DK", "dkk", "pro", 199900],
+    ["DK", "dkk", "agency", 299900],
+  ] as const)("first purchase %s %s %s at %i minor units", (country, currency, planId, amount) => {
+    const price = "price_check" + currency + planId;
+    const product = "prod_l" + planId;
+    const registry = Object.fromEntries(
+      ["starter", "growth", "pro", "agency"].map((p) => [
+        "STRIPE_PRICE_" + p.toUpperCase() + "_BASE_LIVE",
+        ["eur", "sek", "dkk", "pln", "gbp"]
+          .map((c) => "price_check" + c + p + ":prod_l" + p + ":" + c + ":month")
+          .join(","),
+      ]),
+    );
+    const deliverFirstPayment = (event: Record<string, unknown>) => {
+      const body = JSON.stringify(event);
+      return receiveStripeWebhook(
+        new Request("https://billing.test/api/public/webhooks/stripe", {
+          method: "POST",
+          body,
+          headers: { "stripe-signature": sign(body) },
+        }),
+        { env, now: NOW_MS, fetch: mocks.fetch as unknown as typeof fetch },
+      );
+    };
     // Only the billing country exists at entry. Production must establish the
     // customer, checkout request, subscription and entitlement from scratch.
-    const env = { ...COMMERCIAL_ENV, MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS: "" };
+    const env = { ...COMMERCIAL_ENV, ...registry, MILO_STRIPE_LIFECYCLE_SANDBOX_OWNERS: "" };
     const requestId = "00000000-0000-4000-8000-00000000cafe";
     const session = {
       id: "cs_live_first1",
@@ -5018,13 +5062,24 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
       subscription: null,
       url: "https://checkout.stripe.com/c/pay/cs_live_first1",
     };
-    const amount = planPrice("European Union", "growth") * 100;
+    const sample = liveGrowthSubscription(NOW_S);
+    const item = sample.items.data[0];
     const invoice = livePaidInvoice(NOW_S, {
       billing_reason: "subscription_create",
       amount_paid: amount,
+      currency,
       status_transitions: { paid_at: NOW_S - 1 },
     });
-    const paid = liveGrowthSubscription(NOW_S, { latest_invoice: invoice });
+    const paid = liveGrowthSubscription(NOW_S, {
+      latest_invoice: invoice,
+      currency,
+      items: {
+        ...sample.items,
+        data: [
+          { ...item, price: priceObject(price, product, amount, { currency, livemode: true }) },
+        ],
+      },
+    });
     const event = (id: string, type: string, object: string, objectId: string, created: number) =>
       liveEvent({ id, type, created, data: { object: { object, id: objectId } } });
     const events = {
@@ -5049,9 +5104,9 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
         {
           userId: COMMERCIAL_OWNER,
           requestId,
-          planId: "growth",
+          planId,
           seatQuantity: 0,
-          expectedCurrency: "eur",
+          expectedCurrency: currency,
           mode: "live",
         },
         deps({ env }),
@@ -5084,7 +5139,7 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
       ).toEqual([
         {
           user_id: COMMERCIAL_OWNER,
-          plan_id: "growth",
+          plan_id: planId,
           status: "active",
           provider: "stripe",
           provider_customer_id: COMMERCIAL_CUSTOMER_LIVE,
@@ -5104,7 +5159,7 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
           account_id: COMMERCIAL_ACCOUNT_LIVE,
           mode: "live",
           subscription_id: COMMERCIAL_SUBSCRIPTION_LIVE,
-          plan_id: "growth",
+          plan_id: planId,
           status: "active",
           seat_quantity: 0,
           latest_invoice_paid: true,
@@ -5119,15 +5174,16 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
     };
 
     beforeEach(async () => {
+      expect(planPrice(deriveBillingMarket(country), planId) * 100).toBe(amount);
       await exec(
-        `INSERT INTO public.workspace_meta(user_id,billing_profile)
-        VALUES($1,'{"billingCountry":"DE"}'::jsonb)`,
-        [COMMERCIAL_OWNER],
+        `INSERT INTO public.workspace_meta(user_id,billing_profile) VALUES($1,$2::jsonb)`,
+        [COMMERCIAL_OWNER, JSON.stringify({ billingCountry: country })],
       );
       expect(stripeLifecycleConfig(env).modeFor(COMMERCIAL_OWNER)).toBe("live");
-      routes[`GET /v1/prices/${LIVE_PRICE_IDS.growthBase}`] = () =>
+      routes[`GET /v1/prices/${price}`] = () =>
         json(
-          priceObject(LIVE_PRICE_IDS.growthBase, LIVE_PRODUCT_IDS.growth, amount, {
+          priceObject(price, product, amount, {
+            currency,
             livemode: true,
           }),
         );
@@ -5152,8 +5208,9 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
         customer: COMMERCIAL_CUSTOMER_LIVE,
         mode: "subscription",
         client_reference_id: requestId,
-        "line_items[0][price]": LIVE_PRICE_IDS.growthBase,
+        "line_items[0][price]": price,
         "line_items[0][quantity]": "1",
+        "automatic_tax[enabled]": "true",
       });
       await noAccess();
       routes[`GET /v1/checkout/sessions/${session.id}`] = () =>
@@ -5181,7 +5238,7 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
         const order = [first, second, third];
         let settled = false;
         for (const type of order) {
-          const response = await deliver(events[type]);
+          const response = await deliverFirstPayment(events[type]);
           expect(response.status).toBe(200);
           expect(await response.json()).toEqual({ ok: true, applied: "applied_grant" });
           // An authoritative paid subscription can arrive through any event,
@@ -5198,7 +5255,7 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
         await onePaidPlan();
         const reads = calls.length;
         for (const type of order.reverse()) {
-          const duplicate = await deliver(events[type]);
+          const duplicate = await deliverFirstPayment(events[type]);
           expect(duplicate.status).toBe(200);
           expect(await duplicate.json()).toEqual({ ok: true, duplicate: true });
         }
@@ -5231,7 +5288,7 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
                   },
                 ]),
               );
-        expect((await deliver(events.checkout)).status).toBe(503);
+        expect((await deliverFirstPayment(events.checkout)).status).toBe(503);
         await noAccess();
         expect((await request()).status).toBe("open");
         expect(await receipts()).toEqual([
@@ -5239,7 +5296,7 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
         ]);
         liveRoutes(paid);
         expect(await replay()).toEqual({ attempted: 1, applied: 1, ignored: 0, uncertain: 0 });
-        expect(await (await deliver(events.checkout)).json()).toEqual({
+        expect(await (await deliverFirstPayment(events.checkout)).json()).toEqual({
           ok: true,
           duplicate: true,
         });
