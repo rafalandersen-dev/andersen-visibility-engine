@@ -7,7 +7,9 @@ The production build without a Turnstile site key serves the browser-only homepa
 Architecture: `docs/adr/ADR-0001-public-audit-boundary.md`
 Safety contract: `docs/PUBLIC-AUDIT-SAFETY.md`
 
-[Production review and verified rollback source](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md) · 27 December 2026 · **Hold activation**
+[Release status](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-28.md) · 28 December 2026 · **Hold activation**
+
+[Previous review and verified rollback source](PUBLIC-AUDIT-RELEASE-REVIEW-2026-12-27.md)
 
 ## 0. Prerequisites
 
