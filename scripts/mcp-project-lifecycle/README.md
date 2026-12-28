@@ -14,7 +14,7 @@ A foreign key that loses its parent leaves a permanent retirement marker for the
 
 - Case 15 demonstrates a hard limit. Earlier reuse of an untracked ID cannot be reconstructed. Surviving child rows have only a JSON project ID. The lifecycle result covers identity only and cannot authorize reading content, services or any project children.
 - Display the actual project and expiry from the same database transaction that prepares the selection. Bind the real authenticated request, client, read scopes, audience and code issuance atomically. Recheck the live grant inside each refresh and data projection transaction. A successful boolean followed by a separate read leaves a race.
-- PGlite serializes statements. The hosted GitHub test exercises 12 coordinated races on the project lifecycle using disposable PostgreSQL sessions. Confirm execution on both jobs since the test skips when the binaries are unavailable. Record-level concurrency still needs testing, including duplicate aliases inserted under another key during review or retrieval. Review trigger and FK lock impact, consent retention, handle limits, expiry policy, restoration after suspension, permanent key retirement, grants, audit and rollback. This experiment provides no production deployment evidence.
+- PGlite serializes statements. The hosted GitHub test exercises 12 project races and 14 record races using disposable PostgreSQL sessions. Confirm execution on both jobs since the test skips when the binaries are unavailable. The record model checks for aliases of existing keys under READ COMMITTED. See RECORDS.md for limitations. Review trigger and FK lock impact, consent retention, handle limits, expiry policy, restoration after suspension, permanent key retirement, grants, audit and rollback. This experiment provides no production deployment evidence.
 
 ## Relationship to the read tools
 
@@ -24,3 +24,7 @@ The SQL experiment does not implement that reader. Before enabling the option, e
 
 
 The synthetic reader receives the exact content ID for a single-item read. No production service supplies this reader. The optional record model tests a separate owner decision for each selected child. It never uses the presence of a project grant to infer ownership of unreviewed content. A live implementation also needs field-level review for nested data and cross-record joins. Never expose a full workspace or infer which import a project owns from array order.
+
+## Disconnect during issuance
+
+The separate [disconnect experiment](DISCONNECT.md) uses three real schema files in a disposable database with synthetic owners. It tests how an authorization decision, code exchange or refresh can be serialized with disconnect. It has no application caller and its privilege changes are safe only in that isolated fixture. It does not supply or replace a production migration.

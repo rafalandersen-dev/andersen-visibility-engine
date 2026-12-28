@@ -51,6 +51,23 @@ CREATE TRIGGER pilot_life_forget_record AFTER UPDATE OR DELETE ON public.workspa
 FOR EACH ROW WHEN (OLD.collection IN ('content','opportunities','services','audits','authorityOpportunities'))
 EXECUTE FUNCTION pilot_life.forget_record();
 
+-- A conflicting JSON identity may arrive under a different primary key. Such
+-- writes must serialize with the canonical row's FOR SHARE, including when a
+-- different project's data claims the same identity within the same owner.
+CREATE FUNCTION pilot_life.pin_alias_target() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+  PERFORM 1 FROM public.workspace_entities
+    WHERE user_id=NEW.user_id AND collection=NEW.collection AND entity_id=NEW.data->>'id'
+    FOR NO KEY UPDATE;
+  RETURN NULL;
+END;
+$$;
+CREATE TRIGGER pilot_life_alias_target AFTER INSERT OR UPDATE ON public.workspace_entities
+FOR EACH ROW WHEN (NEW.collection IN ('projects','content','opportunities','services','audits','authorityOpportunities')
+  AND NEW.data->>'id'<>NEW.entity_id)
+EXECUTE FUNCTION pilot_life.pin_alias_target();
+
 -- One reviewed projection per collection. Do not copy entire rows, metadata or open-ended
 -- JSON objects into replies. Added/changed output fields would require a new explicit review.
 CREATE FUNCTION pilot_life.record_snapshot(
@@ -68,13 +85,17 @@ BEGIN
   SELECT e.data INTO v_data FROM public.workspace_entities e
     WHERE e.user_id=p_owner AND e.collection=p_collection AND e.entity_id=p_key
       AND e.data->'id'=to_jsonb(p_key) AND e.data->'projectId'=to_jsonb(p_project)
-      AND NOT EXISTS (
-        SELECT 1 FROM public.workspace_entities a WHERE a.user_id=p_owner AND (
-          (a.collection=p_collection AND a.entity_id<>p_key AND a.data->>'id'=p_key)
-          OR (a.collection='projects' AND a.entity_id<>p_project AND a.data->>'id'=p_project)
-        )
-      ) FOR SHARE OF e NOWAIT;
-  IF NOT FOUND THEN RETURN; END IF;
+    FOR SHARE OF e NOWAIT;
+  -- Under READ COMMITTED this separate statement sees any alias that committed
+  -- between the first snapshot and acquiring both canonical row locks. Do not
+  -- reuse an older transaction snapshot for this check.
+  IF NOT FOUND OR current_setting('transaction_isolation') <> 'read committed' THEN RETURN; END IF;
+  IF EXISTS (
+    SELECT 1 FROM public.workspace_entities a WHERE a.user_id=p_owner AND (
+      (a.collection=p_collection AND a.entity_id<>p_key AND a.data->>'id'=p_key)
+      OR (a.collection='projects' AND a.entity_id<>p_project AND a.data->>'id'=p_project)
+    )
+  ) THEN RETURN; END IF;
 
   primary_field:=CASE p_collection WHEN 'services' THEN 'name' WHEN 'audits' THEN 'summary' ELSE 'title' END;
   secondary_field:=CASE p_collection WHEN 'services' THEN 'description' WHEN 'content' THEN 'markdown' END;
@@ -172,6 +193,7 @@ END;
 $$;
 
 REVOKE ALL ON FUNCTION pilot_life.record_scope(text),pilot_life.forget_record(),
+  pilot_life.pin_alias_target(),
   pilot_life.record_snapshot(uuid,text,text,uuid,text,text),
   pilot_life.preview_record(uuid,text,text,uuid,text,text),
   pilot_life.decide_record(uuid,text,text,uuid,text,text,uuid,boolean),

@@ -43,12 +43,15 @@ const bin = hostedPostgres();
 
 // The same synthetic prerequisites as scripts/mcp-project-lifecycle/exercise.mjs.
 // No application client, tokens, connection strings or existing PostgreSQL service.
+const oauthMigrations = [
+  "20260707130000_oauth_server.sql",
+  "20260707140000_oauth_authorization_requests.sql",
+  "20260708210000_refresh_tokens.sql",
+];
 function fixture(user: string) {
   const sources = [
     "20260628183811_2a8a511e-1dda-48a6-a5a3-426f72d8c4de.sql",
-    "20260707130000_oauth_server.sql",
-    "20260707140000_oauth_authorization_requests.sql",
-    "20260708210000_refresh_tokens.sql",
+    ...oauthMigrations,
     "20260719160000_ai_usage.sql",
     "20260726120000_workspace_entities.sql",
     "20260727100000_agency_plan_project_cap.sql",
@@ -74,11 +77,12 @@ function fixture(user: string) {
     `GRANT SELECT,INSERT,UPDATE,DELETE ON public.workspace_entities,public.workspace_meta TO authenticated;
     INSERT INTO public.workspace_meta(user_id) VALUES('${user}');`,
     readFileSync("scripts/mcp-project-lifecycle/lifecycle-design.sql", "utf8"),
+    readFileSync("scripts/mcp-project-lifecycle/record-design.sql", "utf8"),
   ].join("\n");
 }
 
 it.skipIf(!bin)(
-  "serializes competing project approvals, denial, revocation and deletion in real PostgreSQL",
+  "serializes project and record access, OAuth issuance and disconnect in real PostgreSQL",
   async () => {
     const owner = randomUUID();
     const dir = mkdtempSync("/tmp/milo-pg-");
@@ -96,7 +100,8 @@ it.skipIf(!bin)(
     };
     const run = (cmd: string, args: string[], input?: string) =>
       execFileSync(join(bin, cmd), args, { ...options, input, stdio: "pipe" }).trim();
-    const client = [
+    let database = "postgres";
+    const client = () => [
       "-X",
       "-qAt",
       "-w",
@@ -107,9 +112,9 @@ it.skipIf(!bin)(
       "-p",
       "57468",
       "-d",
-      "postgres",
+      database,
     ];
-    const sql = (input: string) => run("psql", client, input);
+    const sql = (input: string) => run("psql", client(), input);
     const control = (...args: string[]) => run("pg_ctl", ["-D", data, "-w", "-t", "10", ...args]);
     try {
       run("initdb", [
@@ -182,7 +187,7 @@ it.skipIf(!bin)(
           SELECT 'blocked';
           ${end};`,
         );
-        const leader = promisify(execFile)(join(bin, "psql"), [...client, "-f", script], options);
+        const leader = promisify(execFile)(join(bin, "psql"), [...client(), "-f", script], options);
         const follower = (async () => {
           const deadline = Date.now() + 7000;
           while (!existsSync(ready) || !readFileSync(ready, "utf8").trim()) {
@@ -338,6 +343,212 @@ it.skipIf(!bin)(
         SELECT count(*),count(live_owner) FROM pilot_life.project;
         SELECT count(*) FROM oauth_tokens; SELECT count(*) FROM oauth_consents;`),
       ).toBe("9|9|6|6|3\n9|7\n0\n0");
+
+      // The service can only use the review API. Workspace writes use the owner's
+      // RLS path. The shared lifecycle counts above remain an independent check.
+      expect(
+        sql(`SELECT has_schema_privilege('authenticated','pilot_life','USAGE'),
+        has_table_privilege('service_role','pilot_life.record_choice','SELECT'),
+        has_function_privilege('service_role','pilot_life.pin_alias_target()','EXECUTE'),
+        has_function_privilege('service_role','pilot_life.read_record(uuid,text,text,uuid,text,text,text)','EXECUTE')`),
+      ).toBe("f|f|f|t");
+      const records = choice("records");
+      const recordGrant = call(records.approve);
+      expect(recordGrant).toMatch(uuid);
+      const childInsert = (
+        key: string,
+        id = key,
+      ) => `INSERT INTO workspace_entities(user_id,collection,entity_id,data)
+        VALUES ('${owner}','content','${key}','{"id":"${id}","projectId":"records","title":"reviewed"}')
+        RETURNING entity_id`;
+      function record(key: string, pending = false) {
+        const insert = childInsert(key);
+        expect(sql(`BEGIN; ${asOwner} ${insert}; COMMIT;`)).toBe(key);
+        const args = `'${owner}','records','trial','${recordGrant}','content','${key}'`;
+        const ticket = call(`pilot_life.preview_record(${args})->>'ticket'`);
+        expect(ticket).toMatch(uuid);
+        const approve = `pilot_life.decide_record(${args},'${ticket}',true)`;
+        const read = none(`pilot_life.read_record(${args},'milo.content.read')->>'title'`);
+        const withdraw = `pilot_life.revoke_record('${owner}','${ticket}')`;
+        const where = `WHERE user_id='${owner}' AND collection='content' AND entity_id='${key}'`;
+        const update = `${asOwner} UPDATE workspace_entities SET data=data||'{"title":"replacement"}'::jsonb ${where} RETURNING entity_id`;
+        const recreate = `${asOwner} DELETE FROM workspace_entities ${where}; ${insert}`;
+        expect(call(read)).toBe("none");
+        if (!pending) {
+          expect(call(approve)).toBe("t");
+          expect(call(read)).toBe("reviewed");
+        }
+        return { read, approve, withdraw, update, recreate };
+      }
+
+      // Both arrival orders: a pinned read finishes before the writer, or a busy
+      // read must retry after the mutation and see its actual commit/rollback.
+      for (const change of ["update", "recreate", "withdraw"] as const) {
+        for (const order of ["reader", "writer"]) {
+          const key = change + "_" + order;
+          const item = record(key);
+          const mutation = change === "withdraw" ? op(item.withdraw) : item[change];
+          const changed = change === "withdraw" ? "t" : key;
+          const read = op(item.read);
+          if (order === "reader") {
+            expect(await race(read, mutation)).toEqual({ first: "reviewed", second: changed });
+          } else {
+            expect(await race(mutation, read, item.read, "ROLLBACK")).toEqual({
+              first: changed,
+              second: "reviewed",
+            });
+            expect(await race(mutation, read, item.read)).toEqual({
+              first: changed,
+              second: "none",
+            });
+          }
+          expect(call(item.read)).toBe("none");
+          expect(call(item.approve)).toBe("f");
+        }
+      }
+
+      // An alias on a different DB key conflicts with the exact key being
+      // inspected. Test insert during retrieval and update during owner review.
+      const visible = record("visible");
+      const alias = `${asOwner} ${childInsert("alias", "visible")}`;
+      expect(await race(op(visible.read), alias)).toEqual({ first: "reviewed", second: "alias" });
+      expect(call(visible.read)).toBe("none");
+      const pending = record("pending", true);
+      const moveAlias = `${asOwner} UPDATE workspace_entities SET data=data||'{"id":"pending"}'::jsonb
+        WHERE user_id='${owner}' AND collection='content' AND entity_id='alias' RETURNING entity_id`;
+      expect(await race(moveAlias, op(pending.approve), pending.approve)).toEqual({
+        first: "alias",
+        second: "f",
+      });
+      expect(call(pending.read)).toBe("none");
+
+      // A project alias also conflicts. Fresh snapshots are required for the
+      // post-lock alias check, even when the owner previously approved the row.
+      const last = record("parent");
+      expect(
+        sql(`BEGIN ISOLATION LEVEL REPEATABLE READ; ${service} SELECT ${last.read}; COMMIT;`),
+      ).toBe("none");
+      const shadow = `${asOwner} INSERT INTO workspace_entities(user_id,collection,entity_id,data)
+        VALUES ('${owner}','projects','shadow','{"id":"records","name":"Shadow"}') RETURNING entity_id`;
+      expect(await race(shadow, op(last.read), last.read, "ROLLBACK")).toEqual({
+        first: "shadow",
+        second: "reviewed",
+      });
+      // A parent revocation invalidates the untouched record ticket.
+      for (const end of ["ROLLBACK", "COMMIT"] as const) {
+        expect(await race(op(records.revoke(recordGrant)), op(last.read), last.read, end)).toEqual({
+          first: "t",
+          second: end === "COMMIT" ? "none" : "reviewed",
+        });
+      }
+      expect(call(last.read)).toBe("none");
+
+      // The disconnect model changes table privileges. Keep it in an empty second
+      // database inside this same private cluster. Roles are cluster-wide.
+      sql("CREATE DATABASE disconnect_fixture TEMPLATE template0;");
+      database = "disconnect_fixture";
+      expect(
+        sql(
+          "SELECT current_database(), current_setting('listen_addresses') = '' AND inet_server_addr() IS NULL; SHOW data_directory;",
+        ),
+      ).toBe("disconnect_fixture|t\n" + data);
+      sql(
+        [
+          ...oauthMigrations.map((name) => readFileSync(join("supabase/migrations", name), "utf8")),
+          "SET pilot_disconnect.fixture = 'hosted-disposable-pg';",
+          readFileSync("scripts/mcp-project-lifecycle/disconnect-design.sql", "utf8"),
+        ].join("\n"),
+      );
+
+      // Deterministic identifiers only, no credential material. All twelve
+      // contenders must wait on the actual owner/client row, never a test lock.
+      let serial = 0;
+      const tag = () => (++serial).toString(16).padStart(64, "0");
+      const redirect = "https://client.example/callback";
+      for (const kind of ["approval", "code", "refresh"] as const) {
+        for (const disconnectFirst of [true, false]) {
+          for (const end of ["COMMIT", "ROLLBACK"] as const) {
+            const id = `fixture_${kind}_${disconnectFirst}_${end}`;
+            const request = randomUUID();
+            sql(`INSERT INTO public.oauth_clients(client_id,redirect_uris)
+                VALUES ('${id}',ARRAY['${redirect}']);
+              INSERT INTO public.oauth_authorization_requests
+                (id,client_id,redirect_uri,scope,code_challenge,resource,expires_at)
+                VALUES ('${request}','${id}','${redirect}','milo.projects.read offline_access',
+                'sample-challenge','https://milogrowth.com/api/mcp',clock_timestamp()+interval '10 minutes');`);
+            const args = `'${owner}','${id}'`;
+            const prepare = `pilot_disconnect.prepare(${args},'${request}')`;
+            const generation = call(prepare);
+            expect(generation).toMatch(uuid);
+            const code = tag();
+            const refresh = tag();
+            const approve = `pilot_disconnect.approve(${args},'${request}','${generation}','${code}')`;
+            const exchange = `pilot_disconnect.mint(${args},'authorization_code','${code}','${tag()}','${refresh}','${redirect}','sample-challenge')`;
+            const rotate = `pilot_disconnect.mint(${args},'refresh_token','${refresh}','${tag()}','${tag()}',NULL,NULL)`;
+            if (kind !== "approval") expect(call(approve)).toBe("t");
+            if (kind === "refresh") expect(call(exchange)).toBe("t");
+            const issue = { approval: approve, code: exchange, refresh: rotate }[kind];
+            // disconnect returns void. Supply a non-empty completion marker for race().
+            const disconnect = `'closed' FROM pilot_disconnect.disconnect(${args})`;
+            const result = disconnectFirst
+              ? await race(op(disconnect), op(issue), undefined, end)
+              : await race(op(issue), op(disconnect), undefined, end);
+            const rollback = end === "ROLLBACK";
+            expect(result, id).toEqual(
+              disconnectFirst
+                ? { first: "closed", second: rollback ? "t" : "f" }
+                : { first: "t", second: "closed" },
+            );
+
+            // When the disconnect rolls back the waiting issuer must succeed
+            // exactly once. When issuance rolls back there must be no trace of it.
+            const issued = disconnectFirst ? rollback : !rollback;
+            const approved = Number(kind !== "approval" || issued);
+            const tokens = Number(kind === "refresh") + Number(kind !== "approval" && issued);
+            const rotated = Number(kind === "refresh" && issued);
+            const where = `WHERE user_id='${owner}' AND client_id='${id}'`;
+            const check = (closed: boolean) => {
+              const changed = closed ? "t" : "f";
+              expect(
+                sql(`
+                SELECT generation <> '${generation}', cutoff > '-infinity'
+                  FROM pilot_disconnect.pair WHERE owner_id='${owner}' AND client_id='${id}';
+                SELECT count(*), count(consumed_at) FROM public.oauth_authorization_requests WHERE id='${request}';
+                SELECT count(*), count(revoked_at) FROM public.oauth_consents ${where};
+                SELECT count(*), count(consumed_at) FROM public.oauth_authorization_codes ${where};
+                SELECT count(*), count(revoked_at), count(rotated_at), count(DISTINCT refresh_family_id)
+                  FROM public.oauth_tokens ${where};`),
+                id,
+              ).toBe(
+                [
+                  `${changed}|${changed}`,
+                  `1|${approved}`,
+                  `${approved}|${closed ? approved : 0}`,
+                  `${approved}|${closed || tokens > 0 ? approved : 0}`,
+                  `${tokens}|${closed ? tokens : 0}|${rotated}|${Number(tokens > 0)}`,
+                ].join("\n"),
+              );
+            };
+            if (disconnectFirst && rollback) {
+              check(false);
+              expect(call(disconnect)).toBe("closed");
+            }
+            check(true);
+            expect(call(none(prepare))).toBe("none");
+            expect(call(issue)).toBe("f");
+            check(true);
+          }
+        }
+      }
+      // Include all owners and clients to catch stray grants outside a tested pair.
+      expect(
+        sql(`
+        SELECT count(*), count(consumed_at) FROM public.oauth_authorization_requests;
+        SELECT count(*), count(consumed_at) FROM public.oauth_authorization_codes;
+        SELECT count(*), count(revoked_at) FROM public.oauth_consents;
+        SELECT count(*), count(revoked_at), count(rotated_at), count(DISTINCT refresh_family_id)
+          FROM public.oauth_tokens;`),
+      ).toBe("12|10\n10|10\n10|10\n8|8|2|6");
     } finally {
       const pid = join(data, "postmaster.pid");
       if (existsSync(pid)) {
