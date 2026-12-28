@@ -10,6 +10,13 @@ import {
   signupDestination,
 } from "./onboarding-guard";
 import type { Project } from "./types";
+import {
+  parseSignupInterest,
+  postSignupPath,
+  redirectFromAuthUrl,
+  startOAuthSignIn,
+} from "./auth-redirect";
+import { copyTaskSetup } from "./homepage-task";
 
 const project = (over: Partial<Project>): Project =>
   ({ id: "p1", businessName: "", setupComplete: false, ...over }) as Project;
@@ -141,5 +148,104 @@ describe("post-signup routing from pricing", () => {
     ])
       expect(signupDestination({ ...input, searchStr })).toBeNull();
     expect(signupDestination({ ...input, pathname: "/app/citation-review" })).toBeNull();
+  });
+});
+
+describe("a plan interrupted by required setup", () => {
+  const origin = "https://fixture.invalid";
+  // Preserve the order used in the authenticated layout. No providers or workspace calls.
+  function afterLogin(path: string, projects: Project[] = [], isOwner = false) {
+    const { pathname, search: searchStr } = new URL(path, origin);
+    const input = { pathname, searchStr, projects, activeProjectId: null, isOwner };
+    return (
+      signupDestination(input) ??
+      (!isOwner && onboardingRedirectNeeded(input)
+        ? { to: "/app/onboarding", search: copyTaskSetup(pathname, searchStr) }
+        : null)
+    );
+  }
+
+  it.each(["starter", "growth", "pro", "agency"])(
+    "keeps %s as interest through signup, password and both provider callbacks in all five regions",
+    async (plan) => {
+      for (const market of ["pl", "se", "dk", "uk", "eu"]) {
+        const interest = parseSignupInterest({ plan, market });
+        const path = postSignupPath(undefined, interest);
+        const firstSetup = { to: "/app/onboarding", search: { plan, market } };
+        expect(afterLogin(path)).toEqual(firstSetup);
+        expect(afterLogin(path, [complete])).toEqual({ to: "/app/billing", search: { plan } });
+        const billing = "/app/billing?plan=" + plan + "&market=" + market;
+        const target = postSignupPath(billing, null);
+        expect(afterLogin(new URL(target, origin).href)).toEqual(firstSetup);
+        expect(afterLogin(target, [incomplete])).toEqual(firstSetup);
+        for (const provider of ["google", "apple"] as const) {
+          let callback = "";
+          await startOAuthSignIn(provider, { origin, redirect: target }, async (_, options) => {
+            callback = options.redirect_uri;
+            return { redirected: true };
+          });
+          expect(afterLogin(redirectFromAuthUrl(callback))).toEqual(firstSetup);
+        }
+      }
+    },
+  );
+
+  it("preserves only the audit billing offer's paid plan and never redirects a ready user back to billing", () => {
+    const link = "/app/billing?plan=agency";
+    expect(afterLogin(link)).toEqual({ to: "/app/onboarding", search: { plan: "agency" } });
+    expect(afterLogin(link, [complete])).toBeNull();
+    expect(afterLogin(link, [], true)).toBeNull();
+    expect(
+      afterLogin(
+        "/app/billing/?plan=pro&market=se&currency=usd&checkout=success&site=private&copyFix=areaMissing",
+      ),
+    ).toEqual({
+      to: "/app/onboarding",
+      search: { plan: "pro", market: "se" },
+    });
+  });
+
+  it("drops invalid and duplicate fields independently and never invents a billing country", () => {
+    for (const suffix of ["&market=us", "&market=eu&market=uk", "&market=US&currency=USD"]) {
+      expect(afterLogin("/app/billing?plan=starter" + suffix)).toEqual({
+        to: "/app/onboarding",
+        search: { plan: "starter" },
+      });
+    }
+    for (const search of [
+      "?plan=starter&plan=starter",
+      "?plan=pro&plan=agency",
+      "?plan=unknown",
+      "?plan=freePreview&market=se",
+      "?market=uk",
+      "?plan=starter&owner=p",
+    ]) {
+      expect(afterLogin("/app/billing" + search)).toEqual({ to: "/app/onboarding", search: {} });
+    }
+    expect(afterLogin("/app?plan=growth&plan=agency", [complete])).toBeNull();
+    expect(afterLogin("/app?plan=freePreview&market=se")).toEqual({
+      to: "/app/onboarding",
+      search: { plan: "freePreview", market: "se" },
+    });
+  });
+
+  it("keeps the existing scoped task and reviewer flows separate from billing interest", () => {
+    const interest = parseSignupInterest({ plan: "pro", market: "pl" });
+    const task = "/app/plan?view=discover&copyFix=areaMissing&plan=agency";
+    expect(afterLogin(postSignupPath(task, interest))).toEqual({
+      to: "/app/onboarding",
+      search: { copyFix: "areaMissing" },
+    });
+    for (const path of [
+      "/app/citation-review?owner=synthetic&project=p",
+      "/app/connect?req=example",
+      "/app?owner=o&project=p&plan=agency",
+    ]) {
+      expect(afterLogin(postSignupPath(path, interest))).toBeNull();
+    }
+    expect(afterLogin("/app/billing/history?plan=growth")).toEqual({
+      to: "/app/onboarding",
+      search: {},
+    });
   });
 });

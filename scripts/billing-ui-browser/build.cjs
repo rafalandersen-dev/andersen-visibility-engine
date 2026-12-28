@@ -55,7 +55,15 @@ const FIXTURE_MODULES = {
 
 /** What each fixture-backed module re-exports from `fixture.js`. */
 const FIXTURE_EXPORTS = {
-  store: ["useStore", "setBillingProfile", "refreshEntitlement", "saveWorkspaceNow", "getState"],
+  store: [
+    "useStore",
+    "getConfirmedBillingCountry",
+    "useConfirmedBillingCountry",
+    "setBillingProfile",
+    "refreshEntitlement",
+    "saveWorkspaceNow",
+    "getState",
+  ],
   auth: ["useAuth"],
   shell: ["AppShell"],
   sandbox: ["StripeSandboxPanel"],
@@ -169,6 +177,7 @@ async function main() {
       // The dev visual-QA hardcode is explicitly OFF: a hardcoded Pro/active
       // account cannot establish provider, price, operation or recovery.
       "import.meta.env.DEV": "false",
+      "import.meta.env.VITE_TURNSTILE_SITE_KEY": '""',
       "import.meta.env.VITE_MILO_VISUAL_QA": '""',
     },
   });

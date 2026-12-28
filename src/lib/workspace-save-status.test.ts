@@ -42,6 +42,8 @@ vi.mock("sonner", () => ({
 
 import {
   hydrateForUser,
+  getConfirmedBillingCountry,
+  setBillingProfile,
   saveWorkspaceNow,
   resetStore,
   getState,
@@ -102,6 +104,60 @@ beforeEach(async () => {
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("billing profile confirmation across remounts", () => {
+  const profile = { customerType: "business", billingCountry: "SE" } as const;
+  const country = (userId = "user1") => getConfirmedBillingCountry(userId);
+  it("holds the rejected optimistic change after reopening the same account until retry succeeds", async () => {
+    expect(country()).toBeUndefined();
+    setBillingProfile(profile);
+    await saveWorkspaceNow();
+    expect(country()).toBe("SE");
+    setBillingProfile({ ...profile, billingCountry: "DK" });
+    h.backend.state.errors.apply = { message: "offline" };
+    await expect(saveWorkspaceNow()).rejects.toBeTruthy();
+    await hydrateForUser("user1");
+    expect(getState().billingProfile?.billingCountry).toBe("DK");
+    expect(country()).toBeNull();
+    delete h.backend.state.errors.apply;
+    await saveWorkspaceNow();
+    expect(country()).toBe("DK");
+  });
+  it("does not mistake an older successful save for the newest profile, even in one country", async () => {
+    const release = deferApply();
+    setBillingProfile(profile);
+    const pending = saveWorkspaceNow();
+    await flush();
+    expect(country()).toBeNull();
+    setBillingProfile({ ...profile, billingName: "Latest" });
+    release();
+    await pending;
+    expect(country()).toBeNull();
+    h.rpcOverride = null;
+    await saveWorkspaceNow();
+    expect(country()).toBe("SE");
+    editTitle("An unrelated pending change");
+    expect(country()).toBe("SE");
+    await saveWorkspaceNow();
+  });
+  it("never confirms an old profile after the account changes", async () => {
+    const release = deferApply();
+    setBillingProfile(profile);
+    const pending = saveWorkspaceNow();
+    await flush();
+    resetStore();
+    expect(country()).toBeNull();
+    h.rpcOverride = null;
+    h.backend.state.doc = { ...DOC, billingProfile: { ...profile, billingCountry: "PL" } };
+    await hydrateForUser("user2");
+    expect(country()).toBeNull();
+    expect(country("user2")).toBe("PL");
+    release();
+    await expect(pending).rejects.toThrow(/session changed/);
+    expect(country()).toBeNull();
+    expect(country("user2")).toBe("PL");
+  });
 });
 
 describe("basic lifecycle", () => {
