@@ -198,13 +198,14 @@ export function operationalNotifications(args: {
         continue;
       const asset =
         byId.get(opportunity.currentContentAssetId ?? "") ??
-        assets.find((a) => a.sourceOpportunityId === opportunity.id);
+        assets.find((a) => (a.opportunityId ?? a.sourceOpportunityId) === opportunity.id);
       if (asset?.livePublishStatus === "published") continue;
       const queued =
         asset &&
         queue.some(
           (q) =>
-            q.assetId === asset.id && ["pending", "publishing", "published"].includes(q.status),
+            q.assetId === asset.id &&
+            ["pending", "publishing", "published", "review_required"].includes(q.status),
         );
       if (queued || (asset && queue.some((q) => q.assetId === asset.id && q.status === "failed")))
         continue;

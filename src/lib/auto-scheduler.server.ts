@@ -22,6 +22,8 @@
  * inserted only AFTER the blob write succeeds, so a lost race can never leave
  * an armed row pointing at an asset that was never persisted.
  */
+import { z } from "zod";
+import { forecastInput } from "./schedule-forecast.contract";
 import type { ContentAsset, DiscoverySuggestion, Opportunity, Project, ServiceItem } from "./types";
 import {
   AutoSchedulerConfig,
@@ -67,12 +69,15 @@ export interface ProjectRunReport {
   generated: number;
   armed: number;
   held: number;
-  /** Slots left empty because candidates ran out even after Discover refill. */
+  /** Slots outside the quota-capped target. Never double count these as attempted work. */
+  quotaSkipped: number;
+  /** Empty slots within the target (missing candidates, failed or stopped work). */
   flaggedEmpty: number;
   /** Per-article notes: hook fallback, link remaps, arming refusals… */
   notes: string[];
   /** Recipient for the run-summary email (from the project config). */
   summaryEmailTo?: string;
+  summaryEmailStatus?: "accepted" | "unconfirmed" | "skipped";
   error?: string;
 }
 
@@ -85,6 +90,7 @@ class SchedulerPartialFailure extends Error {
     this.report = {
       ...report,
       held: Math.max(0, report.generated - report.armed),
+      flaggedEmpty: Math.max(0, report.target - report.generated),
       error: this.message,
     };
   }
@@ -172,7 +178,7 @@ export function buildAssetFromGeneration(
   return {
     id: gen.resultId ?? crypto.randomUUID(),
     knowledgeReferences: gen.knowledgeReferences,
-      sourceDependencies: gen.sourceDependencies,
+    sourceDependencies: gen.sourceDependencies,
     projectId: opp.projectId,
     opportunityId: opp.id,
     title: opp.title,
@@ -232,6 +238,52 @@ export function attachBestHook(asset: ContentAsset, nowIso: string): ContentAsse
 // The run
 // ---------------------------------------------------------------------------
 
+// Legacy partial schedules may omit cadence fields. Reject malformed supplied
+// values before claiming a lease instead of inventing new scheduling intent.
+const monthlyConfig = z.object({
+  enabled: z.literal(true),
+  weekdays: forecastInput.shape.weekdays.optional(),
+  publishTime: forecastInput.shape.publishTime.optional(),
+  timeZone: forecastInput.shape.timeZone.optional(),
+  mode: z.enum(["approve_first", "auto_publish"]).optional(),
+  summaryEmail: z
+    .string()
+    .trim()
+    .max(320)
+    .pipe(z.union([z.literal(""), z.string().email()]))
+    .optional(),
+});
+function savedConfig(project: Project) {
+  const checked = monthlyConfig.safeParse(project.autoScheduler);
+  return checked.success ? normalizeAutoSchedulerConfig(checked.data) : null;
+}
+
+interface MonthlyScope {
+  ownerId: string;
+  projectId: string;
+  cfg: AutoSchedulerConfig;
+  revision: number;
+}
+
+/** A lease serializes runners. The owner can still disable or edit the schedule. */
+async function monthlySnapshot({ ownerId, projectId, cfg, revision }: MonthlyScope) {
+  const { readSchedulerControl } = await import("./weekly-preparation.server");
+  const [control, row] = await Promise.all([
+    readSchedulerControl({ ownerId, projectId }),
+    readWorkspaceRow(ownerId),
+  ]);
+  if (!row || !Array.isArray(row.data.projects)) throw new Error("workspace_missing");
+  const matches = (row.data.projects as Project[]).filter((p) => p?.id === projectId);
+  if (
+    control.engine !== "monthly" ||
+    control.revision !== revision ||
+    matches.length !== 1 ||
+    JSON.stringify(savedConfig(matches[0])) !== JSON.stringify(cfg)
+  )
+    return null;
+  return { ws: row.data, project: matches[0] };
+}
+
 export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoScheduleRunSummary> {
   const planned = nextMonthOf(now);
   // Per-entity backend: list every workspace user (migrated ∪ legacy blob),
@@ -255,24 +307,38 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
       continue; // one unreadable workspace must not kill the whole run
     }
     const projects = Array.isArray(data.projects) ? (data.projects as Project[]) : [];
-    const enabled = projects.filter((p) => p.autoScheduler?.enabled === true);
+    const enabled = projects.filter(
+      (p) => typeof p?.id === "string" && p.autoScheduler?.enabled === true,
+    );
     if (!userId || enabled.length === 0) continue;
     summary.workspaces++;
     for (const project of enabled) {
-      const cfg = normalizeAutoSchedulerConfig(project.autoScheduler);
       let report: ProjectRunReport;
-      let monthlyConfirmed = false;
+      let scope: MonthlyScope | undefined;
       try {
         const { readSchedulerControl } = await import("./weekly-preparation.server");
         const control = await readSchedulerControl({ ownerId: userId, projectId: project.id });
         if (control.engine !== "monthly") continue;
-        monthlyConfirmed = true;
+        const cfg = savedConfig(project);
+        if (!cfg) throw new Error("invalid_scheduler_config");
+        const current = { ownerId: userId, projectId: project.id, cfg, revision: control.revision };
         const lease = await acquireSchedulerLease(
           userId,
           project.id,
           `${planned.year}-${String(planned.month).padStart(2, "0")}`,
         );
-        report = await runForProject(userId, project.id, now, planned, lease);
+        // This is the only post-claim read that precedes all work. A rejection
+        // here cannot hide an in-flight generation, so release our own token.
+        const snapshot = await monthlySnapshot(current).catch(async (error) => {
+          await releaseSchedulerLease(userId, project.id, lease);
+          throw error;
+        });
+        if (!snapshot) {
+          await releaseSchedulerLease(userId, project.id, lease);
+          continue;
+        }
+        scope = current;
+        report = await runForProject(current, snapshot, now, planned, lease);
         try {
           await releaseSchedulerLease(userId, project.id, lease);
         } catch (error) {
@@ -285,25 +351,31 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
             : {
                 projectId: project.id,
                 projectName: project.businessName || project.name,
-                mode: cfg.mode,
+                mode:
+                  project.autoScheduler?.mode === "auto_publish" ? "auto_publish" : "approve_first",
                 slots: 0,
                 remainingQuota: 0,
                 target: 0,
                 generated: 0,
                 armed: 0,
                 held: 0,
+                quotaSkipped: 0,
                 flaggedEmpty: 0,
                 notes: [],
-                // The owner must hear about a run that failed outright (a typo'd
-                // time zone would otherwise fail silently every month forever).
-                ...(monthlyConfirmed && cfg.summaryEmail ? { summaryEmailTo: cfg.summaryEmail } : {}),
+                // Only a verified monthly snapshot can authorize an error report.
+                ...(scope?.cfg.summaryEmail ? { summaryEmailTo: scope.cfg.summaryEmail } : {}),
                 error: e instanceof Error ? e.message : String(e),
               };
       }
       summary.projects.push(report);
       // Email + heartbeat PER PROJECT, not at the end: a run that exceeds the
       // cron HTTP timeout mid-way still reports every project it completed.
-      await sendSummaryEmail(report, planned).catch(() => undefined);
+      if (scope && report.summaryEmailTo) {
+        report.summaryEmailStatus = await sendSummaryEmail(scope, report, planned).catch(
+          () => "unconfirmed" as const,
+        );
+        if (report.summaryEmailStatus !== "accepted") delete report.summaryEmailTo;
+      }
       await db
         .rpc("record_cron_heartbeat", {
           job: "monthly-auto-scheduler",
@@ -314,6 +386,8 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
               generated: p.generated,
               armed: p.armed,
               held: p.held,
+              quotaSkipped: p.quotaSkipped,
+              summaryEmailStatus: p.summaryEmailStatus ?? null,
               error: p.error ?? null,
             })),
           } as unknown as Record<string, unknown>,
@@ -328,19 +402,13 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
 }
 
 async function runForProject(
-  userId: string,
-  projectId: string,
+  scope: MonthlyScope,
+  { ws, project }: { ws: WorkspaceData; project: Project },
   now: Date,
   planned: { year: number; month: number },
   lease: string,
 ): Promise<ProjectRunReport> {
-  const row = await readWorkspaceRow(userId);
-  if (!row) throw new Error("workspace_missing");
-  const ws = row.data;
-  const projects = Array.isArray(ws.projects) ? (ws.projects as Project[]) : [];
-  const project = projects.find((p) => p.id === projectId);
-  if (!project) throw new Error("project_missing");
-  const cfg = normalizeAutoSchedulerConfig(project.autoScheduler);
+  const { ownerId: userId, projectId, cfg } = scope;
   const services = (Array.isArray(ws.services) ? (ws.services as ServiceItem[]) : []).filter(
     (s) => (s as { projectId?: string }).projectId === projectId,
   );
@@ -359,10 +427,23 @@ async function runForProject(
     generated: 0,
     armed: 0,
     held: 0,
+    quotaSkipped: 0,
     flaggedEmpty: 0,
     notes: [],
     ...(cfg.summaryEmail ? { summaryEmailTo: cfg.summaryEmail } : {}),
   };
+
+  async function mayStartWork() {
+    if (!(await monthlySnapshot(scope))) {
+      report.error = "scheduler_context_changed";
+      report.flaggedEmpty = report.target - report.generated;
+      report.held = report.generated - report.armed;
+      delete report.summaryEmailTo;
+      return false;
+    }
+    await assertSchedulerLease(userId, projectId, lease);
+    return true;
+  }
 
   // ---- 1. Slots, quota, target -------------------------------------------
   const booked = await bookedInstants(
@@ -381,6 +462,14 @@ async function runForProject(
   // Remaining quota already excludes prior usage. Remove delivered drafts from
   // calendar capacity first, then cap only the new work by remaining quota.
   report.target = runTarget(slots.length, report.remainingQuota);
+  report.quotaSkipped = report.slots - report.target;
+  if (report.quotaSkipped > 0) {
+    report.notes.push(
+      report.quotaSkipped === 1
+        ? "The monthly content quota left one slot unfilled."
+        : "The monthly content quota left " + report.quotaSkipped + " slots unfilled.",
+    );
+  }
   if (report.target === 0) return report;
 
   // ---- 2. Sitemap first (page-map rule: never let the model guess paths) --
@@ -402,7 +491,11 @@ async function runForProject(
     ).filter((sug) => sug.projectId === projectId);
     let refill = refillableSuggestions(suggestions, needed);
     if (refill.length < needed) {
-      await assertSchedulerLease(userId, projectId, lease);
+      try {
+        if (!(await mayStartWork())) return report;
+      } catch (error) {
+        throw new SchedulerPartialFailure(report, error);
+      }
       // Live Discover, exactly like the Plan page button.
       const fresh = await generateOpportunitiesCore(
         userId,
@@ -418,7 +511,7 @@ async function runForProject(
           error instanceof UsageLimitError ||
           error instanceof AiExpenseUnavailableError
         )
-          throw error;
+          throw new SchedulerPartialFailure(report, error);
         return null;
       });
       if (fresh?.opportunities?.length) {
@@ -528,7 +621,14 @@ async function runForProject(
       if (!p.armable || !persisted.result.newAssetIds.includes(p.asset.id)) continue;
       try {
         const { armSchedulerPublication } = await import("./scheduler-approval.server");
-        await armSchedulerPublication(userId, p.asset, liveProject, [...content, ...prepared.map(item => item.asset), p.asset], lease, p.slot.publishAt);
+        await armSchedulerPublication(
+          userId,
+          p.asset,
+          liveProject,
+          [...content, ...prepared.map((item) => item.asset), p.asset],
+          lease,
+          p.slot.publishAt,
+        );
       } catch {
         report.notes.push(`"${p.asset.title}": queue insert failed — left as a ready draft.`);
         continue;
@@ -556,7 +656,7 @@ async function runForProject(
   }
   for (const [i, opportunity] of candidates.entries()) {
     try {
-      await assertSchedulerLease(userId, projectId, lease);
+      if (!(await mayStartWork())) return report;
     } catch (error) {
       throw new SchedulerPartialFailure(report, error);
     }
@@ -658,16 +758,23 @@ function suggestionToOpportunity(sug: DiscoverySuggestion): Opportunity {
 // Summary email (direct Resend — no user session in a cron context)
 // ---------------------------------------------------------------------------
 
+type SummaryStatus = NonNullable<ProjectRunReport["summaryEmailStatus"]>;
+const inFlightSummaries = new Set<string>();
+
 async function sendSummaryEmail(
+  scope: MonthlyScope,
   report: ProjectRunReport,
   planned: { year: number; month: number },
-): Promise<void> {
+): Promise<SummaryStatus> {
   const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey || !report.summaryEmailTo) return;
+  if (!apiKey || !report.summaryEmailTo || report.summaryEmailTo !== scope.cfg.summaryEmail)
+    return "skipped";
   const monthLabel = `${planned.year}-${String(planned.month).padStart(2, "0")}`;
   const lines = [
     `<p><strong>${escapeHtml(report.projectName)}</strong> — auto-scheduler run for ${monthLabel}.</p>`,
-    `<p>Slots: ${report.slots} · Quota left: ${report.remainingQuota < 0 ? "unlimited" : report.remainingQuota} · Drafted: ${report.generated} · Armed: ${report.armed} · Held for review: ${report.held} · Empty: ${report.flaggedEmpty}</p>`,
+    report.error && report.slots === 0
+      ? ""
+      : `<p>Slots: ${report.slots} · Quota at start: ${report.remainingQuota < 0 ? "unlimited" : report.remainingQuota} · Drafted: ${report.generated} · Armed: ${report.armed} · Held for review: ${report.held} · Empty: ${report.slots - report.generated}</p>`,
     report.mode === "approve_first"
       ? `<p>Nothing publishes until you approve it: review the drafts in Milo → Content, approve, and drop them on the calendar.</p>`
       : `<p>Armed articles go live automatically at their slot time. Anything held needs your review in Milo.</p>`,
@@ -676,16 +783,39 @@ async function sendSummaryEmail(
       : "",
     report.error ? `<p style="color:#b91c1c">Run error: ${escapeHtml(report.error)}</p>` : "",
   ];
-  await fetch("https://api.resend.com/emails", {
-    method: "POST",
-    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      from: "Milo Growth <noreply@milogrowth.com>",
-      to: [report.summaryEmailTo],
-      subject: `Milo auto-scheduler — ${report.projectName}: ${report.generated} drafted for ${monthLabel}`,
-      html: lines.filter(Boolean).join("\n"),
-    }),
-  }).catch(() => undefined);
+  const body = JSON.stringify({
+    from: "Milo Growth <noreply@milogrowth.com>",
+    to: [report.summaryEmailTo],
+    subject: `Milo auto-scheduler — ${report.projectName}: ${report.generated} drafted for ${monthLabel}`,
+    html: lines.filter(Boolean).join("\n"),
+  });
+  // Identical overlapping calls share an in-flight guard and a provider key across
+  // workers. Only the digest goes in the header, never an address or project ID.
+  const bytes = new TextEncoder().encode(
+    JSON.stringify([scope.ownerId, scope.projectId, monthLabel, body]),
+  );
+  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+  const key =
+    "monthly-summary-" + Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("");
+  if (!(await monthlySnapshot(scope))) return "skipped";
+  if (inFlightSummaries.has(key)) return "skipped";
+  inFlightSummaries.add(key);
+  try {
+    const response = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      signal: AbortSignal.timeout(10_000),
+      redirect: "error",
+      headers: {
+        Authorization: "Bearer " + apiKey,
+        "Content-Type": "application/json",
+        "Idempotency-Key": key,
+      },
+      body,
+    });
+    return response.ok ? "accepted" : "unconfirmed";
+  } finally {
+    inFlightSummaries.delete(key);
+  }
 }
 
 function escapeHtml(s: string): string {

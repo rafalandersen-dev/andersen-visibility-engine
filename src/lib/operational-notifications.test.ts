@@ -159,6 +159,32 @@ describe("server operational alert conditions", () => {
       ).toBe(false);
     }
   });
+  it("keeps a held publication out of manual reminders until the queue is cleared", () => {
+    const held = {
+      projects: [{ ...project, autoScheduler: undefined }],
+      now: new Date("2026-09-06T10:00:00Z"),
+      assets: [{ ...asset, scheduledPublishStatus: "review_required" as const }],
+      opportunities: [opportunity],
+    };
+    expect(scan({ ...held, scheduled: [{ ...scheduled, status: "review_required" }] })).toEqual([]);
+    expect(scan({ ...held, scheduled: [{ ...scheduled, status: "cancelled" }] })).toMatchObject([
+      { kind: "manual_overdue", targetId: opportunity.id },
+    ]);
+  });
+  it.each([
+    { opportunityId: opportunity.id },
+    { sourceOpportunityId: opportunity.id },
+    { opportunityId: opportunity.id, sourceOpportunityId: "old" },
+  ])("recognizes a held publication through %o without a current asset pointer", (link) => {
+    const events = scan({
+      projects: [{ ...project, autoScheduler: undefined }],
+      now: new Date("2026-09-06T10:00:00Z"),
+      assets: [{ ...asset, ...link }],
+      opportunities: [{ ...opportunity, currentContentAssetId: undefined }],
+      scheduled: [{ ...scheduled, status: "review_required" }],
+    });
+    expect(events).toEqual([]);
+  });
   it("keeps the same failure incident key across CMS retries", () => {
     const first = scan({
       assets: [asset],

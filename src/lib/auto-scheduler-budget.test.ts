@@ -8,6 +8,7 @@ import type { ContentAsset, Opportunity } from "./types";
 
 const mocks = vi.hoisted(() => ({
   control: vi.fn(),
+  users: vi.fn(),
   remaining: vi.fn(),
   generate: vi.fn(),
   discover: vi.fn(),
@@ -42,7 +43,7 @@ vi.mock("./ai.functions", () => ({
   generateOpportunitiesCore: mocks.discover,
 }));
 vi.mock("./workspace.server", () => ({
-  listWorkspaceUserIds: async () => ["user"],
+  listWorkspaceUserIds: mocks.users,
   readWorkspaceRow: mocks.read,
   mutateWorkspace: mocks.mutate,
 }));
@@ -67,7 +68,8 @@ const now = new Date("2026-09-25T06:00:00Z");
 let workspace: WorkspaceData;
 beforeEach(() => {
   vi.clearAllMocks();
-  mocks.control.mockResolvedValue({ engine: "monthly" });
+  mocks.users.mockResolvedValue(["user"]);
+  mocks.control.mockResolvedValue({ engine: "monthly", revision: 1 });
   vi.stubEnv("RESEND_API_KEY", "");
   mocks.remaining.mockResolvedValue(3);
   mocks.queue.mockReturnValue({ data: [], error: null });
@@ -183,7 +185,15 @@ describe("autopilot budget failures", () => {
     const result = await runMonthlyAutoScheduler(now);
     expect(mocks.generate).toHaveBeenCalledTimes(1);
     expect(workspace.content).toHaveLength(1);
-    expect(result.projects[0]).toMatchObject({ error: "Ownership unknown", generated: 1, held: 1 });
+    expect(result.projects[0]).toMatchObject({
+      error: "Ownership unknown",
+      generated: 1,
+      held: 1,
+      slots: 9,
+      target: 3,
+      quotaSkipped: 6,
+      flaggedEmpty: 2,
+    });
     expect(mocks.releaseLease).not.toHaveBeenCalled();
   });
   it("stops before discovery or generation if the quota cannot be read", async () => {
@@ -375,8 +385,266 @@ describe("autopilot budget failures", () => {
       mocks.discover.mockRejectedValue(failure);
       const summary = await runMonthlyAutoScheduler(now);
       expect(mocks.discover.mock.calls[0][2]).toEqual({ enforceLimit: true });
+      expect(summary.projects[0]).toMatchObject({
+        slots: 9,
+        remainingQuota: 3,
+        target: 3,
+        generated: 0,
+        quotaSkipped: 6,
+        flaggedEmpty: 3,
+      });
       expect(summary.projects[0].error).toContain("AI work is paused");
       expect(mocks.generate).not.toHaveBeenCalled();
     },
   );
+});
+
+describe("monthly automation authorization and summaries", () => {
+  const recipient = "fixture@example.test";
+  const send = vi.fn();
+  const project = () => (workspace.projects as Array<Record<string, unknown>>)[0];
+  const config = { enabled: true, mode: "approve_first", summaryEmail: recipient };
+  const draft = { markdown: "Prepared", hookProposals: [] };
+  beforeEach(() => {
+    vi.stubGlobal("fetch", send);
+    vi.stubEnv("RESEND_API_KEY", "synthetic");
+    send.mockReset().mockResolvedValue(new Response(null, { status: 200 }));
+    project().autoScheduler = { ...config };
+    mocks.generate.mockResolvedValue(draft);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("keeps an invalid weekly schedule out of the monthly report", async () => {
+    project().autoScheduler = { ...config, weekdays: "3" };
+    mocks.control.mockResolvedValue({ engine: "weekly", revision: 2 });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(result.projects).toEqual([]);
+    expect(mocks.acquire).not.toHaveBeenCalled();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each(["workspace", "control"])(
+    "releases the acquired token if the pre-work %s read fails",
+    async (source) => {
+      if (source === "workspace")
+        mocks.read
+          .mockResolvedValueOnce({ data: workspace })
+          .mockRejectedValueOnce(new Error("unavailable"));
+      else
+        mocks.control
+          .mockResolvedValueOnce({ engine: "monthly", revision: 1 })
+          .mockRejectedValueOnce(new Error("unavailable"));
+      mocks.acquire.mockResolvedValueOnce("no-work-token");
+      const result = await runMonthlyAutoScheduler(now);
+      expect(result.projects[0].error).toBe("unavailable");
+      expect(mocks.releaseLease).toHaveBeenCalledExactlyOnceWith("user", "p1", "no-work-token");
+      expect(mocks.remaining).not.toHaveBeenCalled();
+      expect(mocks.generate).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("isolates malformed schedules from valid projects and later workspaces before any claim", async () => {
+    mocks.users.mockResolvedValue(["user", "second"]);
+    const good = { id: "good", name: "Valid", autoScheduler: { enabled: true } };
+    const invalid = [
+      { weekdays: "2" },
+      { timeZone: 1 },
+      { timeZone: "bad zone" },
+      { summaryEmail: 42 },
+      { publishTime: "25:61" },
+    ].map((fields, i) => ({
+      id: "bad" + i,
+      name: "Invalid",
+      autoScheduler: { enabled: true, ...fields },
+    }));
+    mocks.read.mockImplementation(async (ownerId) => ({
+      data: {
+        ...workspace,
+        projects: ownerId === "user" ? [null, ...invalid, good] : [{ ...good, id: "later" }],
+      },
+    }));
+    mocks.remaining.mockResolvedValue(0);
+    const result = await runMonthlyAutoScheduler(now);
+    expect(mocks.acquire.mock.calls.map(([user, id]) => [user, id])).toEqual([
+      ["user", "good"],
+      ["second", "later"],
+    ]);
+    expect(result.projects.filter((p) => p.error === "invalid_scheduler_config")).toHaveLength(
+      invalid.length,
+    );
+    expect(result.projects.filter((p) => !p.error).map((p) => p.projectId)).toEqual([
+      "good",
+      "later",
+    ]);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("suppresses overlapping identical summaries and uses a stable, opaque provider key for replays", async () => {
+    mocks.remaining.mockResolvedValue(0);
+    let finish!: (response: Response) => void;
+    send.mockImplementationOnce(
+      () =>
+        new Promise<Response>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const first = runMonthlyAutoScheduler(now);
+    await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+    try {
+      const second = await runMonthlyAutoScheduler(now);
+      expect(second.projects[0].summaryEmailStatus).toBe("skipped");
+      expect(send).toHaveBeenCalledOnce();
+    } finally {
+      finish(new Response(null, { status: 200 }));
+      await first;
+    }
+    await runMonthlyAutoScheduler(now);
+    await runMonthlyAutoScheduler(new Date("2026-10-25T06:00:00Z"));
+    const keys = send.mock.calls.map(([, init]) => init.headers["Idempotency-Key"]);
+    expect(keys).toHaveLength(3);
+    expect(keys[0]).toMatch(/^monthly-summary-[a-f0-9]{64}$/);
+    expect(keys[0]).toEqual(keys[1]);
+    expect(keys[0]).not.toEqual(keys[2]);
+  });
+
+  it("uses a separate provider key for equal reports from different projects", async () => {
+    workspace.projects = [project(), { ...project(), id: "p2" }];
+    mocks.remaining.mockResolvedValue(0);
+    await runMonthlyAutoScheduler(now);
+    expect(send).toHaveBeenCalledTimes(2);
+    const [a, b] = send.mock.calls.map(([, init]) => init);
+    expect(a.body).toBe(b.body);
+    expect(a.headers["Idempotency-Key"]).not.toEqual(b.headers["Idempotency-Key"]);
+  });
+
+  it.each(["approve_first", "auto_publish"])(
+    "stops %s when already disabled on the reread under lease",
+    async (mode) => {
+      project().autoScheduler = { ...config, mode };
+      mocks.read.mockResolvedValueOnce({ data: structuredClone(workspace) });
+      project().autoScheduler = { ...config, mode, enabled: false };
+      await runMonthlyAutoScheduler(now);
+      expect(mocks.releaseLease).toHaveBeenCalledOnce();
+      expect(mocks.remaining).not.toHaveBeenCalled();
+      expect(mocks.generate).not.toHaveBeenCalled();
+      expect(mocks.insert).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("checks again before paid discovery after the quota read", async () => {
+    workspace.opportunities = [];
+    mocks.remaining.mockImplementationOnce(async () => {
+      project().autoScheduler = { ...config, enabled: false };
+      return 1;
+    });
+    await runMonthlyAutoScheduler(now);
+    expect(mocks.discover).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("retains the in-flight draft but stops the remaining work when disabled", async () => {
+    mocks.generate.mockImplementationOnce(async () => {
+      project().autoScheduler = { ...config, enabled: false };
+      return draft;
+    });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(mocks.generate).toHaveBeenCalledTimes(1);
+    expect(workspace.content).toHaveLength(1);
+    expect(result.projects[0]).toMatchObject({
+      generated: 1,
+      held: 1,
+      armed: 0,
+      flaggedEmpty: 2,
+      error: "scheduler_context_changed",
+    });
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { engine: "weekly", revision: 2 },
+    { engine: "paused", revision: 2 },
+    { engine: "monthly", revision: 2 },
+  ])("rejects a control change before generation %o", async (control) => {
+    mocks.remaining.mockImplementationOnce(async () => {
+      mocks.control.mockResolvedValue(control);
+      return 1;
+    });
+    await runMonthlyAutoScheduler(now);
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "replacement@example.test"])(
+    "does not send an error report after a recipient change to %s",
+    async (summaryEmail) => {
+      mocks.remaining.mockImplementationOnce(async () => {
+        project().autoScheduler = { ...config, summaryEmail };
+        throw new UsageUnavailableError("contentGeneration");
+      });
+      const result = await runMonthlyAutoScheduler(now);
+      expect(result.projects[0].error).toContain("AI work is paused");
+      expect(result.projects[0].summaryEmailTo).toBeUndefined();
+      expect(result.projects[0].summaryEmailStatus).toBe("skipped");
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["engine", "unavailable", "duplicate"])(
+    "checks authority again immediately before sending: %s",
+    async (change) => {
+      mocks.remaining.mockResolvedValue(0);
+      mocks.releaseLease.mockImplementationOnce(async () => {
+        if (change === "engine") mocks.control.mockResolvedValue({ engine: "weekly", revision: 2 });
+        if (change === "unavailable") mocks.read.mockRejectedValueOnce(new Error("unavailable"));
+        if (change === "duplicate") workspace.projects = [project(), project()];
+      });
+      await runMonthlyAutoScheduler(now);
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("reports all quota-skipped slots and records a rejected summary without retry", async () => {
+    send.mockResolvedValueOnce(new Response(null, { status: 403 }));
+    mocks.remaining.mockResolvedValue(0);
+    const report = (await runMonthlyAutoScheduler(now)).projects[0];
+    expect(report).toMatchObject({
+      slots: 9,
+      quotaSkipped: 9,
+      generated: 0,
+      summaryEmailStatus: "unconfirmed",
+    });
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledOnce();
+    const request = send.mock.calls[0][1];
+    expect(request.signal).toBeInstanceOf(AbortSignal);
+    expect(JSON.parse(request.body).html).toContain("Empty: 9");
+    expect(mocks.heartbeat.mock.calls[0][1].summary.projects[0]).toMatchObject({
+      quotaSkipped: 9,
+      summaryEmailStatus: "unconfirmed",
+    });
+    expect(JSON.stringify(mocks.heartbeat.mock.calls)).not.toContain(recipient);
+  });
+
+  it("distinguishes quota at start from available slots and only uses the unchanged recipient", async () => {
+    mocks.remaining.mockResolvedValue(2);
+    const report = (await runMonthlyAutoScheduler(now)).projects[0];
+    expect(report).toMatchObject({
+      slots: 9,
+      quotaSkipped: 7,
+      generated: 2,
+      flaggedEmpty: 0,
+      summaryEmailStatus: "accepted",
+    });
+    expect(send).toHaveBeenCalledOnce();
+    const body = JSON.parse(send.mock.calls[0][1].body);
+    expect(body.to).toEqual([recipient]);
+    expect(body.html).toContain("Quota at start: 2");
+    expect(body.html).toContain("Empty: 7");
+  });
 });
