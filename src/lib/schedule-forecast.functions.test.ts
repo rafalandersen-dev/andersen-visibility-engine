@@ -60,3 +60,11 @@ it.each(["remaining", "budget", "userId", "mode", "summaryEmail", "projects"])(
     expect(f.read).not.toHaveBeenCalled();
   },
 );
+
+it.each(["Unknown/Invalid", "+02:00", " UTC ", ""])(
+  "checks zone %j before any workspace read",
+  async (timeZone) => {
+    await expect(call({ context, data: { ...input, timeZone } })).rejects.toThrow();
+    expect(f.read).not.toHaveBeenCalled();
+  },
+);

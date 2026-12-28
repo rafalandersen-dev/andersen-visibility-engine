@@ -18,8 +18,10 @@ const en = {
     "Weekly preparation is active for this project. Its drafts are excluded from this monthly estimate.",
   paused:
     "Preparation is paused for this project. Its drafts are excluded from this monthly estimate.",
+  invalidZone:
+    "Use a time zone such as Europe/Stockholm. Save a valid zone to see weekly preparation.",
   detail:
-    "Each open slot could use one draft from this month’s shared allowance (UTC). This estimate reserves nothing. Milo checks capacity and AI availability again before generation.",
+    "Preparing now could use one draft per open slot from this month’s shared allowance. Monthly preparation is scheduled for the 25th at 06:00 UTC. Saving won’t start a run or reserve drafts. Milo checks capacity and AI availability again before generation.",
 };
 export const forecastCopy: Record<OnboardingLanguage, typeof en> = {
   en,
@@ -40,8 +42,10 @@ export const forecastCopy: Record<OnboardingLanguage, typeof en> = {
     refresh: "Uppdatera",
     weekly: "Projektet har veckovis förberedelse. Dess utkast ingår inte i månadsprognosen.",
     paused: "Förberedelserna för projektet är pausade. Dess utkast ingår inte i månadsprognosen.",
+    invalidZone:
+      "Ange en tidszon, till exempel Europe/Stockholm. Spara en giltig tidszon för att se veckoplanen.",
     detail:
-      "Varje ledig plats kan kräva ett utkast från den gemensamma kvoten för den här månaden (UTC). Prognosen reserverar inget. Milo kontrollerar kvoten och tillgången till AI igen före generering.",
+      "Vid förberedelse nu kan varje ledig plats kräva ett utkast från månadens gemensamma kvot. Nästa månad förbereds den 25:e kl. 06:00 UTC. Att spara startar ingen körning och reserverar inga utkast. Milo kontrollerar kvoten och tillgången till AI igen före generering.",
   },
   pl: {
     title: "Prognoza wersji roboczych",
@@ -61,8 +65,10 @@ export const forecastCopy: Record<OnboardingLanguage, typeof en> = {
       "Projekt ma włączone przygotowanie tygodniowe. Jego wersje robocze są pomijane w prognozie miesięcznej.",
     paused:
       "Przygotowanie treści w tym projekcie jest wstrzymane. Jego wersje robocze są pomijane w prognozie miesięcznej.",
+    invalidZone:
+      "Wpisz strefę czasową, np. Europe/Warsaw. Zapisz poprawną strefę, aby zobaczyć plan tygodniowy.",
     detail:
-      "Każdy wolny termin może wymagać jednej wersji roboczej ze wspólnego limitu na bieżący miesiąc (UTC). Prognoza niczego nie rezerwuje. Milo ponownie sprawdzi limit i dostępność AI przed generowaniem.",
+      "Przygotowanie treści teraz może zużyć po jednej wersji roboczej ze wspólnego limitu na każdy wolny termin. Milo planuje kolejny miesiąc 25. dnia miesiąca o 06:00 UTC. Zapisanie ustawień nie uruchamia planowania ani nie rezerwuje limitu. Przed generowaniem Milo sprawdzi limit i dostępność AI.",
   },
   da: {
     title: "Prognose for udkast",
@@ -82,7 +88,9 @@ export const forecastCopy: Record<OnboardingLanguage, typeof en> = {
       "Dette projekt bruger ugentlig forberedelse. Projektets udkast er udeladt af månedsprognosen.",
     paused:
       "Forberedelsen er sat på pause for dette projekt. Projektets udkast er udeladt af månedsprognosen.",
+    invalidZone:
+      "Angiv en tidszone, f.eks. Europe/Copenhagen. Gem en gyldig tidszone for at se ugeplanen.",
     detail:
-      "Hver ledig tid kan bruge ét udkast fra den fælles kvote for denne måned (UTC). Prognosen reserverer intet. Milo tjekker kvoten og adgangen til AI igen før generering.",
+      "Hvis du forbereder nu, kan hver ledig tid bruge ét udkast fra månedens fælles kvote. Næste måned forberedes den 25. kl. 06:00 UTC. Når du gemmer, starter du ingen kørsel og reserverer ingen udkast. Milo tjekker kvoten og adgangen til AI igen før generering.",
   },
 };

@@ -28,6 +28,8 @@ it.each(["en", "pl", "sv", "da"] as const)(
     const h = render(ready, locale),
       t = forecastCopy[locale];
     expect(h).toContain("2027");
+    expect(h).toContain("25");
+    expect(h).toContain("06:00 UTC");
     expect(h).toContain("2026");
     for (const word of [t.title, t.selected, t.total, t.short, t.refresh])
       expect(h).toContain(word);

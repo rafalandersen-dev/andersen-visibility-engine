@@ -1,5 +1,24 @@
 import { z } from "zod";
 
+// Only named time zones are portable between the browser and the scheduler.
+// A fixed offset can also become wrong at the next daylight saving transition.
+export function validScheduleZone(zone: unknown): zone is string {
+  if (
+    typeof zone !== "string" ||
+    !zone ||
+    zone.length > 96 ||
+    zone.trim() !== zone ||
+    /^[+-]/.test(zone)
+  )
+    return false;
+  try {
+    new Intl.DateTimeFormat("en", { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // The owner is a stale-session check only. No submitted plan, queue,
 // allowance, project names, notification addresses or publication mode.
 export const forecastInput = z
@@ -15,11 +34,7 @@ export const forecastInput = z
       .max(7)
       .refine((a) => a.length === new Set(a).size),
     publishTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-    timeZone: z
-      .string()
-      .min(1)
-      .max(96)
-      .refine((s) => s.trim() === s),
+    timeZone: z.string().min(1).max(96).refine(validScheduleZone),
   })
   .strict();
 export type ForecastRequest = z.infer<typeof forecastInput>;

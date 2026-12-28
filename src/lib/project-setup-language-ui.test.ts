@@ -46,6 +46,7 @@ vi.mock("@/lib/store", () => ({
 }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ isOwner: false }) }));
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => state.locale,
   useT: () => (key: string, values?: Record<string, string | number>) =>
     translate(state.locale, key, values),
 }));
@@ -57,7 +58,9 @@ vi.mock("@/components/AppShell", () => ({
   AppShell: ({ children, actions }: { children: ReactNode; actions: ReactNode }) =>
     createElement("main", null, actions, children),
 }));
-vi.mock("@/components/WeeklyPreparationPanel", () => ({ WeeklyPreparationPanel: () => null }));
+vi.mock("@/components/WeeklyPreparationPanel", () => ({
+  WeeklyPreparationPanel: () => "WEEKLY-PANEL",
+}));
 vi.mock("@/components/BrandIntelligenceCard", () => ({ BrandIntelligenceCard: () => null }));
 vi.mock("@/components/ClaudeConnectorCard", () => ({ ClaudeConnectorCard: () => null }));
 vi.mock("@/lib/wordpress.functions", () => ({
@@ -229,5 +232,62 @@ it("falls back to a legacy content language when the newer field is missing", ()
   expect(state.update).toHaveBeenCalledWith(
     "project",
     expect.objectContaining({ primaryLanguage: "Danish", primaryContentLanguage: "da" }),
+  );
+});
+
+const schedule = {
+  enabled: true,
+  mode: "approve_first" as const,
+  weekdays: [2, 4],
+  timeZone: "Europe/Stockholm",
+  publishTime: "09:00",
+};
+it.each(["", "Unknown/Invalid", " Europe/Stockholm ", "02:00", "+02:00"])(
+  "blocks a newly mistyped zone %j without touching the old schedule",
+  (timeZone) => {
+    state.project = { ...state.project!, autoScheduler: schedule };
+    state.form = { ...state.project, autoScheduler: { ...schedule, timeZone } };
+    const html = render();
+    expect(html).toContain('aria-invalid="true"');
+    expect(html).toContain("WEEKLY-PANEL");
+    save();
+    expect(state.update).not.toHaveBeenCalled();
+    expect(state.navigate).not.toHaveBeenCalled();
+  },
+);
+it.each([true, false])("keeps a legacy invalid zone editable when enabled is %s", (enabled) => {
+  state.project = {
+    ...state.project!,
+    autoScheduler: { ...schedule, enabled, timeZone: "Malmö/Sweden" },
+  };
+  state.form = state.project;
+  const html = render();
+  expect(html).toContain("Malmö/Sweden");
+  expect(html).not.toContain("WEEKLY-PANEL");
+  expect(state.update).not.toHaveBeenCalled();
+  state.form = {
+    ...state.form!,
+    autoScheduler: { ...schedule, enabled, timeZone: "America/Los_Angeles" },
+  };
+  expect(render()).not.toContain("WEEKLY-PANEL");
+  save();
+  expect(state.update).toHaveBeenCalledWith(
+    "project",
+    expect.objectContaining({ autoScheduler: state.form.autoScheduler }),
+  );
+  state.project = state.form;
+  expect(render()).toContain("WEEKLY-PANEL");
+});
+it("allows a broken schedule to be stopped without silently changing its saved zone", () => {
+  state.project = { ...state.project!, autoScheduler: { ...schedule, timeZone: "old-mistake" } };
+  state.form = {
+    ...state.project!,
+    autoScheduler: { ...state.project.autoScheduler!, enabled: false },
+  };
+  render();
+  save();
+  expect(state.update).toHaveBeenCalledWith(
+    "project",
+    expect.objectContaining({ autoScheduler: state.form.autoScheduler }),
   );
 });
