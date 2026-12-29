@@ -31,7 +31,11 @@ import {
 } from "@/lib/email-languages";
 
 const searchSchema = z.object({
-  mode: z.enum(["login", "register", "reset"]).optional(),
+  // Accept the signup alias on input and keep generated links canonical.
+  mode: z
+    .enum(["login", "register", "reset", "signup"])
+    .optional()
+    .transform((mode) => (mode === "signup" ? "register" : mode)),
   message: z.string().optional(),
   redirect: z.string().optional(),
   // Public entry points (free audit, market pages, pricing) say where the visitor came from and which

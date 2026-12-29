@@ -926,7 +926,8 @@ export async function insertAuditSetup(
 /** The audit imports one entity against the revision it actually read. A conflict must re-read before writing. */
 export const auditSaveDeps = {
   getState,
-  reloadWorkspaceForUser,
+  // Ignore device selection and obsolete subscription metadata only for the audit handoff.
+  reloadWorkspaceForUser: (userId: string) => reloadWorkspaceForUser(userId, { auditSetup: true }),
   saveWorkspaceNow,
   async insertAtRevision(
     ownerId: string,

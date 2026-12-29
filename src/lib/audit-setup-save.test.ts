@@ -61,8 +61,8 @@ vi.mock("@/components/ProjectKnowledgePanel", () => ({ ProjectKnowledgePanel: ()
 vi.mock("@/components/PublicAuditHandoff", () => ({ AuditHandoffReview: () => null }));
 
 import { Route } from "../routes/_authenticated/app.onboarding";
-import { getState, hydrateForUser, resetStore, updateProject } from "./store";
-import type { AuditFirstAction } from "./public-audit-handoff";
+import { auditSaveDeps, getState, hydrateForUser, resetStore, updateProject } from "./store";
+import { saveReviewedAudit, type AuditFirstAction } from "./public-audit-handoff";
 
 type Props = {
   children?: ReactNode;
@@ -494,4 +494,90 @@ it("does not mistake a real unsaved project edit for the stale device selection"
   ]);
   expect(getState().activeProjectId).toBe(sibling.id);
   expect(sessionStorage.getItem(draftKey(selected.id))).not.toBeNull();
+});
+
+async function reviewedImport() {
+  const { rows, sibling, selected } = await resumeFixture("legacy subscription");
+  click(rows, save);
+  await vi.waitFor(() => expect(h.cells[0]).toBeNull());
+  expect(h.backend.state.rev).toBe(1);
+  const ticket = { storage: window.localStorage, ref, ownerId: "owner" };
+  return {
+    sibling,
+    selected,
+    saveFinding: () => saveReviewedAudit(auditSaveDeps, ticket, selected.id, action),
+  };
+}
+
+it("imports one reviewed finding at the setup revision without rewriting legacy plan metadata", async () => {
+  const { selected, saveFinding } = await reviewedImport();
+  const rpc = vi.spyOn(h.backend, "rpc");
+  const receipt = await saveFinding();
+  expect(receipt.status).toBe("saved");
+  const writes = rpc.mock.calls.filter(([fn]) => fn === "apply_workspace_entity_batch");
+  expect(writes).toHaveLength(1);
+  expect(writes[0][1]).toMatchObject({
+    p_user_id: "owner",
+    p_expected_rev: 1,
+    p_upserts: [
+      {
+        collection: "opportunities",
+        entity_id: receipt.opportunityId,
+        data: { projectId: selected.id },
+      },
+    ],
+    p_deletes: [],
+  });
+  expect(writes[0][1].p_meta).toEqual({});
+  expect(h.backend.state.rev).toBe(2);
+  expect(h.backend.state.doc?.subscription).toEqual({ planId: "growth" });
+  expect(getState().subscription).toBeUndefined();
+});
+
+it("keeps a genuine project edit if the pre-import save fails, then saves it before the finding", async () => {
+  const { sibling, selected, saveFinding } = await reviewedImport();
+  const patch = { description: "Local unpublished change" };
+  updateProject(sibling.id, patch);
+  h.backend.state.errors.apply = { message: "offline" };
+  await expect(saveFinding()).rejects.toMatchObject({ reason: "not_persisted" });
+  expect(getState().projects.find((p) => p.id === sibling.id)).toMatchObject(patch);
+  expect(h.backend.state.rev).toBe(1);
+  expect(getState().opportunities).toEqual([]);
+
+  delete h.backend.state.errors.apply;
+  const receipt = await saveFinding();
+  expect(receipt.status).toBe("saved");
+  expect(h.backend.state.batches.slice(1)).toMatchObject([
+    { upserts: [{ collection: "projects", entity_id: sibling.id, data: patch }] },
+    {
+      upserts: [
+        {
+          collection: "opportunities",
+          entity_id: receipt.opportunityId,
+          data: { projectId: selected.id },
+        },
+      ],
+    },
+  ]);
+});
+
+it("stops a reviewed import when the account changes during its workspace read", async () => {
+  const { selected, saveFinding } = await reviewedImport();
+  const original = h.backend;
+  const rpc = original.rpc;
+  const other = makeEntityBackend();
+  const project = { ...selected, name: "Different account", setupComplete: true };
+  other.state.doc = { projects: [project], services: [] };
+  original.rpc = async (fn, args) => {
+    const reply = await rpc(fn, args);
+    if (fn === "read_workspace_bundle") {
+      h.backend = other;
+      await hydrateForUser("other");
+    }
+    return reply;
+  };
+  await expect(saveFinding()).rejects.toMatchObject({ reason: "not_ready" });
+  expect(original.state.rev).toBe(1);
+  expect(other.state.batches).toEqual([]);
+  expect(getState()).toMatchObject({ userId: "other", projects: [project], opportunities: [] });
 });
