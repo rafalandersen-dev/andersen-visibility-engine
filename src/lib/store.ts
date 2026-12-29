@@ -1,4 +1,14 @@
 import { CLEARED_SCHEDULE_FIELDS } from "./publish-outcome";
+import {
+  changesProjects,
+  checkedWorkspaceRevision,
+  checkProjectBatch,
+  checkLocalChanges,
+  includeProjectReverts,
+  rememberProjectWrite,
+  type PendingProjectWrite,
+  WorkspaceProjectConflictError,
+} from "./workspace-project-guard";
 import { changedBrandOwnerFields } from "./knowledge-brand";
 /**
  * Milo Growth — global app store.
@@ -362,16 +372,20 @@ function stateFromRow(userId: string, d: Partial<State>, rev: number): State {
  * A save no longer uploads the whole workspace doc (169-801 kB): it DIFFS the
  * current snapshot against the last doc known to be in the DB and sends only
  * the changed entities through ONE atomic RPC (~2 kB). Consequences:
- *  - rev conflicts are gone client-side (no whole-doc precondition); per-entity
- *    recency is arbitrated by the DB's newer-wins trigger, so a stale tab
- *    still cannot clobber a cron's publish outcome (the 2026-07-23 incident
- *    class stays fixed, now at the row level).
+ *  - project upserts and removals use the existing revision precondition.
+ *    Other rows keep their existing batch and content guards. Only a known
+ *    conflict or gap requires the extra read, never a full-document write.
  *  - the 2026-07-25 outage class (800 kB upsert storms) is structurally gone.
  *
  * `lastSavedDoc` is the diff baseline: the doc as READ from the server (set on
  * hydrate/reload) or as last successfully saved. Never persisted.
  */
 let lastSavedDoc: WorkspaceSnapshot | null = null;
+// The last revision known to describe ALL cached project rows. A successful
+// non-project batch may skip another session's change. Never trust state.rev
+// alone for a project write after such a gap.
+let projectRevision: number | null = null;
+let pendingProjectWrite: PendingProjectWrite | null = null;
 // Invalidates asynchronous operations across hydration attempts and sign-out,
 // including a sign-out/sign-in cycle for the same account.
 let workspaceEpoch = 0;
@@ -411,11 +425,14 @@ async function saveWorkspaceUnchained(
   touchPersistence("other");
   let outcome: SaveOutcomeRecord["kind"] = "unconfirmed";
   let reason: SaveOutcomeRecord["reason"] = "rejected";
+  let projectConflict = false;
   try {
     await saveWorkspaceBody(epoch, requestedUserId);
     outcome = "confirmed";
   } catch (e) {
-    if (e instanceof Error && /changed in another session/i.test(e.message)) reason = "conflict";
+    projectConflict = e instanceof WorkspaceProjectConflictError;
+    if (projectConflict || (e instanceof Error && /changed in another session/i.test(e.message)))
+      reason = "conflict";
     throw e;
   } finally {
     if (workspaceEpoch === epoch) {
@@ -427,6 +444,7 @@ async function saveWorkspaceUnchained(
           epoch,
           userId: requestedUserId,
           editSeq: startedAtEdit,
+          ...(projectConflict ? { conflictScope: "project" as const } : {}),
         };
       }
     }
@@ -448,40 +466,108 @@ async function saveWorkspaceBody(epoch: number, requestedUserId: State["userId"]
     saveTimer = null;
   }
   const userId = state.userId;
+  const capturedEdit = editSeq;
   const snapshot = persistedSnapshot(state);
   const diff = diffWorkspaceDocs(
     (lastSavedDoc ?? {}) as Record<string, unknown>,
     snapshot as Record<string, unknown>,
   );
+  if (pendingProjectWrite)
+    includeProjectReverts(
+      diff,
+      pendingProjectWrite,
+      (lastSavedDoc ?? {}) as Record<string, unknown>,
+    );
   if (diff.isEmpty) return;
   const savedContent = Array.isArray(lastSavedDoc?.content)
     ? (lastSavedDoc.content as ContentAsset[])
     : [];
 
-  const applyBatch = () =>
-    supabase.rpc(
-      "apply_workspace_entity_batch" as never,
-      {
-        p_user_id: userId,
-        p_upserts: diff.upserts.map((row) =>
-          row.collection === "content"
-            ? {
-                ...row,
-                expected_data: savedContent.find((a) => a.id === row.entity_id) ?? null,
-              }
-            : row,
-        ),
-        p_deletes: diff.deletes,
-        p_meta: diff.meta,
-        p_expected_rev: null,
-      } as never,
+  const guarded = changesProjects(diff);
+  let known = projectRevision;
+  let inspected = false;
+  // Reconcile an unknown outcome before sending another write. A second
+  // offline attempt must not replace the only evidence of the first one.
+  let condition = guarded && pendingProjectWrite === null ? known : null;
+  const inspect = async () => {
+    inspected = true;
+    const read = await boundedBundleRead(userId);
+    assertCurrent();
+    if (read === RELOAD_TIMED_OUT || read.error || !read.data || !lastSavedDoc)
+      throw new Error("The latest project state could not be confirmed.");
+    const check = checkProjectBatch(
+      lastSavedDoc as Record<string, unknown>,
+      diff,
+      read.data as unknown as WorkspaceBundle,
+      pendingProjectWrite,
     );
+    // A definitive revision mismatch cannot be resolved by reading an
+    // equally old snapshot, or one older than a revision already observed.
+    if ((condition !== null && check.revision <= condition) || check.revision < state.rev)
+      throw new WorkspaceProjectConflictError();
+    condition = check.revision;
+    known = check.complete ? condition : null;
+  };
 
+  const applyBatch = async () => {
+    assertCurrent();
+    if (guarded && condition === null) throw new WorkspaceProjectConflictError();
+    if (inspected && capturedEdit !== editSeq)
+      checkLocalChanges(
+        diff,
+        diffWorkspaceDocs(
+          snapshot as Record<string, unknown>,
+          persistedSnapshot(state) as Record<string, unknown>,
+        ),
+      );
+    const sentAt = condition;
+    const remember = () => {
+      if (
+        guarded &&
+        sentAt !== null &&
+        workspaceEpoch === epoch &&
+        state.userId === requestedUserId
+      )
+        pendingProjectWrite = rememberProjectWrite(diff, sentAt);
+    };
+    try {
+      const response = await supabase.rpc(
+        "apply_workspace_entity_batch" as never,
+        {
+          p_user_id: userId,
+          p_upserts: diff.upserts.map((row) =>
+            row.collection === "content"
+              ? {
+                  ...row,
+                  expected_data: savedContent.find((a) => a.id === row.entity_id) ?? null,
+                }
+              : row,
+          ),
+          p_deletes: diff.deletes,
+          p_meta: diff.meta,
+          p_expected_rev: condition,
+        } as never,
+      );
+      if (guarded && sentAt !== null) {
+        if (response.error) {
+          // SQL refusals are definitive. A lost response or transport
+          // failure might have committed. Never repeat it in this operation.
+          if (!/^[A-Z0-9]{5}$/.test(response.error.code ?? "")) remember();
+        } else if (checkedWorkspaceRevision(response.data) !== sentAt + 1) remember();
+      }
+      return response;
+    } catch (error) {
+      remember();
+      throw error;
+    }
+  };
+
+  if (guarded && condition === null) await inspect();
   let { data: newRev, error } = await applyBatch();
   assertCurrent();
-  if (error && /workspace_not_migrated/i.test(error.message ?? "")) {
-    // Extremely rare: hydrate's lazy backfill failed earlier. Backfill from
-    // the full local snapshot, then retry the batch once.
+  if (error && !guarded && /workspace_not_migrated/i.test(error.message ?? "")) {
+    // Legacy repair for non-project batches only. Requires the serialized
+    // backfill migration so a losing caller can never recreate rows.
     const { entities, meta } = splitWorkspaceDoc(snapshot as Record<string, unknown>);
     const { data: created, error: backfillError } = await supabase.rpc(
       "backfill_workspace_entities" as never,
@@ -492,19 +578,51 @@ async function saveWorkspaceBody(epoch: number, requestedUserId: State["userId"]
       } as never,
     );
     assertCurrent();
-    if (backfillError) throw error;
+    if (backfillError) throw backfillError;
+    if (typeof created !== "boolean") throw new Error("workspace_backfill_unexpected");
     if (created) {
-      // OUR backfill created the meta row — it persisted the full snapshot.
-      if (state.userId === userId) lastSavedDoc = snapshot;
+      // A new marker can cover preexisting rows. Confirm the snapshot once.
+      const fresh = await boundedBundleRead(userId);
+      assertCurrent();
+      if (fresh === RELOAD_TIMED_OUT) throw new Error("workspace_read_failed");
+      if (fresh.error) throw fresh.error;
+      const bundle = fresh.data as WorkspaceBundle | null;
+      if (
+        !bundle ||
+        !Array.isArray(bundle.entities) ||
+        checkedWorkspaceRevision(bundle.meta?.rev) === null
+      )
+        throw new Error("workspace_read_failed");
+      if (
+        !diffWorkspaceDocs(snapshot as Record<string, unknown>, assembleWorkspaceDoc(bundle))
+          .isEmpty
+      )
+        throw new WorkspaceProjectConflictError();
+      lastSavedDoc = snapshot;
+      // The next project write must inspect the recovered version first.
+      projectRevision = null;
       return;
     }
     // Review MEDIUM-1: created=false means a CONCURRENT actor migrated the
     // user between our failed batch and the backfill — which then no-opped
-    // (ON CONFLICT DO NOTHING). Advancing the baseline here would silently
+    // (already migrated). Advancing the baseline here would silently
     // discard every local edit. Retry the batch against the now-existing
     // meta row instead, and fall through to the shared confirm/throw path.
+    pendingProjectWrite = null;
+    known = null;
     ({ data: newRev, error } = await applyBatch());
     assertCurrent();
+  }
+  // Only a definite revision rejection can trigger one read and conditional
+  // resubmission. Timeouts, unknown outcomes and content refusals never do.
+  const revisionConflict = (failure: { code?: string; message?: string } | null) =>
+    failure?.code === "40001" && failure.message === "workspace_conflict";
+  if (guarded && revisionConflict(error)) {
+    if (inspected) throw new WorkspaceProjectConflictError();
+    await inspect();
+    ({ data: newRev, error } = await applyBatch());
+    assertCurrent();
+    if (revisionConflict(error)) throw new WorkspaceProjectConflictError();
   }
   if (error && /workspace_content_changed/i.test(error.message ?? "")) {
     const { toast } = await import("sonner");
@@ -518,6 +636,11 @@ async function saveWorkspaceBody(epoch: number, requestedUserId: State["userId"]
   }
   if (error) throw error; // project-cap + all other errors keep their existing paths
   if (state.userId === userId) {
+    const revision = checkedWorkspaceRevision(newRev);
+    if (guarded && (condition === null || revision === null || revision !== condition + 1))
+      throw new Error("The project save was not acknowledged.");
+    projectRevision = known !== null && revision === known + 1 ? revision : null;
+    pendingProjectWrite = null;
     lastSavedDoc = snapshot; // baseline advances only after a confirmed write
     applyRev(Number(newRev ?? state.rev + 1));
   }
@@ -568,7 +691,7 @@ export const getWorkspaceSaveContext = (): {
 
 /** True while the current snapshot differs from the last CONFIRMED save (or nothing is confirmable yet). */
 export function hasUnsavedWorkspaceChanges(): boolean {
-  if (!state.hydrated || !state.userId) return true;
+  if (!state.hydrated || !state.userId || pendingProjectWrite) return true;
   return !diffWorkspaceDocs(
     (lastSavedDoc ?? {}) as Record<string, unknown>,
     persistedSnapshot(state) as Record<string, unknown>,
@@ -598,6 +721,8 @@ export async function hydrateForUser(userId: string): Promise<void> {
 
   // Reset visible state to a clean loading shell scoped to this user.
   lastSavedDoc = null;
+  projectRevision = null;
+  pendingProjectWrite = null;
   saveInFlight = 0;
   lastSaveOutcome = null;
   state = { ...emptyState, userId };
@@ -620,6 +745,7 @@ export async function hydrateForUser(userId: string): Promise<void> {
       const doc = assembleWorkspaceDoc(bundle);
       state = stateFromRow(userId, doc as Partial<State>, Number(bundle.meta.rev ?? 0));
       lastSavedDoc = doc as WorkspaceSnapshot; // diff baseline = the doc as stored
+      projectRevision = checkedWorkspaceRevision(bundle.meta.rev);
     } else {
       // Legacy blob (pre-migration) or first-run. Either way the backfill RPC
       // creates the entity rows + meta marker; the blob is never written again.
@@ -643,16 +769,25 @@ export async function hydrateForUser(userId: string): Promise<void> {
         } as never,
       );
       if (!isCurrent()) return;
-      // A failed backfill for a user WITH data is non-fatal for this session
-      // (the blob copy just rendered); the save path retries the backfill.
-      // For a FIRST-RUN user it must fail loudly — otherwise saves have no
-      // meta row to write against and the wizard's work would be lost.
-      if (backfillError && !r?.data) throw backfillError;
-      if (backfillError) {
-        console.warn("[workspace] lazy backfill failed — will retry on save", backfillError);
-      }
-      state = stateFromRow(userId, doc as Partial<State>, 0);
-      lastSavedDoc = doc as WorkspaceSnapshot;
+      // Never accept local edits on a failed migration, or replay a
+      // full optimistic snapshot over a workspace migrated by another tab.
+      if (backfillError) throw backfillError;
+      // Even a new migration marker may cover a preexisting project row.
+      // Use the actual committed snapshot, including any preserved pauses.
+      const fresh = await boundedBundleRead(userId);
+      if (!isCurrent()) return;
+      if (fresh === RELOAD_TIMED_OUT) throw new Error("workspace_read_failed");
+      if (fresh.error) throw fresh.error;
+      const bundle = fresh.data as WorkspaceBundle | null;
+      const revision =
+        bundle && typeof bundle === "object" && Array.isArray(bundle.entities)
+          ? checkedWorkspaceRevision(bundle.meta?.rev)
+          : null;
+      if (!bundle || revision === null) throw new Error("workspace_read_failed");
+      const current = assembleWorkspaceDoc(bundle);
+      state = stateFromRow(userId, current as Partial<State>, revision);
+      lastSavedDoc = current as WorkspaceSnapshot;
+      projectRevision = revision;
     }
   } catch (e) {
     if (!isCurrent()) return;
@@ -663,6 +798,8 @@ export async function hydrateForUser(userId: string): Promise<void> {
     console.warn("[workspace] hydrate failed — showing retry screen", e);
     state = { ...emptyState, hydrationFailed: true, userId };
     lastSavedDoc = null;
+    projectRevision = null;
+    pendingProjectWrite = null;
   }
   notify();
   touchPersistence("other");
@@ -673,7 +810,9 @@ export async function hydrateForUser(userId: string): Promise<void> {
 export function resetStore(): void {
   workspaceEpoch += 1;
   saveChain = Promise.resolve();
-  lastSavedDoc = null; // diff baseline is per signed-in user
+  lastSavedDoc = null;
+  projectRevision = null;
+  pendingProjectWrite = null; // diff baseline is per signed-in user
   saveInFlight = 0;
   lastSaveOutcome = null;
 
@@ -708,10 +847,39 @@ export type WorkspaceReloadResult = "applied" | "unsaved" | "unavailable" | "ski
  * response can never apply: nothing awaits it any more. */
 export const WORKSPACE_RELOAD_TIMEOUT_MS = 15_000;
 const RELOAD_TIMED_OUT = Symbol("reload timed out");
+async function boundedBundleRead(
+  userId: string,
+): Promise<typeof RELOAD_TIMED_OUT | { data: unknown; error: unknown }> {
+  const abort = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  const query = supabase.rpc(
+    "read_workspace_bundle" as never,
+    {
+      p_user_id: userId,
+    } as never,
+  );
+  const request =
+    typeof (query as { abortSignal?: unknown }).abortSignal === "function"
+      ? query.abortSignal(abort.signal)
+      : query;
+  const read = await Promise.race([
+    request,
+    new Promise<typeof RELOAD_TIMED_OUT>((resolve) => {
+      deadline = setTimeout(() => {
+        abort.abort();
+        resolve(RELOAD_TIMED_OUT);
+      }, WORKSPACE_RELOAD_TIMEOUT_MS);
+    }),
+  ]).finally(() => clearTimeout(deadline));
+  return read;
+}
+
 // Audit-only cleanliness ignores device selection and the never-persisted subscription.
 // Never ignore actual edits or pending saves.
 function isAuditSetupClean(baseline: WorkspaceSnapshot | null): boolean {
-  if (!baseline || saveInFlight !== 0 || saveTimer != null) return false;
+  // A local revert can look clean while an earlier save may have committed.
+  if (!baseline || pendingProjectWrite !== null || saveInFlight !== 0 || saveTimer != null)
+    return false;
   const current = persistedSnapshot(state) as Record<string, unknown>;
   const projected: Record<string, unknown> = { ...(baseline as Record<string, unknown>) };
   for (const key of ["activeProjectId", "subscription"]) {
@@ -730,37 +898,19 @@ export async function reloadWorkspaceForUser(
   const sequence = ++workspaceReloadSequence;
   const baseline = lastSavedDoc;
   const isClean = () =>
-    options.auditSetup === true
+    pendingProjectWrite === null &&
+    saveInFlight === 0 &&
+    (options.auditSetup === true
       ? isAuditSetupClean(baseline)
       : !!baseline &&
         diffWorkspaceDocs(
           baseline as Record<string, unknown>,
           persistedSnapshot(state) as Record<string, unknown>,
-        ).isEmpty;
+        ).isEmpty);
   if (state.userId !== userId || !state.hydrated) return "skipped";
   if (!isClean()) return "unsaved";
   try {
-    const abort = new AbortController();
-    let deadline: ReturnType<typeof setTimeout> | undefined;
-    const query = supabase.rpc(
-      "read_workspace_bundle" as never,
-      {
-        p_user_id: userId,
-      } as never,
-    );
-    const request =
-      typeof (query as { abortSignal?: unknown }).abortSignal === "function"
-        ? query.abortSignal(abort.signal)
-        : query;
-    const read = await Promise.race([
-      request,
-      new Promise<typeof RELOAD_TIMED_OUT>((resolve) => {
-        deadline = setTimeout(() => {
-          abort.abort();
-          resolve(RELOAD_TIMED_OUT);
-        }, WORKSPACE_RELOAD_TIMEOUT_MS);
-      }),
-    ]).finally(() => clearTimeout(deadline));
+    const read = await boundedBundleRead(userId);
     if (read === RELOAD_TIMED_OUT) return "unavailable";
     const { data: bundleRaw } = read;
     // Guard against a user switch mid-flight: only apply if still the same user.
@@ -772,16 +922,19 @@ export async function reloadWorkspaceForUser(
     )
       return "skipped";
     if (!isClean()) return "unsaved";
-    if (!bundleRaw) return "unavailable";
-    const bundle = bundleRaw as unknown as WorkspaceBundle;
+    const bundle = bundleRaw as WorkspaceBundle | null;
+    const rev = checkedWorkspaceRevision(bundle?.meta?.rev);
+    if (read.error || !bundle || !Array.isArray(bundle.entities) || rev === null)
+      return "unavailable";
     const doc = assembleWorkspaceDoc(bundle);
     // Workspace rows cannot grant or revoke a plan. Keep the latest display
     // mirror supplied by the separate authoritative entitlement request.
     state = {
-      ...stateFromRow(userId, doc as Partial<State>, Number(bundle.meta.rev ?? 0)),
+      ...stateFromRow(userId, doc as Partial<State>, rev),
       subscription: state.subscription,
     };
     lastSavedDoc = doc as WorkspaceSnapshot; // fresh server truth = fresh baseline
+    projectRevision = rev;
     notify();
     touchPersistence("other");
     return "applied";

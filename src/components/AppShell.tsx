@@ -312,6 +312,7 @@ export function AppShell({
   const saveIndicator = (
     <WorkspaceSaveStatusBar
       status={saveStatus}
+      language={language}
       retrying={retrying}
       onRetry={retryWorkspaceSave}
       t={t}

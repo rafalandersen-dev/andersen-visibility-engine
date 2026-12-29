@@ -104,7 +104,10 @@ type Row = Record<string, unknown>;
 type Chain = {
   eq: (k: string, v: string | number) => Chain;
   select: (c: string) => Chain;
-  maybeSingle: () => Promise<{ data: Row | null; error: { code?: string; message?: string } | null }>;
+  maybeSingle: () => Promise<{
+    data: Row | null;
+    error: { code?: string; message?: string } | null;
+  }>;
 };
 type Table = {
   select: (c: string) => Chain;
@@ -128,36 +131,51 @@ function isRevConflict(error: { code?: string; message?: string } | null): boole
   return !!error && (error.code === "40001" || /workspace_conflict/i.test(error.message ?? ""));
 }
 
-/**
- * Per-entity read: assemble the doc from workspace_entities + workspace_meta.
- * Users without a meta row fall back to the legacy blob and are LAZILY
- * BACKFILLED (idempotent — entities first, meta marker last, all
- * ON CONFLICT DO NOTHING), so the first read after deploy migrates them.
- */
-export async function readWorkspaceRow(userId: string): Promise<{ data: WorkspaceData; rev: number } | null> {
+/** A losing legacy importer must use the winner's rows and revision. A
+ * worker may inspect a schedule before writing, so returning an unconfirmed
+ * legacy snapshot here is unsafe even if later writes check the revision. */
+export async function readWorkspaceRow(
+  userId: string,
+): Promise<{ data: WorkspaceData; rev: number } | null> {
   if (!userId) return null;
   const db = await admin();
-  const { data: bundleRaw, error } = await db.rpc("read_workspace_bundle", { p_user_id: userId });
+  const readBundle = async () => {
+    const { data, error } = await db.rpc("read_workspace_bundle", { p_user_id: userId });
+    if (error) throw new Error("workspace_read_failed");
+    if (data === null) return null;
+    const bundle = data as WorkspaceBundle;
+    const rev = bundle?.meta?.rev;
+    if (
+      !Array.isArray(bundle?.entities) ||
+      !Number.isSafeInteger(rev) ||
+      rev < 0 ||
+      rev >= Number.MAX_SAFE_INTEGER
+    )
+      throw new Error("workspace_read_failed");
+    return { data: assembleWorkspaceDoc(bundle) as WorkspaceData, rev };
+  };
+  const current = await readBundle();
+  if (current) return current;
+  const { data: row, error } = await db
+    .from("workspaces")
+    .select("data,rev")
+    .eq("user_id", userId)
+    .maybeSingle();
   if (error) throw new Error("workspace_read_failed");
-  if (bundleRaw) {
-    const bundle = bundleRaw as unknown as WorkspaceBundle;
-    return { data: assembleWorkspaceDoc(bundle) as WorkspaceData, rev: Number(bundle.meta.rev ?? 0) };
-  }
-  // Legacy path: blob read + lazy backfill.
-  const { data: row } = await db.from("workspaces").select("data,rev").eq("user_id", userId).maybeSingle();
   if (!row) return null;
-  const doc = ((row.data as WorkspaceData | null) ?? {}) as WorkspaceData;
+  const doc = (row.data ?? {}) as WorkspaceData;
   const { entities, meta } = splitWorkspaceDoc(doc);
   const { error: backfillError } = await db.rpc("backfill_workspace_entities", {
     p_user_id: userId,
     p_entities: entities,
     p_meta: meta,
   });
-  if (backfillError) {
-    // Loud but non-fatal: the blob still serves this read; next read retries.
-    console.warn("[workspace] lazy backfill failed", backfillError.message);
-  }
-  return { data: doc, rev: 0 }; // fresh meta rows start at rev 0
+  if (backfillError) throw new Error("workspace_read_failed");
+  // The marker can be new while conflicting project rows were preserved.
+  // Read once for either result before a worker can act on a schedule.
+  const saved = await readBundle();
+  if (!saved) throw new Error("workspace_read_failed");
+  return saved;
 }
 
 /**
@@ -200,15 +218,19 @@ export async function updateWorkspaceRow(
 export async function listWorkspaceUserIds(): Promise<string[]> {
   const db = await admin();
   const ids = new Set<string>();
-  const { data: metaRows } = await (db.from("workspace_meta") as unknown as {
-    select: (c: string) => Promise<{ data: { user_id?: string }[] | null }>;
-  }).select("user_id");
+  const { data: metaRows } = await (
+    db.from("workspace_meta") as unknown as {
+      select: (c: string) => Promise<{ data: { user_id?: string }[] | null }>;
+    }
+  ).select("user_id");
   for (const r of Array.isArray(metaRows) ? metaRows : []) {
     if (r.user_id) ids.add(String(r.user_id));
   }
-  const { data: blobRows } = await (db.from("workspaces") as unknown as {
-    select: (c: string) => Promise<{ data: { user_id?: string }[] | null }>;
-  }).select("user_id");
+  const { data: blobRows } = await (
+    db.from("workspaces") as unknown as {
+      select: (c: string) => Promise<{ data: { user_id?: string }[] | null }>;
+    }
+  ).select("user_id");
   for (const r of Array.isArray(blobRows) ? blobRows : []) {
     if (r.user_id) ids.add(String(r.user_id));
   }
@@ -216,6 +238,12 @@ export async function listWorkspaceUserIds(): Promise<string[]> {
 }
 
 /** The production entry point future MCP write tools call. */
-export async function mutateWorkspace<T>(userId: string, mutate: WorkspaceMutation<T>): Promise<{ result: T; rev: number }> {
-  return runWorkspaceMutation(userId, mutate, { read: readWorkspaceRow, update: updateWorkspaceRow });
+export async function mutateWorkspace<T>(
+  userId: string,
+  mutate: WorkspaceMutation<T>,
+): Promise<{ result: T; rev: number }> {
+  return runWorkspaceMutation(userId, mutate, {
+    read: readWorkspaceRow,
+    update: updateWorkspaceRow,
+  });
 }
