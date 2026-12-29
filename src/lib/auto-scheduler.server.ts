@@ -734,30 +734,44 @@ async function runForProject(
         fresh.opportunities.length > 0 &&
         candidates.length === generatedFrom
       ) {
+        // Pure and idempotent: safe under CAS re-runs and under the single retry below.
+        const markExhausted = (data: WorkspaceData): { data: WorkspaceData; result: boolean } => {
+          const projects = Array.isArray(data.projects) ? (data.projects as Project[]) : [];
+          const matches = projects.filter((p) => p?.id === projectId);
+          const target = matches.length === 1 ? matches[0] : undefined;
+          if (!target || !sameTarget(target)) return { data, result: false };
+          // Same, later or malformed marker already suppresses: leave it untouched.
+          if (discoverySpent(target)) return { data, result: true };
+          return {
+            data: {
+              ...data,
+              projects: projects.map((p) =>
+                p === target ? { ...p, monthlyDiscoveryExhaustedFor: plannedKey } : p,
+              ),
+            },
+            result: true,
+          };
+        };
+        const assertMarkerLease = async () => {
+          try {
+            await assertSchedulerLease(userId, projectId, lease);
+          } catch (error) {
+            throw new SchedulerPartialFailure(report, error);
+          }
+        };
         let confirmed = false;
+        await assertMarkerLease();
         try {
-          await assertSchedulerLease(userId, projectId, lease);
-          confirmed = (
-            await mutateWorkspace<boolean>(userId, (data) => {
-              const projects = Array.isArray(data.projects) ? (data.projects as Project[]) : [];
-              const matches = projects.filter((p) => p?.id === projectId);
-              const target = matches.length === 1 ? matches[0] : undefined;
-              if (!target || !sameTarget(target)) return { data, result: false };
-              // Same, later or malformed marker already suppresses: leave it untouched.
-              if (discoverySpent(target)) return { data, result: true };
-              return {
-                data: {
-                  ...data,
-                  projects: projects.map((p) =>
-                    p === target ? { ...p, monthlyDiscoveryExhaustedFor: plannedKey } : p,
-                  ),
-                },
-                result: true,
-              };
-            })
-          ).result;
-        } catch (error) {
-          throw new SchedulerPartialFailure(report, error);
+          confirmed = (await mutateWorkspace<boolean>(userId, markExhausted)).result;
+        } catch {
+          // One retry of this mutation only, covering a transient save failure or a lost
+          // acknowledgement (a committed marker then reads as spent and nothing is rewritten).
+          await assertMarkerLease();
+          try {
+            confirmed = (await mutateWorkspace<boolean>(userId, markExhausted)).result;
+          } catch {
+            // Second exception: stays unconfirmed, no further attempts.
+          }
         }
         if (confirmed !== true) {
           throw new SchedulerPartialFailure(
