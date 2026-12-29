@@ -33,6 +33,7 @@ import type { OnboardingLanguage } from "./types";
 const state = vi.hoisted(() => ({
   owner: false,
   confirmedCountry: "PL" as string | null,
+  profileCountry: "PL",
   locale: "en" as OnboardingLanguage,
   buttons: [] as { label: string; disabled?: boolean; click?: () => unknown }[],
   portal: vi.fn(),
@@ -68,12 +69,12 @@ vi.mock("@/lib/store", () => ({
   getState: () => ({
     hydrated: true,
     userId: "00000000-0000-4000-8000-0000000000u1",
-    billingProfile: { billingCountry: "PL" },
+    billingProfile: { billingCountry: state.profileCountry },
   }),
   useStore: (select: (s: unknown) => unknown) =>
     select({
       projects: [],
-      billingProfile: { billingCountry: "PL" },
+      billingProfile: { billingCountry: state.profileCountry },
       // The legacy store copy still carries a paid Growth subscription and a
       // paddle-labelled customer id. Neither may drive this screen.
       subscription: {
@@ -174,6 +175,7 @@ const mutations = () => [
 beforeEach(() => {
   vi.clearAllMocks();
   state.owner = false;
+  state.profileCountry = "PL";
   state.confirmedCountry = "PL";
   state.locale = "en";
   state.buttons = [];
@@ -191,6 +193,18 @@ it("shows a failed profile save on remount even when the optimistic country is p
   expect(state.checkout).not.toHaveBeenCalled();
 });
 
+it.each(UI_LANGUAGE_CODES)(
+  "shows the local support message without fallback amounts for a US profile in %s",
+  (locale) => {
+    state.locale = locale;
+    state.profileCountry = state.confirmedCountry = "US";
+    const html = render();
+    expect(shows(html, continuityText(locale, "continuity.review.marketReview"))).toBe(true);
+    expect(shows(html, label("billingScreen.commercial.catalogNote"))).toBe(false);
+    expect(html).not.toMatch(/\b(?:EUR|USD)\b|€|\$/);
+    for (const action of mutations()) expect(action).not.toHaveBeenCalled();
+  },
+);
 describe("the public paid hold is intact in all four active languages", () => {
   it.each(UI_LANGUAGE_CODES)("%s holds every paid plan choice", async (locale) => {
     state.locale = locale;

@@ -1,4 +1,6 @@
 import { Loader2 } from "lucide-react";
+import { projectSaveConflictCopy } from "@/i18n/workspace-project-conflict";
+import type { OnboardingLanguage } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import type { WorkspaceSaveStatus as Status } from "@/lib/workspace-save-status";
 
@@ -10,11 +12,13 @@ import type { WorkspaceSaveStatus as Status } from "@/lib/workspace-save-status"
  */
 export function WorkspaceSaveStatusBar({
   status,
+  language = "en",
   retrying,
   onRetry,
   t,
 }: {
   status: Status;
+  language?: OnboardingLanguage;
   retrying: boolean;
   onRetry: () => void;
   t: (key: string) => string;
@@ -65,14 +69,20 @@ export function WorkspaceSaveStatusBar({
     );
   return (
     <div role="alert" className={`${base} gap-3 text-[#9a6d16]`} data-workspace-save={status.kind}>
-      <span>
-        {t(
-          status.kind === "conflict"
-            ? "shell.workspaceSave.conflict"
-            : "planScreen.discovery.save.unconfirmed",
-        )}
-      </span>
-      <span className="text-[#697282]">{t("planScreen.discovery.save.retryNote")}</span>
+      {status.kind === "conflict" && status.conflictScope === "project" ? (
+        <span>{projectSaveConflictCopy[language]}</span>
+      ) : (
+        <>
+          <span>
+            {t(
+              status.kind === "conflict"
+                ? "shell.workspaceSave.conflict"
+                : "planScreen.discovery.save.unconfirmed",
+            )}
+          </span>
+          <span className="text-[#697282]">{t("planScreen.discovery.save.retryNote")}</span>
+        </>
+      )}
       <Button type="button" size="sm" variant="outline" onClick={onRetry} disabled={retrying}>
         {t("planScreen.discovery.save.retry")}
       </Button>
