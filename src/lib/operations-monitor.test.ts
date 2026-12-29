@@ -228,6 +228,10 @@ it.each([
   ["generateCalendarFn", "planning"],
   ["improveContentDraftFn", "editing"],
   ["generateBacklinksFn", "research"],
+  ["backlink_monitoring", "research"],
+  ["backlink_details", "research"],
+  ["backlink_monitoring.retry", "other"],
+  ["backlink_details_extra", "other"],
   ["miloConversationRoute", "assistant"],
   ["__proto__", "other"],
   ["toString", "other"],
@@ -239,6 +243,69 @@ it.each([
     expect.objectContaining({ category, failed: 1, spent: null, reserved: 500_000 }),
   );
   expect(JSON.stringify(tasks)).not.toContain(operation);
+});
+
+it("keeps settled backlink charges and open reservations separate within research", async () => {
+  const { receipts } = taskFixture();
+  Object.assign(receipts.data[1]!, {
+    provider: "dataforseo",
+    operation: "backlink_details",
+    model: "backlinks-live",
+    outcome: "succeeded",
+    input_tokens: null,
+    output_tokens: null,
+  });
+  Object.assign(receipts.data.at(-1)!, {
+    provider: "dataforseo",
+    operation: "backlink_monitoring",
+    model: "backlinks-timeseries-new-lost-summary",
+    input_tokens: null,
+    output_tokens: null,
+  });
+  const result = await ownerOperations("owner");
+  expect(result?.tasks).toContainEqual(
+    expect.objectContaining({
+      category: "research",
+      attempts: 2,
+      settled: 1,
+      unknown: 1,
+      spent: 937,
+      reserved: 500000,
+    }),
+  );
+  expect(JSON.stringify(result)).not.toMatch(/backlink_|backlinks-|private_ref/);
+});
+
+it("uses server timestamps for the cutoff without exposing them or changing the totals", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-03-04T18:00Z"));
+    const { receipts, single, unknown } = taskFixture();
+    const row = receipts.data[0]!;
+    receipts.data = [row];
+    receipts.count = unknown.count = 1;
+    single.data.spent_microusd = 0;
+    single.data.reserved_microusd = row.reserved_microusd;
+    row.created_at = "2026-03-04T12:14:58.123456Z";
+    vi.stubEnv(
+      "MILO_OPENAI_COST_REVIEW",
+      JSON.stringify({
+        currency: "USD",
+        asOf: "2026-03-04T12:15Z",
+        calls: 1,
+        cents: 3,
+        groups: [{ day: "2026-03-04", model: row.model, calls: 1, input: 15, output: 8, cents: 3 }],
+      }),
+    );
+    const before = await ownerOperations("owner");
+    expect(before?.statement).toMatchObject({ cents: 3, requests: 1, reserved: 500000 });
+    expect(JSON.stringify(before)).not.toMatch(/private_ref|12:14:58|created_at/);
+    row.created_at = "2026-03-04T12:16:00Z";
+    expect(await ownerOperations("owner")).toEqual({ ...before, statement: null });
+  } finally {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+  }
 });
 
 it("keeps a fully checked empty month distinct from a missing month", async () => {

@@ -32,7 +32,7 @@ function valid(value: number | null): value is number {
   return value !== null && Number.isSafeInteger(value) && value >= 0;
 }
 
-function utcDay(value: string) {
+export function expenseTimestamp(value: string) {
   // Require an explicit zone and reject dates JS would roll into the next month.
   if (
     typeof value !== "string" ||
@@ -47,7 +47,7 @@ function utcDay(value: string) {
     !local.toISOString().startsWith(value.slice(0, 10))
   )
     return null;
-  return date.toISOString().slice(0, 10);
+  return date;
 }
 
 // Only known public product names leave the server. Never pass through arbitrary labels.
@@ -91,7 +91,7 @@ export function summarizeExpenseCoverage(
   for (const row of rows) {
     const { state, outcome, reserved_microusd: hold, actual_microusd: actual } = row;
     const { input_tokens: input, output_tokens: output, provider_request_id: ref } = row;
-    const day = utcDay(row.created_at);
+    const day = expenseTimestamp(row.created_at)?.toISOString().slice(0, 10);
     if (
       !day ||
       day.slice(0, 7) !== period ||

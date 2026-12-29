@@ -785,6 +785,7 @@ export async function runSiteAudit(projectId: string, websiteUrl?: string, retry
 
     const res = await generateAuditFn({
       data: {
+        expectedUserId: session.userId,
         project,
         services,
         websiteUrl: url,

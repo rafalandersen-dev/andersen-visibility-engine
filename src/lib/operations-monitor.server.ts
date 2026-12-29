@@ -84,6 +84,8 @@ function taskCategory(operation: string): TaskCategory {
     case "generateAuthorityFn":
     case "generateAuthorityOpportunitiesFn":
     case "generateBacklinksFn":
+    case "backlink_monitoring":
+    case "backlink_details":
     case "generateOutreachDraftFn":
       return "research";
     case "miloConversationRoute":
@@ -235,7 +237,12 @@ export async function ownerOperations(userId: string) {
     summary,
     coverage,
     tasks: summarizeTasks(receipts.data, coverage, summary),
-    statement: compareStatement(process.env.MILO_OPENAI_COST_REVIEW, period, coverage),
+    statement: compareStatement(
+      process.env.MILO_OPENAI_COST_REVIEW,
+      period,
+      coverage,
+      receipts.data,
+    ),
     unconfirmed: uncertain.error ? null : uncertain.count,
     checkout: checkoutCoverage(stripeLifecycleConfig()),
   };
