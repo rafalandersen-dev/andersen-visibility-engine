@@ -112,7 +112,8 @@ describe("real onboarding completion outcome", () => {
     f.deps.persistSetupProject.mockResolvedValue("test-project");
     await f.run(false);
     expect(f.deps.persistSetupProject).toHaveBeenCalledWith(true);
-    expect(f.deps.saveWorkspaceNow).toHaveBeenCalled();
+    // Audit setup and services are acknowledged in one batch inside persistSetupProject.
+    expect(f.deps.saveWorkspaceNow).not.toHaveBeenCalled();
     expect(f.deps.audit?.onReady).toHaveBeenCalledOnce();
     expect(f.deps.generateSeoOpportunities).not.toHaveBeenCalled();
     expect(f.deps.runSiteAudit).not.toHaveBeenCalled();

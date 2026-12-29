@@ -16,11 +16,15 @@ import {
 } from "@/components/ui/select";
 import {
   addProject,
+  insertAuditSetup,
+  selectConfirmedAuditProject,
+  uid,
   updateProject,
   setActiveProject,
   addService,
   saveWorkspaceNow,
   getConfirmedSetup,
+  reloadWorkspaceForUser,
   getWorkspaceSaveContext,
   getState,
   ProjectLimitError,
@@ -44,7 +48,11 @@ import { auditHandoffText } from "@/i18n/public-audit-handoff";
 import {
   auditRefFromParam,
   auditWebsiteParam,
+  browserHandoffStorage,
   matchingProjects,
+  readHandoff,
+  sameFinding,
+  withAuditHandoffLock,
   type AuditFirstAction,
 } from "@/lib/public-audit-handoff";
 import { translate, useAppLanguage } from "@/i18n";
@@ -64,7 +72,14 @@ import {
   runCompetitorGap,
 } from "@/lib/mock-ai";
 import { defaultAssetTypeFor } from "@/components/CreateContentDialog";
-import type { Market, Currency, OnboardingLanguage, Priority, Project } from "@/lib/types";
+import type {
+  Market,
+  Currency,
+  OnboardingLanguage,
+  Priority,
+  Project,
+  ServiceItem,
+} from "@/lib/types";
 import { useEffect, useId, useRef, useState } from "react";
 import { ProjectKnowledgePanel } from "@/components/ProjectKnowledgePanel";
 import { toast } from "sonner";
@@ -93,6 +108,39 @@ type WizardService = {
   priority: Priority;
   description: string;
 };
+
+const serviceKey = (service: WizardService) =>
+  `${service.kind}:${service.name.trim().toLowerCase()}`;
+
+// Prepare the complete list before changing the workspace. A malformed draft
+// must not leave a completed project in the autosave queue without its services.
+function setupServices(rows: WizardService[], projectId: string) {
+  const keys = new Set(
+    getState()
+      .services.filter((s) => s.projectId === projectId)
+      .map(serviceKey),
+  );
+  const additions: WizardService[] = [];
+  for (const row of rows) {
+    const name = row.name.trim();
+    if (!name) continue;
+    const key = serviceKey(row);
+    if (keys.has(key)) continue;
+    keys.add(key);
+    additions.push({
+      name,
+      kind: row.kind,
+      description: (row.description ?? "").trim(),
+      priority: row.priority,
+    });
+  }
+  return additions;
+}
+
+function stageServices(projectId: string, additions: WizardService[]) {
+  for (const service of additions)
+    addService({ ...service, projectId, targetAudience: "", locationRelevance: "" });
+}
 
 type WizardData = {
   market: Market;
@@ -234,6 +282,14 @@ function OwnedOnboardingWizard({
     };
   }, []);
   const pendingProjectId = useRef(audit?.projectId ?? "");
+  const auditAttempt = useRef<{
+    project: Project; // exact row sent
+    services: ServiceItem[]; // exact services expected for that project afterwards
+    sourceProject: Project | null; // row as it was before the attempt (null = new)
+    sourceServices: ServiceItem[]; // that project's services before the attempt
+    rev: number;
+    form: string; // snapshot of the wizard form
+  } | null>(null);
   const [reviewProjectId, setReviewProjectId] = useState("");
   // Only Continue / Skip may retry this exact in-memory row after a failed save.
   const pendingCompletion = useRef<{ ownerId: string; epoch: number; row: Project } | null>(null);
@@ -261,8 +317,7 @@ function OwnedOnboardingWizard({
   const generatingRef = useRef(false);
   const [genStatus, setGenStatus] = useState("");
 
-  // Restore draft (resilient to refresh mid-wizard), then apply any handoff from
-  // the public Free AI Visibility Audit (prefill website + business name).
+  // Only restore this account’s setup draft for this entry point.
   useEffect(() => {
     let restored = false;
     try {
@@ -277,6 +332,12 @@ function OwnedOnboardingWizard({
           setupPath?: "website" | "document" | "skip";
           baseline?: Partial<Project>;
         };
+        if (
+          audit &&
+          (saved.data?.websiteUrl !== audit.action.url ||
+            (audit.projectId && saved.projectId && saved.projectId !== audit.projectId))
+        )
+          throw new Error("onboarding_project_changed");
         const ownedProject = getState().projects.find((project) => project.id === saved.projectId);
         // Keep the identity of a saved review or completion even if its project
         // disappeared. Never turn it back into an editable draft for another project.
@@ -287,10 +348,10 @@ function OwnedOnboardingWizard({
           pendingProjectId.current = restoredId;
           baseline.current = saved.baseline;
           setIntakeProjectId(restoredId);
-          if (saved.review) setReviewProjectId(restoredId);
-          if (saved.completed) setCompletedProjectId(restoredId);
+          if (!audit && saved.review) setReviewProjectId(restoredId);
+          if (!audit && saved.completed) setCompletedProjectId(restoredId);
         }
-        if (["website", "document", "skip"].includes(saved.setupPath ?? ""))
+        if (!audit && ["website", "document", "skip"].includes(saved.setupPath ?? ""))
           setSetupPath(saved.setupPath!);
         if (saved.data) {
           setW({ ...initialData(), ...saved.data });
@@ -302,17 +363,7 @@ function OwnedOnboardingWizard({
       /* ignore */
     }
     try {
-      const auditRaw = sessionStorage.getItem("milo_free_audit");
-      if (auditRaw && !restored && !audit && !initialSite) {
-        const audit = JSON.parse(auditRaw) as { url?: string; businessName?: string };
-        if (audit.url || audit.businessName) {
-          setW((p) => ({
-            ...p,
-            websiteUrl: p.websiteUrl || audit.url || "",
-            businessName: p.businessName || audit.businessName || "",
-          }));
-        }
-      }
+      // This retired key was never scoped to an account. Never prefill it.
       if (!audit && !initialSite && !restored) sessionStorage.removeItem("milo_free_audit");
     } catch {
       /* ignore */
@@ -484,23 +535,191 @@ function OwnedOnboardingWizard({
   }
 
   async function persistSetupProject(complete: boolean) {
+    if (!audit) return writeSetupProject(complete);
+    const handoff = audit;
+    return withAuditHandoffLock(handoff.ref, async () => {
+      const changed = () => new Error("onboarding_project_changed");
+      // Stable recursive JSON equality: ignores undefined and object key order.
+      const stable = (value: unknown): string => {
+        if (Array.isArray(value)) return `[${value.map((v) => stable(v ?? null)).join(",")}]`;
+        if (value && typeof value === "object") {
+          return `{${Object.entries(value)
+            .filter(([, v]) => v !== undefined)
+            .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+            .map(([k, v]) => `${JSON.stringify(k)}:${stable(v)}`)
+            .join(",")}}`;
+        }
+        return JSON.stringify(value) ?? "null";
+      };
+      const serviceKey = (list: ServiceItem[]) =>
+        stable([...list].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)));
+      const ownsSetup = () => {
+        const ctx = getWorkspaceSaveContext();
+        return (
+          alive.current &&
+          user?.id === ownerId &&
+          ctx.hydrated &&
+          ctx.userId === ownerId &&
+          ctx.epoch === setupEpoch
+        );
+      };
+      const handoffOk = () => {
+        const read = readHandoff(browserHandoffStorage(), handoff.ref, ownerId);
+        return (
+          read.status === "ok" &&
+          !read.pendingProjectId &&
+          sameFinding(read.action, handoff.action) &&
+          read.action.businessName === handoff.action.businessName
+        );
+      };
+      const freshState = async () => {
+        if (
+          !ownerId ||
+          !ownsSetup() ||
+          (await reloadWorkspaceForUser(ownerId, { auditSetup: true })) !== "applied"
+        ) {
+          throw changed();
+        }
+        return getState();
+      };
+      // Re-validate after the await resumes: owner, store identity and handoff.
+      const settled = (snapshot: ReturnType<typeof getState>) => {
+        if (!ownsSetup() || getState() !== snapshot || !handoffOk()) throw changed();
+        return snapshot;
+      };
+
+      const state = settled(await freshState());
+
+      const payload = {
+        ...buildProjectPayload(),
+        setupComplete: true,
+        onboardingCompletedAt: new Date().toISOString(),
+      } satisfies Omit<Project, "id">;
+      if (payload.websiteUrl !== handoff.action.url) throw changed();
+
+      const form = stable(w);
+      const attempt = auditAttempt.current;
+      const id = attempt?.project.id ?? (pendingProjectId.current || uid());
+      const isNew = attempt ? attempt.sourceProject === null : pendingProjectId.current === "";
+
+      if (handoff.projectId && handoff.projectId !== id) throw changed();
+      const rows = state.projects.filter((p) => p.id === id);
+      if (rows.length > 1) throw changed();
+      const existing = rows.length === 1 ? rows[0] : null;
+      const prior = state.services.filter((s) => s.projectId === id);
+      const matches = matchingProjects(state.projects, handoff.action.url);
+      // Only an explicitly chosen project may share its site with another project.
+      const explicit = !!handoff.projectId;
+      const targetMatches = (list: Project[]) =>
+        explicit ? list.some((p) => p.id === id) : list.length === 1 && list[0].id === id;
+      const soleMatch = targetMatches(matches);
+
+      if (attempt) {
+        // Commit landed but the acknowledgement was lost: accept without writing, only if exact.
+        if (
+          existing &&
+          stable(existing) === stable(attempt.project) &&
+          serviceKey(prior) === serviceKey(attempt.services)
+        ) {
+          if (
+            !soleMatch ||
+            attempt.form !== form ||
+            !Number.isSafeInteger(state.rev) ||
+            state.rev <= attempt.rev
+          ) {
+            throw changed();
+          }
+          selectConfirmedAuditProject(ownerId, setupEpoch, id);
+          pendingProjectId.current = id;
+          return id;
+        }
+        // Otherwise the write must have been rejected and the source left untouched.
+        if (
+          stable(existing) !== stable(attempt.sourceProject) ||
+          serviceKey(prior) !== serviceKey(attempt.sourceServices)
+        ) {
+          throw changed();
+        }
+      }
+
+      if (
+        isNew
+          ? existing !== null || matches.length > 0 || prior.length > 0
+          : !existing ||
+            !soleMatch ||
+            isProjectSetupComplete(existing) ||
+            (entryWebsite && !matchingProjects([existing], entryWebsite).length)
+      ) {
+        throw changed();
+      }
+
+      const project: Project =
+        !isNew && existing
+          ? { ...existing, ...onboardingProjectPatch(existing, payload, baseline.current), id }
+          : { ...payload, id };
+      const added: ServiceItem[] = setupServices(w.services, id).map((service) => ({
+        ...service,
+        id: uid(),
+        projectId: id,
+        targetAudience: "",
+        locationRelevance: "",
+      }));
+      const expected = [...prior, ...added];
+
+      try {
+        sessionStorage.setItem(
+          draftKey,
+          JSON.stringify({
+            step,
+            data: w,
+            projectId: id,
+            review: false,
+            setupPath,
+            baseline: baseline.current,
+          }),
+        );
+      } catch {
+        // Best effort only.
+      }
+      auditAttempt.current = {
+        project,
+        services: expected,
+        sourceProject: existing,
+        sourceServices: prior,
+        form,
+        rev: state.rev,
+      };
+
+      await insertAuditSetup(ownerId, setupEpoch, state.rev, project, added, isOwner);
+
+      const after = settled(await freshState());
+      const saved = after.projects.filter((p) => p.id === id);
+      const afterMatches = matchingProjects(after.projects, handoff.action.url);
+      if (
+        !Number.isSafeInteger(after.rev) ||
+        after.rev <= state.rev ||
+        saved.length !== 1 ||
+        !targetMatches(afterMatches) ||
+        stable(saved[0]) !== stable(project) ||
+        serviceKey(after.services.filter((s) => s.projectId === id)) !== serviceKey(expected)
+      ) {
+        throw changed();
+      }
+      selectConfirmedAuditProject(ownerId, setupEpoch, id);
+      pendingProjectId.current = id;
+      return id;
+    });
+  }
+
+  async function writeSetupProject(complete: boolean) {
     const payload = {
       ...buildProjectPayload(),
       setupComplete: complete,
       onboardingCompletedAt: complete ? new Date().toISOString() : undefined,
     };
     const state = getState();
-    const existing = state.projects.find(
-      (p) => p.id === (pendingProjectId.current || state.activeProjectId),
-    );
-    if (
-      audit?.projectId &&
-      (!existing ||
-        existing.id !== audit.projectId ||
-        !matchingProjects([existing], audit.action.url).length)
-    ) {
-      throw new Error("onboarding_project_changed");
-    }
+    const targetId = pendingProjectId.current || (audit ? "" : state.activeProjectId);
+    const existing = state.projects.find((p) => p.id === targetId);
     if (
       existing &&
       (!entryWebsite ||
@@ -532,9 +751,10 @@ function OwnedOnboardingWizard({
     } catch {
       /* Private browsing: durable project still saves. */
     }
-    setActiveProject(pendingProjectId.current);
+    const projectId = pendingProjectId.current;
+    setActiveProject(projectId);
     await saveWorkspaceNow();
-    return pendingProjectId.current;
+    return projectId;
   }
 
   async function handleGenerate(reviewed = false, useAi = false) {
@@ -576,27 +796,12 @@ function OwnedOnboardingWizard({
         pendingCompletion.current = null;
       } else projectId = await persistSetupProject(reviewed || Boolean(audit));
       if (!alive.current) return;
-      const existingServices = getState().services.filter((s) => s.projectId === projectId);
-      const serviceKeys = new Set(
-        existingServices.map((service) => `${service.kind}:${service.name.trim().toLowerCase()}`),
-      );
-      const servicesToSave = useAi ? [] : w.services.filter((x) => x.name.trim());
-      for (const sv of servicesToSave) {
-        const key = `${sv.kind}:${sv.name.trim().toLowerCase()}`;
-        if (serviceKeys.has(key)) continue;
-        serviceKeys.add(key);
-        addService({
-          projectId,
-          name: sv.name.trim(),
-          kind: sv.kind,
-          description: sv.description.trim(),
-          targetAudience: "",
-          locationRelevance: "",
-          priority: sv.priority,
-        });
+      if (!audit) {
+        if (!useAi && w.services.length)
+          stageServices(projectId, setupServices(w.services, projectId));
+        // Confirm ordinary setup before any optional AI work.
+        await saveWorkspaceNow();
       }
-      // Critical: persist setup BEFORE any AI work so nothing is lost on failure.
-      await saveWorkspaceNow();
     } catch (e) {
       if (e instanceof ProjectLimitError) {
         toast.error(e.message);
