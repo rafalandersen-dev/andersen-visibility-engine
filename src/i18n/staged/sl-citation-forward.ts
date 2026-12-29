@@ -144,7 +144,7 @@ export const slCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Nepreverjeno: {count}",
   "citationForward.readiness.baselineMissing": "Referenca manjka: {count}",
   "citationForward.readiness.note":
-    "Števila izhajajo iz živih stanj strežnika; tu se ne izračuna noben krog primerjave in lastnikovo potrdilo nikoli ni neodvisen dokaz.",
+    "Vsako število se nanaša na eno različico panela, eno stranko in en trg. Starejši zapisi, pri katerih je lastnik navedel panel, so prikazani ločeno. Ta preverjanja v realnem času ne primerjajo odgovorov. Samo potrditev lastnika ne dokazuje neodvisnega preverjanja.",
   "citationForward.task.pinnedTitle": "Naloge v Planu, pripete na različice ugotovitev",
   "citationForward.task.pinnedEmpty":
     "V tem projektu nobena naloga v Planu ni pripeta na različico ugotovitve.",

@@ -269,6 +269,53 @@ describe("forward panel — honest states and real controls", () => {
     expect(planButton("Archived pin")).not.toMatch(/\sdisabled=""/);
     expect(planButton("Deleted pin")).toMatch(/\sdisabled=""/);
   });
+  it("shows each study's proof separately and withholds it during a scope conflict", () => {
+    reset();
+    h.queries["citation-findings"] = ok({ findings: [] });
+    const first = {
+      ...summaryRow,
+      verificationStatus: "owner_attested",
+      verifiedEligible: true,
+      verifiedAt: "2026-09-28T03:00:00Z",
+      scopeEnforcedAt: "2026-09-26T10:00:00.012345Z",
+    };
+    const other = {
+      ...first,
+      id: "00000000-0000-4000-8000-0000000000a2",
+      improvementId: "00000000-0000-4000-8000-000000000072",
+      panelId: "00000000-0000-4000-8000-0000000000c2",
+      client: { name: "Brand <North>", market: "DK" },
+      scopeEnforcedAt: null,
+    };
+    const details = [first, other].map((s, i) => ({
+      ...s,
+      record: {
+        improvementId: s.improvementId,
+        baselineCaptureIds: [ROW],
+        taskId: "task-" + i,
+        change: { approvedAt: "2026-09-25T09:05:00Z", approvedVersion: "v1" },
+        destination: { kind: "listing", reference: "destination-" + i },
+      },
+    }));
+    h.queries["citation-improvements"] = ok({ improvements: [first, other] });
+    h.queries["citation-improvement-attested"] = ok(new Map(details.map((d) => [d.id, d])));
+    const html = render();
+    expect(html.match(/citationChange\.readiness\.verified 1 2/g)).toHaveLength(2);
+    expect(html).not.toContain("citationChange.readiness.verified 2 2");
+    expect(html).toContain(first.panelId);
+    expect(html).toContain(other.panelId);
+    expect(html).toContain("Brand &lt;North&gt;");
+    expect(html).toContain(">DK<");
+    expect(html).toContain("citationAuthoring.panels.version 2");
+    expect(html).toContain("citationAuthoring.binding.legacy");
+    expect(html).toContain("citationAuthoring.binding.enforced");
+    details[1].panelVersion++;
+    const changed = render();
+    expect(changed).toContain("citationForward.readiness.unavailable");
+    expect(changed).not.toContain("data-readiness=");
+    h.queries["citation-improvements"] = ok({ improvements: [{ ...first, client: undefined }] });
+    expect(render()).toContain("citationForward.readiness.unavailable");
+  });
   it("Codex N1/R3: readiness is withheld when the live list cannot be refreshed, and earlier versions are labelled as history", () => {
     reset();
     h.queries["citation-findings"] = ok({ findings: [] });
@@ -917,6 +964,31 @@ describe("forward panel — honest states and real controls", () => {
     html = renderDetail();
     expect(html).toContain("citationForward.improvement.evidence.baseline_recorded");
     expect(html).not.toContain("citationChange.evidence.independentBaseline");
+    const currentDetails = h.queries["citation-improvement-attested"] as Q;
+    const currentList = h.queries["citation-improvements"] as Q;
+    for (const key of ["citation-improvements", "citation-improvement-attested"]) {
+      const current = h.queries[key] as Q;
+      h.queries[key] = { ...current, isFetching: true };
+      const loading = renderDetail();
+      expect(loading).not.toContain("data-readiness=");
+      expect(loading).toContain("citationForward.common.loading");
+      h.queries[key] = { ...current, isPaused: true };
+      expect(renderDetail()).toContain("citationForward.readiness.unavailable");
+      h.queries[key] = current;
+    }
+    h.queries["citation-improvements"] = ok({
+      improvements: [
+        { ...ownerHead, independentStatus: "disputed", verifiedEligible: false, verifiedAt: null },
+      ],
+    });
+    const dispute = renderDetail();
+    expect(dispute).toContain("citationChange.readiness.verified 0 2");
+    expect(dispute).toContain("citationChange.readiness.disputed 1");
+    h.queries["citation-improvements"] = currentList;
+    h.queries["citation-improvement-attested"] = ok(new Map());
+    expect(renderDetail()).toContain("citationForward.readiness.unavailable");
+    h.queries["citation-improvement-attested"] = currentDetails;
+
     // T (PR157 finding 4118473980): a bound receipt from an earlier approval epoch is named as such and the owner
     // inspection controls are withheld (no new inspection may bind that receipt); the audit block stays.
     h.queries["citation-improvement"] = ok(detailOf({ receiptCurrent: false }));

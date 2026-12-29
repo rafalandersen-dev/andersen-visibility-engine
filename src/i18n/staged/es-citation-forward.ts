@@ -146,7 +146,7 @@ export const esCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Sin verificar: {count}",
   "citationForward.readiness.baselineMissing": "Referencia ausente: {count}",
   "citationForward.readiness.note":
-    "Los recuentos provienen de estados en vivo del servidor; aquí no se calcula ninguna ronda de comparación y una certificación del propietario nunca es prueba independiente.",
+    "Cada recuento corresponde a una versión del panel, un cliente y un mercado. Los registros antiguos en los que el propietario indicó el panel se muestran por separado. Estas comprobaciones en tiempo real no comparan respuestas. La confirmación del propietario por sí sola no acredita una verificación independiente.",
   "citationForward.task.pinnedTitle": "Tareas del Plan ancladas a versiones de hallazgo",
   "citationForward.task.pinnedEmpty":
     "Ninguna tarea del Plan está anclada a una versión de hallazgo en este proyecto.",

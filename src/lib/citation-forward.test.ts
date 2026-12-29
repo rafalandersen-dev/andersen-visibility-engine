@@ -54,6 +54,7 @@ import {
   opportunityFromFinding,
   publishedAttemptsForTask,
   evidenceLabelKey,
+  readinessByStudy,
   readinessDetailIds,
   retestReadiness,
   type ChangeArtifact,
@@ -669,13 +670,113 @@ const detailOf = (
   r: Improvement,
   over: Partial<CitationImprovementSummary> = {},
 ) => ({
-  id: s.id,
-  improvementId: s.improvementId,
-  version: s.version,
-  verificationStatus: s.verificationStatus,
-  evidenceStatus: s.evidenceStatus,
+  ...s,
   ...over,
   record: r,
+});
+describe("retest evidence belongs to one study", () => {
+  const first = summary({
+    verificationStatus: "owner_attested",
+    evidenceStatus: "baseline_recorded",
+    scopeEnforcedAt: "2026-09-26T12:00:00.001001Z",
+  });
+  const second = summary({
+    ...first,
+    id: "00000000-0000-4000-8000-0000000000a2",
+    improvementId: "00000000-0000-4000-8000-000000000072",
+    scopeEnforcedAt: "2026-09-26T13:00:00.001002Z",
+  });
+  const proof = (s: CitationImprovementSummary) =>
+    detailOf(
+      s,
+      record({
+        improvementId: s.improvementId,
+        taskId: s.id === first.id ? "task-a" : "task-b",
+        destination: {
+          kind: "public_url",
+          reference: s.id === first.id ? LIVE : "https://acme.example/faq",
+        },
+        verification: {
+          method: "owner_inspection",
+          receipt: "r",
+          verifiedAt: "2026-09-27T12:00:00Z",
+          reviewer: OWNER,
+        },
+      }),
+    );
+  const records = (...rows: CitationImprovementSummary[]) =>
+    new Map(rows.map((row) => [row.id, proof(row)]));
+  it.each([
+    { panelId: "00000000-0000-4000-8000-0000000000c2" },
+    { panelVersion: 3 },
+    { client: { name: "ACME", market: "SE" } },
+    { client: { name: "Acme", market: "se" } },
+    { scopeEnforcedAt: null },
+  ])("separates two otherwise qualifying changes with different scope %j", (change) => {
+    const other = { ...second, ...change };
+    const rows = [first, other];
+    const details = records(...rows);
+    const studies = readinessByStudy(rows, details);
+    expect(studies?.map((g) => g.counts.distinctVerified)).toEqual([1, 1]);
+    expect(studies?.map((g) => g.counts.attested)).toEqual([1, 1]);
+    expect(retestReadiness(rows, details)).toMatchObject({ incomplete: true, distinctVerified: 0 });
+    // If the refreshed detail drifted, the old summary cannot support a count.
+    expect(retestReadiness([first, second], details)).toMatchObject({
+      incomplete: true,
+      distinctVerified: 1,
+    });
+  });
+  it("counts two within a study despite UUID case and different binding times", () => {
+    const same = { ...second, panelId: PANEL.toUpperCase() };
+    const details = records(first, same);
+    details.get(same.id)!.panelId = PANEL;
+    expect(readinessByStudy([first, same], details)).toMatchObject([
+      { panelId: PANEL, binding: "enforced", counts: { incomplete: false, distinctVerified: 2 } },
+    ]);
+  });
+  it("decides the current version before grouping, even if a newer record changed scope", () => {
+    const revoke = summary({
+      ...first,
+      version: 2,
+      id: second.id,
+      improvementId: first.improvementId.toUpperCase(),
+      panelVersion: 3,
+      verificationStatus: "unverified",
+      evidenceStatus: "baseline_missing",
+    });
+    for (const rows of [
+      [first, revoke],
+      [revoke, first],
+    ]) {
+      expect(readinessDetailIds(rows)).toEqual([]);
+      expect(readinessByStudy(rows, records(first))).toMatchObject([
+        { panelVersion: 3, counts: { distinctVerified: 0, baselineMissing: 1 } },
+      ]);
+    }
+  });
+  it("never revives a disputed detail or treats an owner-declared scope as bound", () => {
+    const legacy = { ...second, scopeEnforcedAt: null };
+    const details = records(first, legacy);
+    details.get(first.id)!.independentStatus = "disputed";
+    expect(readinessByStudy([first, legacy], details)).toMatchObject([
+      { binding: "enforced", counts: { disputed: 1, distinctVerified: 0 } },
+      { binding: "legacy", counts: { disputed: 0, distinctVerified: 1 } },
+    ]);
+  });
+  it.each([
+    { panelId: "" },
+    { panelVersion: 0 },
+    { client: { name: "Acme", market: " " } },
+    { scopeEnforcedAt: "yesterday" },
+    { scopeEnforcedAt: undefined },
+  ])("rejects missing or unusable scope %j", (over) => {
+    const bad = { ...first, ...over } as CitationImprovementSummary;
+    expect(readinessByStudy([bad], records(bad))).toBeNull();
+    expect(retestReadiness([first], records(bad))).toMatchObject({
+      incomplete: true,
+      distinctVerified: 0,
+    });
+  });
 });
 describe("retest readiness from live statuses", () => {
   it("counts only owner-attested distinct changes as verified and never invents a comparison", () => {
@@ -1049,7 +1150,59 @@ describe("change-kind binding (candidate 20260928120000): artifact → approval 
         verifiedAt: null,
       }),
     );
-    expect(retestReadiness([independent, disputed, legacy], now).distinctVerified).toBe(1);
+    expect(retestReadiness([independent, disputed, legacy], now)).toMatchObject({
+      distinctVerified: 1,
+      independentlyInspected: 0,
+      disputed: 2,
+    });
+    // The logical ID and version need not change when an inspection is disputed.
+    const cached = new Map(details);
+    cached.set(
+      disputed.id,
+      detailOf(disputed, verified({ improvementId: disputed.improvementId }), {
+        independentStatus: "independently_inspected",
+        verifiedEligible: true,
+        verifiedAt: "2026-09-27T13:00:00Z",
+      }),
+    );
+    expect(retestReadiness([disputed], cached)).toMatchObject({
+      disputed: 1,
+      independentlyInspected: 0,
+      distinctVerified: 0,
+    });
+    expect(
+      retestReadiness([{ ...disputed, independentStatus: "none" }], cached).distinctVerified,
+    ).toBe(0);
+    const wrongRecord = new Map(details);
+    wrongRecord.set(
+      independent.id,
+      detailOf(
+        independent,
+        { ...changeRecord, improvementId: legacy.improvementId },
+        {
+          independentStatus: "independently_inspected",
+          verifiedEligible: true,
+          verifiedAt: "2026-09-27T13:00:00Z",
+        },
+      ),
+    );
+    expect(retestReadiness([independent], wrongRecord).distinctVerified).toBe(0);
+
+    // A detail response from the old API cannot supply the live projection
+    // requested by the current list, even if it retains the earlier attestation.
+    const mixed = new Map(details);
+    mixed.set(legacy.id, detailOf(legacy, verified({ improvementId: legacy.improvementId })));
+    expect(
+      retestReadiness(
+        [{ ...legacy, verifiedEligible: true, verifiedAt: "2026-09-27T13:00:00Z" }],
+        mixed,
+      ),
+    ).toMatchObject({ incomplete: true, distinctVerified: 0 });
+    expect(retestReadiness([independent], wrongRecord).incomplete).toBe(true);
+    expect(retestReadiness([legacy], mixed)).toMatchObject({
+      incomplete: false,
+      distinctVerified: 1,
+    });
     // An eligible detail without an orderable instant or without baselines never counts.
     const bad = new Map(details);
     bad.set(

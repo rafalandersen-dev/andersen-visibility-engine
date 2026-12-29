@@ -146,7 +146,7 @@ export const gaCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Neamhfhíoraithe: {count}",
   "citationForward.readiness.baselineMissing": "Bunlíne ar iarraidh: {count}",
   "citationForward.readiness.note":
-    "Tagann na comhairimh ó stádais bheo freastalaí; ní ríomhtar babhta comparáide anseo agus ní cruthúnas neamhspleách riamh é dearbhú úinéara.",
+    "Baineann gach comhaireamh le leagan amháin den phainéal, le cliant amháin agus le margadh amháin. Taispeántar taifid níos sine ar leithligh má shonraigh an t-úinéir an painéal. Ní dhéantar comparáid idir freagraí sna seiceálacha fíor-ama seo. Ní leor deimhniú an úinéara amháin chun fíorú neamhspleách a léiriú.",
   "citationForward.task.pinnedTitle": "Tascanna Plean pionnáilte le leaganacha toraidh",
   "citationForward.task.pinnedEmpty":
     "Níl aon tasc Plean pionnáilte le leagan toraidh sa tionscadal seo.",

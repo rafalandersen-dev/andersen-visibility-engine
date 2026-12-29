@@ -144,7 +144,7 @@ export const csCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Neověřeno: {count}",
   "citationForward.readiness.baselineMissing": "Reference chybí: {count}",
   "citationForward.readiness.note":
-    "Počty pocházejí z živých stavů serveru; zde se nepočítá žádné srovnávací kolo a potvrzení vlastníka nikdy není nezávislý důkaz.",
+    "Každý údaj se vztahuje k jedné verzi panelu, jednomu klientovi a jednomu trhu. Starší záznamy, u kterých panel uvedl vlastník, se zobrazují zvlášť. Tyto průběžné kontroly neporovnávají odpovědi. Samotné potvrzení vlastníka nestačí k nezávislému ověření.",
   "citationForward.task.pinnedTitle": "Úkoly v Plánu připnuté k verzím zjištění",
   "citationForward.task.pinnedEmpty":
     "V tomto projektu není žádný úkol v Plánu připnut k verzi zjištění.",

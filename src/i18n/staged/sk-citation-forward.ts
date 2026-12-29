@@ -146,7 +146,7 @@ export const skCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Neoverené: {count}",
   "citationForward.readiness.baselineMissing": "Referencia chýba: {count}",
   "citationForward.readiness.note":
-    "Počty pochádzajú zo živých stavov servera; tu sa nepočíta žiadne porovnávacie kolo a potvrdenie vlastníka nikdy nie je nezávislý dôkaz.",
+    "Každý údaj sa vzťahuje na jednu verziu panela, jedného klienta a jeden trh. Staršie záznamy, v ktorých vlastník uviedol panel, sa zobrazujú samostatne. Tieto priebežné kontroly neporovnávajú odpovede. Samotné potvrdenie vlastníka nestačí na preukázanie nezávislého overenia.",
   "citationForward.task.pinnedTitle": "Úlohy v Pláne pripnuté k verziám zistení",
   "citationForward.task.pinnedEmpty":
     "V tomto projekte nie je žiadna úloha v Pláne pripnutá k verzii zistenia.",

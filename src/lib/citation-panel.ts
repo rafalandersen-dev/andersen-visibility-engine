@@ -812,11 +812,9 @@ function panelClientKey(scope: {
 /**
  * Comparable baseline/follow-up pairs for the fourth-round re-test (§5.3, CI11-T38). A pair
  * needs the same question complete, reviewed and citation-complete in two distinct rounds, a
- * valid baseline-before-follow-up chronology, and two *distinct* destination-verified changes
- * verified strictly before that follow-up. The gate is measured per follow-up ("two distinct
- * changes verified before this follow-up"), not as the maximum verification time over all
- * records, so recording a later third improvement cannot retroactively invalidate an
- * already-comparable historical pair. Missing pairs are listed with a reason, never filled.
+ * baseline strictly before the first verified pilot change, and two *distinct* destination-verified
+ * changes strictly before that question's follow-up. A later third improvement does not invalidate
+ * an already-comparable historical pair. Missing pairs are listed with a reason, never filled.
  *
  * Evidence is bound to this exact panel and client, not asserted: each improvement's
  * `findingIds` and `baselineCaptureIds` must resolve to actual finding and capture records that
@@ -890,6 +888,7 @@ export function comparablePairs(
   // on. Foreign, missing or duplicated references are rejected outright.
   const bound: Improvement[] = [];
   const boundAt = new Map<Improvement, number>();
+  let firstBaselineCutoff = Infinity;
   for (const live of improvements) {
     // Only a LIVE owner_attested improvement is counted; a downgraded status (approval revoked, baseline
     // deleted, finding dismissed/dissented, source forgotten) drops it here even though its immutable record
@@ -915,19 +914,25 @@ export function comparablePairs(
         throw new Error(
           `comparablePairs: baseline capture ${cid} is not recorded for this panel and client`,
         );
-      return Date.parse(capture.capturedAt);
+      return supportedInstantMs(capture.capturedAt);
     });
     const verifiedAtIso = liveVerifiedAt(live);
-    const verifiedAt = verifiedAtIso === null ? Number.NaN : Date.parse(verifiedAtIso);
+    if (verifiedAtIso === null) continue;
+    const verifiedAt = Date.parse(verifiedAtIso);
+    // Captures are millisecond instants. PostgreSQL inspection proofs can include microseconds.
+    // The first ineligible baseline is the ceiling of the proof instant. Keep the floor for
+    // the strict follow-up check so a proof 1µs after a capture never becomes a tie.
+    const baselineCutoff = verifiedAt + (isMillisecondPrecise(verifiedAtIso) ? 0 : 1);
     // A verified improvement must be verified after every baseline capture it claims to improve
     // on; an unorderable or pre-baseline verification is not a proven change against that baseline.
     if (
       !Number.isFinite(verifiedAt) ||
-      baselineAts.some((at) => !Number.isFinite(at) || verifiedAt <= at)
+      baselineAts.some((at) => at === null || at >= baselineCutoff)
     )
       continue;
     bound.push(imp);
     boundAt.set(imp, verifiedAt);
+    firstBaselineCutoff = Math.min(firstBaselineCutoff, baselineCutoff);
   }
   const totalDistinctChanges = countDistinctSubstantiveChanges(bound);
   // The number of DISTINCT substantive changes verified strictly before a given instant. A
@@ -975,16 +980,22 @@ export function comparablePairs(
       missing.push({ questionId: q.id, reason: "two_verified_improvements_required" });
       continue;
     }
-    const baselineAt = Date.parse(baseline.capturedAt);
-    const followUpAt = Date.parse(followUp.capturedAt);
-    // Malformed timestamps cannot be ordered; refuse them explicitly rather than let a NaN
-    // comparison fall through and assert a re-test the chronology never proves.
-    if (!Number.isFinite(baselineAt) || !Number.isFinite(followUpAt)) {
+    const baselineAt = supportedInstantMs(baseline.capturedAt);
+    const followUpAt = supportedInstantMs(followUp.capturedAt);
+    // Never truncate an unsupported capture instant to make the chronology work.
+    if (baselineAt === null || followUpAt === null) {
       missing.push({ questionId: q.id, reason: "capture_timestamp_invalid" });
       continue;
     }
     if (followUpAt <= baselineAt) {
       missing.push({ questionId: q.id, reason: "follow_up_not_after_baseline" });
+      continue;
+    }
+    // §5.3 places the entire baseline before any pilot change. The receipts may cite
+    // a different question whose observation was earlier in the same weekly round.
+    // Use only live proof instants that passed the evidence checks above.
+    if (baselineAt >= firstBaselineCutoff) {
+      missing.push({ questionId: q.id, reason: "baseline_not_before_improvements" });
       continue;
     }
     // Two DISTINCT changes must be verified strictly before THIS follow-up. A later third
