@@ -1,5 +1,5 @@
 import { panelBindingIssue } from "@/lib/panel-language";
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useAppLanguage, useT } from "@/i18n";
 import { discoveryLockCopy } from "@/i18n/discovery-lock";
@@ -299,9 +299,11 @@ export function CitationPanelProtocolPanel({
   ownerId,
   seed,
   initialView,
+  renderDiscoveryExport,
 }: {
   projectId: string;
   ownerId: string;
+  renderDiscoveryExport?: DiscoveryExportRenderer;
   seed: { clientName: string; market: string; language: string };
   /** Test seam only: open the stored detail of a head and/or the lock review for a draft head
    * (`"panelId:version"`) on first render, for static assertions. Never used by the route. */
@@ -1073,6 +1075,7 @@ export function CitationPanelProtocolPanel({
         </p>
       ) : null}
       <PanelCoverage
+        renderDiscoveryExport={coverage.isFetching ? undefined : renderDiscoveryExport}
         state={
           coverage.isError
             ? { kind: "error" }
@@ -1108,6 +1111,7 @@ export function CitationPanelProtocolPanel({
 }
 
 type CoverageRead = Awaited<ReturnType<typeof readResolvedCapturesFn>>;
+type DiscoveryExportRenderer = (panel: PanelProtocol, snapshot: CoverageRead) => ReactNode;
 
 /**
  * Read-only coverage of every approved, locked panel version (CG-03B), straight from the server's canonical
@@ -1117,7 +1121,9 @@ type CoverageRead = Awaited<ReturnType<typeof readResolvedCapturesFn>>;
  */
 export function PanelCoverage({
   state,
+  renderDiscoveryExport,
 }: {
+  renderDiscoveryExport?: DiscoveryExportRenderer;
   state: { kind: "loading" } | { kind: "error" } | { kind: "ready"; data: CoverageRead };
 }) {
   const t = useT();
@@ -1291,6 +1297,11 @@ export function PanelCoverage({
                           </p>
                         </div>
                       </details>
+                      {panel.kind === "discovery" &&
+                      report.kind === "discovery" &&
+                      state.kind === "ready"
+                        ? renderDiscoveryExport?.(panel, state.data)
+                        : null}
                     </>
                   )}
                 </li>

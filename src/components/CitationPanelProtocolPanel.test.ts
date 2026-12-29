@@ -364,6 +364,42 @@ describe("coverage read wiring", () => {
   const key = (k: string, projectId = "proj_a") => JSON.stringify([k, OWNER, projectId]);
   const loaded = (data: unknown) => ({ data, isError: false, isPending: false });
 
+  it("offers the owner export once per available discovery version and never from stale reads", () => {
+    const target = panel({ version: 2 });
+    const data = read({
+      panels: [
+        panel({}),
+        target,
+        panel({ panelId: BRAND, kind: "brand" }),
+        panel({ version: 3, status: "draft", approval: null }),
+      ],
+      reports: [
+        report({ panelVersion: 2 }),
+        report({ panelId: BRAND, kind: "brand" }),
+        report({ panelVersion: 3 }),
+      ],
+    });
+    const callback = vi.fn(() => "DOWNLOAD");
+    const preview = (over: Record<string, unknown> = {}) => {
+      h.queries[key("citation-coverage")] = { ...loaded(data), ...over };
+      return renderToStaticMarkup(
+        createElement(CitationPanelProtocolPanel, {
+          projectId: "proj_a",
+          ownerId: OWNER,
+          seed: { clientName: "FIXTURE", market: "NO", language: "en" },
+          renderDiscoveryExport: callback,
+        }),
+      );
+    };
+    expect(preview()).toContain("DOWNLOAD");
+    expect(callback).toHaveBeenCalledOnce();
+    expect(callback).toHaveBeenCalledWith(target, data);
+    callback.mockClear();
+    for (const state of [{ isFetching: true }, { isError: true }, { isPending: true }])
+      expect(preview(state)).not.toContain("DOWNLOAD");
+    expect(callback).not.toHaveBeenCalled();
+  });
+
   it("uses the resolved read under its own owner+project query identity", async () => {
     render();
     const coverage = h.options.find((o) => o.queryKey[0] === "citation-coverage");
