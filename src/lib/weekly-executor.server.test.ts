@@ -269,6 +269,7 @@ describe("weekly executor integrated orchestration without live providers", () =
     for (let i = 0; i < 6; i++) await runWeeklyProject(scope, now);
     expect(h.generate).toHaveBeenCalledTimes(2);
     expect(h.image).toHaveBeenCalledTimes(2);
+    for (const call of h.image.mock.calls) expect(call[2]?.enforceLimit).toBe(true);
     expect(h.discover).not.toHaveBeenCalled();
     expect(workspace.content).toHaveLength(2);
     expect(new Set(workspace.content.map((a) => a.autoSchedulerPlannedAt)).size).toBe(2);
@@ -602,6 +603,29 @@ describe("weekly executor integrated orchestration without live providers", () =
     expect(h.image).not.toHaveBeenCalled();
     expect(h.arm).not.toHaveBeenCalled();
     expect(workspace.content).toHaveLength(0);
+  });
+  it.each([
+    ["feature_gate", "capacity-required"],
+    ["usage_limit", "capacity-required"],
+    ["usage_unavailable", "recovery-required"],
+  ] as const)("retains article and holds the attempted image after %s", async (code, action) => {
+    await runWeeklyProject(scope, now);
+    await runWeeklyProject(scope, now);
+    h.image.mockRejectedValueOnce(Object.assign(new Error("Image paused."), { code }));
+    expect(await runWeeklyProject(scope, now)).toMatchObject({ action, drafted: 1, queued: 0 });
+    expect(h.rpc).toHaveBeenCalledWith(
+      "save_weekly_preparation_summary",
+      expect.objectContaining({ p_summary: expect.objectContaining({ action }) }),
+    );
+    expect(stages.find((s) => s.stage === "image")).toMatchObject({
+      state: "unknown",
+      result: null,
+    });
+    await runWeeklyProject(scope, now);
+    expect(h.generate).toHaveBeenCalledTimes(1);
+    expect(h.image).toHaveBeenCalledTimes(1);
+    expect(h.arm).not.toHaveBeenCalled();
+    expect(workspace.content).toHaveLength(1);
   });
   it("retains article when visual budget fails and never replays the uncertain visual", async () => {
     await runWeeklyProject(scope, now);

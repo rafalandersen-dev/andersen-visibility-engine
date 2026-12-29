@@ -92,17 +92,22 @@ export function projectContentLanguage(project: {
   );
 }
 
-/** Use the same selection for the prompt, the saved asset and its recovery receipt.
- * A blank legacy selection inherits the project. An explicit unsupported choice
- * must be corrected before making a paid request. */
-export function draftContentLanguage(
+type LanguageProject = Parameters<typeof projectContentLanguage>[0];
+
+/** Blank legacy choices inherit the project. An explicit invalid choice
+ * needs correction, so the editor must leave its selection empty. */
+export function draftLanguageSelection(
   value: unknown,
-  project: Parameters<typeof projectContentLanguage>[0],
-): ContentLanguage {
-  if (value == null || (typeof value === "string" && !value.trim())) {
-    return projectContentLanguage(project);
-  }
-  const selected = resolveContentLanguage(value);
+  project: LanguageProject,
+): ContentLanguage | "" {
+  if (value == null) return projectContentLanguage(project);
+  if (typeof value !== "string") return "";
+  if (!value.trim()) return projectContentLanguage(project);
+  return resolveContentLanguage(value) ?? "";
+}
+
+export function draftContentLanguage(value: unknown, project: LanguageProject): ContentLanguage {
+  const selected = draftLanguageSelection(value, project);
   if (!selected) throw new Error("Choose a supported content language.");
   return selected;
 }

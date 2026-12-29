@@ -1,6 +1,13 @@
 import { DEFAULT_MODEL_ID } from "./ai-router";
 import { PLAN_LIMITS, type PlanId } from "./billing";
-import { OWNER_MULTIPLIER, resolveOwnerResult } from "./ai-usage.server";
+import {
+  OWNER_MULTIPLIER,
+  resolveOwnerResult,
+  assertImagePlan,
+  capFor,
+  UsageLimitError,
+  UsageUnavailableError,
+} from "./ai-usage.server";
 import { modelFor, AiProviderConfigurationError } from "./ai-provider.server";
 import { generateBoundedTextResult, validateTextRequest } from "./ai-text-bounds.server";
 import { generateImageResult, validateImageRequest, OPENAI_IMAGE_MODEL } from "./image-gen.server";
@@ -122,7 +129,10 @@ async function boundedPlanLookup<T>(work: PromiseLike<T>): Promise<T> {
  * sends NO account cap (null): it must never auto-provision, so the RPC refuses
  * before creating a row. It is derived here from the same trusted server-side
  * reads and is never accepted from a caller field. */
-async function defaultCaps(userId: string): Promise<{
+async function defaultCaps(
+  userId: string,
+  image?: { enforcedUsed?: number },
+): Promise<{
   accountCapMicrousd: number | null;
   globalCapMicrousd: number;
   requiresManualBudget: boolean;
@@ -135,6 +145,30 @@ async function defaultCaps(userId: string): Promise<{
     Promise.all([resolveEntitledPlanResult(userId), resolveOwnerResult(userId)]),
   );
   const verifiedOwner = owner.ok && owner.isOwner;
+  // A monetary budget can fund text on a plan with no images. Never
+  // infer the image permission from that budget or from the operation label.
+  if (image) {
+    if (!plan.ok && !verifiedOwner) throw new UsageUnavailableError("imageGeneration");
+    if (plan.ok) {
+      if (!owner.ok && !PLAN_LIMITS[plan.planId].imageGenerationEnabled)
+        throw new UsageUnavailableError("imageGeneration");
+      assertImagePlan(plan.planId, verifiedOwner);
+    }
+    if (image.enforcedUsed !== undefined) {
+      if (!plan.ok || !Number.isSafeInteger(image.enforcedUsed) || image.enforcedUsed < 1)
+        throw new UsageUnavailableError("imageGeneration");
+      const cap = capFor(plan.planId, "imageGeneration", verifiedOwner);
+      if (cap >= 0 && image.enforcedUsed > cap) {
+        if (!owner.ok) throw new UsageUnavailableError("imageGeneration");
+        throw new UsageLimitError(
+          "imageGeneration",
+          image.enforcedUsed,
+          cap,
+          "This image exceeds the current monthly allowance. No image was generated.",
+        );
+      }
+    }
+  }
   const knownPaid = plan.ok && plan.planId !== "freePreview";
   const requiresManualBudget = !(verifiedOwner || knownPaid);
   return {
@@ -279,19 +313,31 @@ export async function generateBudgetedText(
  * signal to the real HTTP request (image-gen.server.ts), so an abort reaches the
  * actual supplier call. When no hook or signal is supplied the behaviour is
  * exactly what it was: reserve, then dispatch with the reservation's own signal. */
-export async function generateBudgetedImage(context: NativeExpenseContext, prompt: string) {
+export async function generateBudgetedImage(
+  context: NativeExpenseContext,
+  prompt: string,
+  enforcedUsed?: number,
+) {
   validateImageRequest(prompt);
   context.signal?.throwIfAborted();
   if (!(process.env.OPENAI_API_KEY ?? "").trim()) throw new AiProviderConfigurationError();
+  const image = { enforcedUsed };
+  const caps = await defaultCaps(context.userId, image);
+  context.signal?.throwIfAborted();
   const result = await withReservedAiExpense(
-    request(
-      context,
-      OPENAI_IMAGE_MODEL,
-      NATIVE_IMAGE_RESERVE_MICROUSD,
-      await defaultCaps(context.userId),
-    ),
+    request(context, OPENAI_IMAGE_MODEL, NATIVE_IMAGE_RESERVE_MICROUSD, caps),
     async (signal) => {
       const combined = context.signal ? AbortSignal.any([signal, context.signal]) : signal;
+      combined.throwIfAborted();
+      // The reservation itself awaited the database. Recheck access, then
+      // leave the durable window / revocation check last before dispatch.
+      const current = await defaultCaps(context.userId, image);
+      if (
+        caps.accountCapMicrousd !== null &&
+        (current.accountCapMicrousd === null ||
+          current.accountCapMicrousd < caps.accountCapMicrousd)
+      )
+        throw new UsageUnavailableError("imageGeneration");
       combined.throwIfAborted();
       await context.beforeDispatch?.();
       // The hook may have been refused, or cancellation may have arrived while

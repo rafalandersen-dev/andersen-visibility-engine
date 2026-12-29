@@ -1,5 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CONTENT_LANGUAGE_OPTIONS } from "./content-languages";
+import {
+  CONTENT_LANGUAGE_OPTIONS,
+  draftContentLanguage,
+  draftLanguageSelection,
+} from "./content-languages";
 import { parseGenerationResult } from "./generation-result";
 import { generateContentAssetFn, generateContentCore, projectBrief } from "./ai.functions";
 
@@ -241,4 +245,46 @@ describe.each(["generateContentCore", "generateContentAssetFn"] as const)(
 
 it("retains the default language of project-only briefs", () => {
   expect(projectBrief(project as Draft["project"], [])).toContain(directive + "Swedish");
+});
+it.each(["English", undefined])("ignores a stale or missing primary language (%s)", (legacy) => {
+  const p = { ...project, primaryLanguage: legacy } as Draft["project"];
+  const brief = projectBrief(p, []);
+  expect(brief).toContain("Primary language: Swedish");
+  expect(brief).toContain(directive + "Swedish");
+  expect(brief).not.toContain("Primary language: English");
+  expect(brief).not.toContain("Primary language: undefined");
+  const pl = projectBrief(p, [], "Polish");
+  expect(pl).toContain("Project language (background only): Swedish");
+  expect(pl).toContain(directive + "Polish");
+  expect(pl).not.toContain("Primary language:");
+  const background = projectBrief(p, [], null);
+  expect(background).toContain("Project language (background only): Swedish");
+  expect(background).not.toContain(directive);
+});
+
+describe("language selection in the editor and generator", () => {
+  const p = { primaryContentLanguage: "sv", primaryLanguage: "English" };
+  it.each([undefined, null, "", "   "])(
+    "inherits the project only for a blank choice (%j)",
+    (value) => {
+      expect(draftLanguageSelection(value, p)).toBe("Swedish");
+      expect(draftContentLanguage(value, p)).toBe("Swedish");
+    },
+  );
+  it.each([
+    ["sv", "Swedish"],
+    [" pl ", "Polish"],
+    ["pl-PL", "Polish"],
+  ])("resolves %s consistently", (value, expected) => {
+    expect(draftLanguageSelection(value, p)).toBe(expected);
+    expect(draftContentLanguage(value, p)).toBe(expected);
+  });
+  it.each(
+    ["Unknown", "not-a-language", 42, true, {}, [], " ".repeat(100) + "sv"].map((value) => ({
+      value,
+    })),
+  )("does not conceal an unsupported language ($value)", ({ value }) => {
+    expect(draftLanguageSelection(value, p)).toBe("");
+    expect(() => draftContentLanguage(value, p)).toThrow("Choose a supported content language.");
+  });
 });
