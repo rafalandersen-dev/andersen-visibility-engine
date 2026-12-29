@@ -708,17 +708,35 @@ export type WorkspaceReloadResult = "applied" | "unsaved" | "unavailable" | "ski
  * response can never apply: nothing awaits it any more. */
 export const WORKSPACE_RELOAD_TIMEOUT_MS = 15_000;
 const RELOAD_TIMED_OUT = Symbol("reload timed out");
-export async function reloadWorkspaceForUser(userId: string): Promise<WorkspaceReloadResult> {
+// Audit-only cleanliness ignores device selection and the never-persisted subscription.
+// Never ignore actual edits or pending saves.
+function isAuditSetupClean(baseline: WorkspaceSnapshot | null): boolean {
+  if (!baseline || saveInFlight !== 0 || saveTimer != null) return false;
+  const current = persistedSnapshot(state) as Record<string, unknown>;
+  const projected: Record<string, unknown> = { ...(baseline as Record<string, unknown>) };
+  for (const key of ["activeProjectId", "subscription"]) {
+    if (key in current) projected[key] = current[key];
+    else delete projected[key];
+  }
+  return diffWorkspaceDocs(projected, current).isEmpty;
+}
+
+export async function reloadWorkspaceForUser(
+  userId: string,
+  options: { auditSetup?: boolean } = {},
+): Promise<WorkspaceReloadResult> {
   if (typeof window === "undefined") return "skipped";
   const epoch = workspaceEpoch;
   const sequence = ++workspaceReloadSequence;
   const baseline = lastSavedDoc;
   const isClean = () =>
-    !!baseline &&
-    diffWorkspaceDocs(
-      baseline as Record<string, unknown>,
-      persistedSnapshot(state) as Record<string, unknown>,
-    ).isEmpty;
+    options.auditSetup === true
+      ? isAuditSetupClean(baseline)
+      : !!baseline &&
+        diffWorkspaceDocs(
+          baseline as Record<string, unknown>,
+          persistedSnapshot(state) as Record<string, unknown>,
+        ).isEmpty;
   if (state.userId !== userId || !state.hydrated) return "skipped";
   if (!isClean()) return "unsaved";
   try {
@@ -808,6 +826,78 @@ export function useStore<T>(selector: (s: State) => T): T {
     () => cache.current!.read(state, selector),
     () => serverCache.current!.read(ssrSnapshot, selector),
   );
+}
+
+export async function insertAuditSetup(
+  ownerId: string,
+  epoch: number,
+  rev: number,
+  project: Project,
+  services: ServiceItem[],
+  isOwner: boolean,
+): Promise<void> {
+  const changed = () => new Error("onboarding_project_changed");
+  if (
+    !ownerId ||
+    !state.hydrated ||
+    state.userId !== ownerId ||
+    epoch !== workspaceEpoch ||
+    !Number.isSafeInteger(rev) ||
+    rev < 0 ||
+    rev !== state.rev ||
+    !isAuditSetupClean(lastSavedDoc)
+  ) {
+    throw changed();
+  }
+
+  const rows = state.projects.filter((p) => p.id === project.id);
+  if (!project.id || rows.length > 1) throw changed();
+  const index = state.projects.findIndex((p) => p.id === project.id);
+  if (index < 0 && !isOwner) {
+    const cap = projectLimitFor(state.subscription);
+    if (state.projects.length >= cap) throw new ProjectLimitError(cap);
+  }
+
+  const ids = new Set<string>();
+  for (const service of services) {
+    if (
+      !service.id ||
+      service.projectId !== project.id ||
+      ids.has(service.id) ||
+      state.services.some((s) => s.id === service.id)
+    ) {
+      throw changed();
+    }
+    ids.add(service.id);
+  }
+
+  const { error } = await supabase.rpc(
+    "apply_workspace_entity_batch" as never,
+    {
+      p_user_id: ownerId,
+      p_expected_rev: rev,
+      p_upserts: [
+        {
+          collection: "projects",
+          entity_id: project.id,
+          ord: index >= 0 ? index : state.projects.length,
+          data: project,
+        },
+        ...services.map((service, i) => ({
+          collection: "services",
+          entity_id: service.id,
+          ord: state.services.length + i,
+          data: service,
+        })),
+      ],
+      p_deletes: [],
+      p_meta: { activeProjectId: project.id },
+    } as never,
+  );
+  if (error) {
+    if (error.code === "40001") throw changed();
+    throw new Error(error.message || "onboarding_project_save_failed");
+  }
 }
 
 /** The audit imports one entity against the revision it actually read. A conflict must re-read before writing. */
