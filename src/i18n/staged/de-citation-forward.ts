@@ -151,7 +151,7 @@ export const deCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Nicht nachgewiesen: {count}",
   "citationForward.readiness.baselineMissing": "Basis fehlt: {count}",
   "citationForward.readiness.note":
-    "Die Zahlen stammen aus Live-Serverstatus; hier wird keine Vergleichsrunde berechnet, und eine Inhaberbestätigung ist nie ein unabhängiger Beweis.",
+    "Jede Zahl gilt für eine Panelversion, einen Kunden und einen Markt. Ältere Einträge, bei denen der Eigentümer das Panel angegeben hat, erscheinen separat. Diese laufenden Prüfungen vergleichen keine Antworten. Die Bestätigung durch den Eigentümer allein reicht für eine unabhängige Prüfung nicht aus.",
   "citationForward.task.pinnedTitle": "An Befundversionen angeheftete Plan-Aufgaben",
   "citationForward.task.pinnedEmpty":
     "In diesem Projekt ist keine Plan-Aufgabe an eine Befundversion angeheftet.",

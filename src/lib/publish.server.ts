@@ -583,7 +583,7 @@ export async function recordScheduledPublishFailure(
       data: applyAssetPatch(
         data,
         assetId,
-        scheduledPublishFailurePatch(asset, message, terminal, preserveSourceSchedule),
+        scheduledPublishFailurePatch(asset, message, terminal, preserveSourceSchedule, booking),
       ),
       result: null,
     };

@@ -143,7 +143,7 @@ export const etCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Kontrollimata: {count}",
   "citationForward.readiness.baselineMissing": "Lähteväärtus puudub: {count}",
   "citationForward.readiness.note":
-    "Arvud pärinevad serveri reaalajas olekutest; siin ei arvutata võrdlusringi ja omaniku kinnitus ei ole kunagi sõltumatu tõend.",
+    "Iga arv käib ühe paneeliversiooni, ühe kliendi ja ühe turu kohta. Vanemad kirjed, mille puhul omanik määras paneeli, kuvatakse eraldi. Need reaalajas tehtavad kontrollid ei võrdle vastuseid. Sõltumatuks kontrolliks ei piisa üksnes omaniku kinnitusest.",
   "citationForward.task.pinnedTitle": "Leiuversioonidele kinnitatud Plan-ülesanded",
   "citationForward.task.pinnedEmpty":
     "Selles projektis pole ükski Plan-ülesanne leiuversioonile kinnitatud.",

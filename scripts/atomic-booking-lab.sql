@@ -82,7 +82,7 @@ BEGIN
   END IF;
 
   mirror := saved - ARRAY['scheduledPublishAt','scheduledPublishQueueId','scheduledPublishStatus',
-                           'scheduledPublishedUpdate','scheduledPublishError','sourceHeldPublishAt'];
+                           'scheduledPublishedUpdate','scheduledPublishError','scheduledUpdateFailure','sourceHeldPublishAt'];
   IF action='cancel' THEN
     IF requested IS NOT NULL OR version_hash IS NOT NULL OR destination IS NOT NULL OR lease IS NOT NULL
       THEN RAISE EXCEPTION 'invalid_cancel'; END IF;
@@ -214,7 +214,7 @@ BEGIN
             caller='service_role' OR (caller=session_user::text AND caller=current_user::text)
           )) AND EXISTS (
             SELECT 1 FROM unnest(ARRAY['scheduledPublishAt','scheduledPublishQueueId',
-              'scheduledPublishStatus','scheduledPublishedUpdate','scheduledPublishError',
+              'scheduledPublishStatus','scheduledPublishedUpdate','scheduledPublishError','scheduledUpdateFailure',
               'sourceHeldPublishAt']) AS fields(key)
             WHERE OLD.data->fields.key IS DISTINCT FROM NEW.data->fields.key
           ) THEN RAISE EXCEPTION 'active_booking' USING ERRCODE='40001'; END IF;

@@ -8,6 +8,55 @@ import {
 import { publishReadiness } from "./calendar-schedule";
 import { opportunityLifecycleStatus } from "./opportunities";
 import { effectivePublishMode } from "./publish-targets";
+import { z } from "zod";
+import { hasPriorPublication } from "./scheduled-published-updates";
+import { matchesScheduledBooking } from "./publish-outcome";
+import { instantKey } from "./schedule-instant";
+
+const incidentId = z.string().uuid();
+// A live article may have many old failed rows. Surface only a failed update
+// tied to the exact booking. The worker may have parked the queue row without
+// completing the workspace write, so also recognize the still-armed intent.
+function failedUpdate(
+  asset: ContentAsset,
+  row: ScheduledPublish,
+  queue: ScheduledPublish[],
+): boolean {
+  if (row.status !== "failed" || !incidentId.safeParse(row.id).success) return false;
+  const slot = instantKey(row.publishAt);
+  if (!slot) return false;
+  if (asset.scheduledPublishStatus === "failed") {
+    const ref = asset.scheduledUpdateFailure;
+    if (
+      !ref ||
+      ref.queueId !== row.id ||
+      instantKey(ref.publishAt) !== slot ||
+      asset.scheduledPublishQueueId !== undefined ||
+      asset.scheduledPublishAt !== undefined ||
+      asset.scheduledPublishedUpdate !== undefined
+    )
+      return false;
+  } else if (
+    asset.scheduledPublishedUpdate?.queueId !== row.id ||
+    !matchesScheduledBooking(asset, { queueId: row.id, publishAt: row.publishAt })
+  )
+    return false;
+  // A later booking can already be in the queue while the article snapshot
+  // is stale. Use creation order, not the intended publication date.
+  const created = instantKey(row.createdAt);
+  if (!created) return false;
+  const [whole, fraction] = created.split(":");
+  return !queue.some((other) => {
+    if (other.assetId !== row.assetId || other === row) return false;
+    if (other.id === row.id || ["pending", "publishing", "review_required"].includes(other.status))
+      return true;
+    const when = instantKey(other.createdAt);
+    if (!when) return true;
+    const [time, micros] = when.split(":");
+    return Number(time) > Number(whole) || (time === whole && micros > fraction);
+  });
+}
+
 export type OperationalNotificationKind =
   | "approval_due"
   | "publication_failed"
@@ -128,7 +177,10 @@ export function operationalNotifications(args: {
     const activeOpportunityIds = new Set<string>();
     for (const q of queue) {
       const asset = byId.get(q.assetId);
-      if (!asset || asset.livePublishStatus === "published") continue;
+      if (!asset) continue;
+      if (q.status === "failed") {
+        if (hasPriorPublication(asset) && !failedUpdate(asset, q, queue)) continue;
+      } else if (asset.livePublishStatus === "published") continue;
       const linkedId = asset.opportunityId ?? asset.sourceOpportunityId;
       if (linkedId && ["pending", "publishing", "review_required"].includes(q.status))
         activeOpportunityIds.add(linkedId);

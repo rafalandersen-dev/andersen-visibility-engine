@@ -142,7 +142,7 @@ export const fiCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Varmentamattomia: {count}",
   "citationForward.readiness.baselineMissing": "Lähtötaso puuttuu: {count}",
   "citationForward.readiness.note":
-    "Luvut tulevat palvelimen reaaliaikaisista tiloista; tässä ei lasketa vertailukierrosta, eikä omistajan todistus ole koskaan riippumaton todiste.",
+    "Jokainen luku koskee yhtä paneeliversiota, yhtä asiakasta ja yhtä markkina-aluetta. Vanhemmat tietueet, joissa omistaja on ilmoittanut paneelin, näytetään erikseen. Nämä reaaliaikaiset tarkistukset eivät vertaile vastauksia. Pelkkä omistajan vahvistus ei riitä riippumattomaan todentamiseen.",
   "citationForward.task.pinnedTitle": "Havaintoversioihin kiinnitetyt Plan-tehtävät",
   "citationForward.task.pinnedEmpty":
     "Tässä projektissa yhtäkään Plan-tehtävää ei ole kiinnitetty havaintoversioon.",
