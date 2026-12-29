@@ -287,10 +287,11 @@ describe("forward panel — honest states and real controls", () => {
     h.queries["citation-findings"] = ok({ findings: [] });
     const first = {
       ...summaryRow,
+      createdAt: "2031-02-07T10:01:00Z",
       verificationStatus: "owner_attested",
       verifiedEligible: true,
-      verifiedAt: "2026-09-28T03:00:00Z",
-      scopeEnforcedAt: "2026-09-26T10:00:00.012345Z",
+      verifiedAt: "2031-02-07T10:00:00Z",
+      scopeEnforcedAt: "2031-02-07T09:00:00.012345Z",
     };
     const other = {
       ...first,
@@ -300,14 +301,59 @@ describe("forward panel — honest states and real controls", () => {
       client: { name: "Brand <North>", market: "DK" },
       scopeEnforcedAt: null,
     };
+    const studies = [baselineStudy(first), baselineStudy(other, 1000)];
+    h.queries["citation-coverage"] = ok({
+      panels: studies.flatMap(({ available }) => available.panels),
+      reports: studies.flatMap(({ available }) => available.reports),
+      captures: studies.flatMap(({ available }) => available.captures),
+    });
+    const artifacts = studies.map(({ uuid }, i) => ({
+      id: uuid(500),
+      kind: "listing",
+      reference: "destination-" + i,
+      artifactSha256: String(i + 1).repeat(64),
+      approval: {
+        approved: true,
+        current: true,
+        approverId: OWNER,
+        approvedAt: "2031-02-07T08:10:00Z",
+      },
+      receipts: [{ id: uuid(501), current: true, performedAt: "2031-02-07T08:15:00Z" }],
+    }));
+    h.queries["citation-change-artifacts"] = ok({ artifacts });
     const details = [first, other].map((s, i) => ({
       ...s,
+      changeBinding: {
+        artifactId: artifacts[i].id,
+        artifactSha256: artifacts[i].artifactSha256,
+        receiptId: artifacts[i].receipts[0].id,
+        receiptCurrent: true,
+        artifactDeleted: false,
+        kind: artifacts[i].kind,
+        reference: artifacts[i].reference,
+        ownerInspection: {
+          observedAt: s.verifiedAt,
+          checkResult: "shows_approved_content",
+          observedReference: artifacts[i].reference,
+        },
+      },
+      publicationBinding: null,
       record: {
         improvementId: s.improvementId,
-        baselineCaptureIds: [ROW],
+        baselineCaptureIds: [studies[i].clean.answerId],
         taskId: "task-" + i,
-        change: { approvedAt: "2026-09-25T09:05:00Z", approvedVersion: "v1" },
+        change: {
+          approvedAt: artifacts[i].approval.approvedAt,
+          approvedVersion: artifacts[i].artifactSha256,
+          approvedBy: OWNER,
+        },
         destination: { kind: "listing", reference: "destination-" + i },
+        verification: {
+          method: "owner_inspection",
+          verifiedAt: s.verifiedAt,
+          reviewer: OWNER,
+          receipt: artifacts[i].receipts[0].id,
+        },
       },
     }));
     h.queries["citation-improvements"] = ok({ improvements: [first, other] });
@@ -849,17 +895,19 @@ describe("forward panel — honest states and real controls", () => {
     expect(html).toContain("citationForward.readiness.title");
     expect(html).not.toContain("citationChange.readiness.disputed 1");
   });
-  it("Codex R5: an independent-only eligible row is labelled by its proof source (never 'no baseline recorded'), the neutral readiness count names its sources, and the owner sees the EXACT bound artifact fields with a reference-appropriate instruction; unavailable content disables a positive attestation", () => {
+  function independentStudy() {
     reset();
+    const study = baselineStudy();
     const ART = "00000000-0000-4000-8000-0000000000aa";
     const ART_SHA = "d".repeat(64);
     const independentHead = {
       ...summaryRow,
+      createdAt: "2031-02-07T08:07:00Z",
       verificationStatus: "receipt_recorded",
       evidenceStatus: "baseline_absent",
       independentStatus: "independently_inspected",
       verifiedEligible: true,
-      verifiedAt: "2026-09-28T02:53:33Z",
+      verifiedAt: study.publication,
     };
     const detailOf = (changeBinding: Record<string, unknown>) => ({
       ...independentHead,
@@ -871,10 +919,10 @@ describe("forward panel — honest states and real controls", () => {
           description: "Set the site title.",
           approvedVersion: ART_SHA,
           approvedBy: OWNER,
-          approvedAt: "2026-09-28T02:50:00Z",
+          approvedAt: "2031-02-07T08:01:00Z",
         },
         destination: { kind: "configuration", reference: "site-settings:general" },
-        baselineCaptureIds: ["00000000-0000-4000-8000-0000000000e1"],
+        baselineCaptureIds: [study.clean.answerId],
         verification: null,
       },
       boundFindingRowIds: [ROW],
@@ -887,10 +935,24 @@ describe("forward panel — honest states and real controls", () => {
         receiptId: "00000000-0000-4000-8000-0000000000ab",
         ownerInspection: null,
         artifactDeleted: false,
+        receiptCurrent: true,
         ...changeBinding,
       },
       assignments: [],
-      inspections: [],
+      inspections: [
+        {
+          id: study.uuid(702),
+          inspectorId: study.uuid(701),
+          version: 1,
+          supersedesId: null,
+          checkResult: "shows_approved_content",
+          observedAt: independentHead.verifiedAt,
+          createdAt: "2031-02-07T08:10:01Z",
+          isHead: true,
+          effective: true,
+          ineffectiveReason: null,
+        },
+      ],
       dissent: [],
     });
     const artifact = (sha = ART_SHA) => ({
@@ -900,9 +962,20 @@ describe("forward panel — honest states and real controls", () => {
       fields: { siteTitle: { before: null, after: "Milo fixture title" } },
       artifactSha256: sha,
       createdBy: OWNER,
-      createdAt: "2026-09-28T02:49:00Z",
-      approval: null,
-      receipts: [],
+      createdAt: "2031-02-07T08:00:00Z",
+      approval: {
+        approved: true,
+        current: true,
+        approverId: OWNER,
+        approvedAt: "2031-02-07T08:01:00Z",
+      },
+      receipts: [
+        {
+          id: "00000000-0000-4000-8000-0000000000ab",
+          performedAt: "2031-02-07T08:06:00Z",
+          current: true,
+        },
+      ],
     });
     const renderDetail = () =>
       renderToStaticMarkup(
@@ -913,16 +986,126 @@ describe("forward panel — honest states and real controls", () => {
           initialOpenImprovementId: summaryRow.id,
         }),
       );
+    h.queries["citation-coverage"] = ok(study.available);
     h.queries["citation-findings"] = ok({ findings: [finding()] });
     h.queries["citation-improvements"] = ok({ improvements: [independentHead] });
     h.queries["citation-improvement"] = ok(detailOf({}));
     h.queries["citation-improvement-attested"] = ok(new Map([[summaryRow.id, detailOf({})]]));
     h.queries["citation-change-artifacts"] = ok({ artifacts: [artifact()] });
+    return { study, artifact, detailOf, renderDetail, independentHead };
+  }
+  function expectHistory(html: string) {
+    expect(html).toContain('data-independent="independently_inspected"');
+    expect(html).toContain("citationChange.inspect.history");
+    expect(html).toContain("citationChange.inspect.shows_approved_content");
+    expect(html).toContain("2031-02-07T08:10:00");
+    expect(html).toContain("site-settings:general");
+  }
+  it("keeps the independent observation but removes proof when a correction replaces the pinned answer", () => {
+    const { study, renderDetail } = independentStudy();
+    const replacement = { ...study.clean, answerId: study.uuid(901) };
+    h.queries["citation-coverage"] = ok(study.snapshot([replacement]));
+    const html = renderDetail();
+    expectHistory(html);
+    expect(html).toContain("citationChange.readiness.verified 0 2");
+    expect(html).toContain("citationChange.readiness.sources 0 1");
+    expect(html).toContain("data-stale-baselines");
+    expect(html).toContain('data-eligible="no"');
+    expect(html).not.toContain('data-eligible="yes"');
+  });
+  it("rechecks an opened historical version even when its replacement needs no evidence", () => {
+    const { study, independentHead, renderDetail } = independentStudy();
+    const replacement = {
+      ...summaryRow,
+      id: study.uuid(710),
+      version: 2,
+      supersedesId: independentHead.id,
+      createdAt: "2031-02-08T11:00:00Z",
+      verifiedEligible: false,
+      verifiedAt: null,
+    };
+    h.queries["citation-improvements"] = ok({ improvements: [replacement, independentHead] });
+    h.queries["citation-coverage"] = ok(study.snapshot([]));
+    const html = renderDetail();
+    expectHistory(html);
+    expect(html).toContain("citationForward.improvement.historyRow");
+    expect(html).toContain("citationChange.readiness.verified 0 2");
+    expect(html).toContain('data-eligible="no"');
+  });
+  it.each(["approval", "receipt"])(
+    "rechecks a withdrawn change %s even with a matching answer",
+    (kind) => {
+      const { artifact, renderDetail } = independentStudy();
+      const source = artifact();
+      if (kind === "approval") source.approval.current = false;
+      else source.receipts[0].current = false;
+      h.queries["citation-change-artifacts"] = ok({ artifacts: [source] });
+      const html = renderDetail();
+      expectHistory(html);
+      expect(html).toContain("citationChange.readiness.verified 0 2");
+      expect(html).toContain('data-eligible="no"');
+    },
+  );
+  it.each(["simultaneous", "later"] as const)(
+    "checks every pinned answer including one %s relative to verification",
+    (key) => {
+      const { study, detailOf, renderDetail } = independentStudy();
+      const detail = detailOf({});
+      detail.record.baselineCaptureIds.push(study[key].answerId);
+      h.queries["citation-improvement"] = ok(detail);
+      h.queries["citation-improvement-attested"] = ok(new Map([[detail.id, detail]]));
+      h.queries["citation-coverage"] = ok(study.snapshot([study.clean, study[key]]));
+      const html = renderDetail();
+      expectHistory(html);
+      expect(html).toContain("citationChange.readiness.verified 0 2");
+      expect(html).toContain('data-eligible="no"');
+    },
+  );
+  it("requires a capture strictly before the change itself even when verification happened later", () => {
+    const { study, artifact, renderDetail } = independentStudy();
+    const source = artifact();
+    source.receipts[0].performedAt = study.actual;
+    h.queries["citation-change-artifacts"] = ok({ artifacts: [source] });
+    const html = renderDetail();
+    expectHistory(html);
+    expect(html).toContain("citationChange.readiness.verified 0 2");
+    expect(html).toContain('data-eligible="no"');
+  });
+  it.each(["loading", "refreshing", "error", "paused", "partial", "missing report"])(
+    "keeps the history and withholds eligibility and the verified count for %s coverage",
+    (state) => {
+      const {
+        study: { available },
+        renderDetail,
+      } = independentStudy();
+      const coverage: Record<string, Q> = {
+        loading: { ...failed, isError: false, isPending: true, isFetching: true },
+        refreshing: { ...ok(available), isFetching: true },
+        error: { ...failed, data: available },
+        paused: { ...ok(available), isPaused: true },
+        partial: ok({
+          ...available,
+          reports: [{ ...available.reports[0], coverageComplete: false, neverObserved: null }],
+        }),
+        "missing report": ok({ ...available, reports: [] }),
+      };
+      h.queries["citation-coverage"] = coverage[state];
+      const html = renderDetail();
+      expectHistory(html);
+      expect(html).not.toContain("citationChange.readiness.verified");
+      expect(html).not.toContain("data-stale-baselines");
+      expect(html).toContain('data-eligible="unknown"');
+      expect(html).not.toContain('data-eligible="yes"');
+    },
+  );
+  it("Codex R5: an independent-only eligible row is labelled by its proof source (never 'no baseline recorded'), the neutral readiness count names its sources, and the owner sees the EXACT bound artifact fields with a reference-appropriate instruction; unavailable content disables a positive attestation", () => {
+    const { artifact, detailOf, renderDetail } = independentStudy();
     const tagOf = (html: string, marker: string) => {
       const at = html.indexOf(marker);
       return html.slice(html.lastIndexOf("<input", at), at);
     };
     let html = renderDetail();
+    expect(html).toContain('data-eligible="yes"');
     // Evidence chip: proof-source label, never the owner-axis "no baseline recorded".
     expect(html).toContain("citationChange.evidence.independentBaseline");
     expect(html).not.toContain("citationForward.improvement.evidence.baseline_absent");
@@ -957,24 +1140,47 @@ describe("forward panel — honest states and real controls", () => {
     h.queries["citation-improvement"] = ok(detailOf({ artifactDeleted: true }));
     html = renderDetail();
     expect(html).toContain("citationChange.binding.deleted");
+    expect(html).not.toContain('data-eligible="yes"');
     expect(html).not.toContain('name="inspection-result"');
     // An owner-only row keeps the released owner labels; a disputed row never qualifies.
     const ownerHead = {
       ...summaryRow,
+      createdAt: "2031-02-07T08:12:01Z",
       verificationStatus: "owner_attested",
       evidenceStatus: "baseline_recorded",
       independentStatus: "none",
       verifiedEligible: true,
-      verifiedAt: "2026-09-28T03:00:00Z",
+      verifiedAt: "2031-02-07T08:12:00Z",
+    };
+    const ownerRow = detailOf({
+      ownerInspection: {
+        observedAt: ownerHead.verifiedAt,
+        checkResult: "shows_approved_content",
+        observedReference: "site-settings:general",
+      },
+    });
+    const ownerDetail = {
+      ...ownerRow,
+      ...ownerHead,
+      inspections: [],
+      record: {
+        ...ownerRow.record,
+        verification: {
+          method: "owner_inspection",
+          verifiedAt: ownerHead.verifiedAt,
+          reviewer: OWNER,
+          receipt: ownerRow.changeBinding.receiptId,
+        },
+      },
     };
     h.queries["citation-improvements"] = ok({ improvements: [ownerHead] });
-    h.queries["citation-improvement"] = ok({ ...detailOf({}), ...ownerHead });
-    h.queries["citation-improvement-attested"] = ok(
-      new Map([[summaryRow.id, { ...detailOf({}), ...ownerHead }]]),
-    );
+    h.queries["citation-improvement"] = ok(ownerDetail);
+    h.queries["citation-improvement-attested"] = ok(new Map([[summaryRow.id, ownerDetail]]));
     html = renderDetail();
     expect(html).toContain("citationForward.improvement.evidence.baseline_recorded");
     expect(html).not.toContain("citationChange.evidence.independentBaseline");
+    expect(html).toContain("citationChange.readiness.verified 1 2");
+    expect(html).toContain("citationChange.readiness.sources 1 0");
     const currentDetails = h.queries["citation-improvement-attested"] as Q;
     const currentList = h.queries["citation-improvements"] as Q;
     for (const key of ["citation-improvements", "citation-improvement-attested"]) {
@@ -995,6 +1201,7 @@ describe("forward panel — honest states and real controls", () => {
     const dispute = renderDetail();
     expect(dispute).toContain("citationChange.readiness.verified 0 2");
     expect(dispute).toContain("citationChange.readiness.disputed 1");
+    expect(dispute).not.toContain('data-eligible="yes"');
     h.queries["citation-improvements"] = currentList;
     h.queries["citation-improvement-attested"] = ok(new Map());
     expect(renderDetail()).toContain("citationForward.readiness.unavailable");
@@ -1007,6 +1214,7 @@ describe("forward panel — honest states and real controls", () => {
     expect(stale).toContain("data-change-binding");
     expect(stale).toContain("data-receipt-stale");
     expect(stale).toContain("citationChange.binding.receiptStale");
+    expect(stale).not.toContain('data-eligible="yes"');
     expect(stale).not.toContain('name="inspection-result"');
     h.queries["citation-improvement"] = ok(detailOf({ receiptCurrent: true }));
     expect(renderDetail()).not.toContain("data-receipt-stale");
@@ -1143,9 +1351,11 @@ describe("repairing and reviewing improvement drafts", () => {
   });
 });
 
-describe("improvement baseline picker", () => {
-  const uuid = (n: number) => "abcd0000-0000-4000-8000-" + String(n).padStart(12, "0");
-  const source = finding({ scopeEnforcedAt: "2031-02-07T08:03:00Z" });
+function baselineStudy(
+  source: Pick<typeof summaryRow, "panelId" | "panelVersion" | "client"> = summaryRow,
+  offset = 0,
+) {
+  const uuid = (n: number) => "abcd0000-0000-4000-8000-" + String(n + offset).padStart(12, "0");
   const panel = lockedPanelSchema.parse({
     ...lockedPanelDocument({
       userId: OWNER,
@@ -1240,6 +1450,38 @@ describe("improvement baseline picker", () => {
     };
   }
   const available = snapshot([clean]);
+  return {
+    available,
+    snapshot,
+    uuid,
+    clean,
+    failedAnswer,
+    later,
+    simultaneous,
+    wrong,
+    actual,
+    publication,
+    after,
+    task,
+  };
+}
+
+describe("improvement baseline picker", () => {
+  const source = finding({ scopeEnforcedAt: "2031-02-07T08:03:00Z" });
+  const {
+    available,
+    snapshot,
+    uuid,
+    clean,
+    failedAnswer,
+    later,
+    simultaneous,
+    wrong,
+    actual,
+    publication,
+    after,
+    task,
+  } = baselineStudy(source);
   function picker(
     coverage: Q,
     baselineCaptureIds: string[] = [],

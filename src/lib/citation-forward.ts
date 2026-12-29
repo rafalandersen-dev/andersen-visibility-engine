@@ -9,6 +9,7 @@
  * observation, never independent proof; identities are the store's own (no UUID alias is fabricated).
  */
 import { z } from "zod";
+import type { BaselineState } from "./current-improvement";
 import { beforeChange } from "./study-baselines";
 import {
   findingPriority,
@@ -730,6 +731,7 @@ function studyKey(row: StudyScope) {
 export function readinessByStudy(
   allSummaries: readonly CitationImprovementSummary[],
   attestedDetails: ReadonlyMap<string, AttestedDetail>,
+  checkBaseline?: (id: string) => BaselineState,
 ) {
   const groups = new Map<string, CitationImprovementSummary[]>();
   for (const head of currentImprovementHeads(allSummaries)) {
@@ -747,7 +749,7 @@ export function readinessByStudy(
       panelVersion,
       client,
       binding: scopeBinding(scopeEnforcedAt),
-      counts: countStudyHeads(heads, attestedDetails, key),
+      counts: countStudyHeads(heads, attestedDetails, key, checkBaseline),
     };
   });
 }
@@ -765,10 +767,12 @@ function countStudyHeads(
   heads: readonly CitationImprovementSummary[],
   attestedDetails: ReadonlyMap<string, AttestedDetail>,
   key: string,
+  checkBaseline?: (id: string) => BaselineState,
 ) {
   // A dispute can arrive without a change of row, logical ID or version. Do
   // not reuse an older positive just because its identifiers still match.
   let incomplete = false;
+  let staleBaselines = 0;
   const verified: Improvement[] = [];
   const summaries = heads.map((s) => {
     if (s.verificationStatus !== "owner_attested" && s.verifiedEligible !== true) return s;
@@ -811,11 +815,19 @@ function countStudyHeads(
     if (
       (d.verifiedEligible === true || d.evidenceStatus === "baseline_recorded") &&
       isVerifiedImprovement(live)
-    )
-      verified.push(d.record);
+    ) {
+      // The released component also resolves the referenced answers and change.
+      // Keep reported observations intact even when they can no longer count.
+      const state = checkBaseline?.(s.id);
+      if (state === "unavailable") incomplete = true;
+      else if (state === "stale" || state === "none") staleBaselines++;
+      else if (!checkBaseline || state === "current") verified.push(d.record);
+      else incomplete = true;
+    }
     return current;
   });
   return {
+    ...(staleBaselines ? { staleBaselines } : {}),
     incomplete,
     // Keep the owner's recorded observations visible when a later approval
     // withdrawal disqualifies them from the current proof count.
