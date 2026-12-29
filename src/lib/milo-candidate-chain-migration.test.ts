@@ -132,6 +132,8 @@ const independentCandidates = [
   // Service-only publication holds have their own approval, evidence and queue fixtures in
   // publication-send-holds-migration.test.ts. Track separately until the production receipt.
   "20261228160000_publication_send_holds.sql",
+  // The monthly discovery adapter and lock-order tests apply this SQL separately.
+  "20261229124000_guard_monthly_discovery_exhausted_marker.sql",
 ];
 const allowed = async (role: string, fn: string) =>
   (
@@ -178,6 +180,15 @@ afterAll(async () => {
   await db?.close();
 });
 describe("candidate migration chain", () => {
+  it("keeps the monthly discovery migration identical to the SQL exercised in both lock orders", () => {
+    expect(
+      readFileSync(
+        "supabase/migrations/20261229124000_guard_monthly_discovery_exhausted_marker.sql",
+        "utf8",
+      ),
+    ).toBe(readFileSync("scripts/qa/monthly-discovery-proposal.sql", "utf8"));
+  });
+
   it("lists exactly the candidates that follow the newest applied migration", () => {
     const files = readdirSync("supabase/migrations")
       .filter((file) => file.slice(0, 14) > "20260912030000" && file.endsWith(".sql"))
