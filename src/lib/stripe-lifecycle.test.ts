@@ -2317,6 +2317,81 @@ describe("caller-scoped checkout creation", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
+  it.each(["eur", "usd"])(
+    "holds a saved US profile before any provider or request work (%s)",
+    async (expectedCurrency) => {
+      rpcTable({
+        stripe_commercial_billing_country: [{ country: " us ", needs_review: false }],
+      });
+      expect(await create({ expectedCountry: "US", expectedCurrency })).toEqual({
+        ok: false,
+        reason: "market_review_required",
+      });
+      expect(await create({ expectedCountry: "DE", expectedCurrency })).toEqual({
+        ok: false,
+        reason: "checkout_context_changed",
+      });
+      expect(await create({ expectedCurrency })).toEqual({
+        ok: false,
+        reason: "market_review_required",
+      });
+      expect(rpcNames()).toEqual(Array(3).fill("stripe_commercial_billing_country"));
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ["provider POST", "US", "checkout_context_changed"],
+    ["open RPC", " us ", "checkout_context_changed"],
+    ["open RPC", "review", "market_review_required"],
+    ["open RPC", "access", "checkout_access_conflict"],
+    ["open RPC", "unchanged", null],
+  ] as const)(
+    "fresh checkout response after %s with %s eligibility",
+    async (phase, change, reason) => {
+      // Model a second writer committing inside the indicated call, before
+      // its response reaches the caller. No timer or read count is involved.
+      let country = "DE";
+      let needsReview = false;
+      function commit() {
+        if (change === "review") needsReview = true;
+        else if (change === "access") mocks.access.mockResolvedValue({ ok: false, reason });
+        else if (change !== "unchanged") country = change;
+      }
+      rpcTable({
+        stripe_commercial_billing_country: () => [{ country, needs_review: needsReview }],
+        stripe_open_checkout_request: () => {
+          if (phase === "open RPC") commit();
+          return true;
+        },
+      });
+      routes["GET /v1/account"] = () => json({ id: ACCOUNT_LIVE, object: "account" });
+      routes["GET /v1/prices/price_pro"] = () =>
+        json(testPrice({ id: "price_pro", livemode: true, product: "prod_pro" }));
+      routes["POST /v1/checkout/sessions"] = () => {
+        if (phase === "provider POST") commit();
+        return json(liveSession({ subscription: "" }));
+      };
+
+      const answer = await create({ mode: "live", expectedCountry: "DE" });
+      // Keep the Stripe session recoverable even when the link is withheld.
+      expect(calls.filter((call) => call.method === "POST")).toHaveLength(1);
+      expect(rpcArgs("stripe_open_checkout_request")).toMatchObject([
+        { p_request: REQUEST, p_user: OWNER, p_session: "cs_live_1" },
+      ]);
+      expect(rpcArgs("stripe_settle_checkout_request")).toHaveLength(0);
+      expect(applied()).toHaveLength(0);
+      if (reason) expect(answer).toEqual({ ok: false, reason });
+      else
+        expect(answer).toEqual({
+          ok: true,
+          checkoutUrl: liveSession().url,
+          sessionId: "cs_live_1",
+          reused: false,
+        });
+    },
+  );
+
   it("holds the original offer if a second tab changes the country inside the same currency", async () => {
     rpcTable({ stripe_commercial_billing_country: [{ country: "FR", needs_review: false }] });
     expect(await create({ expectedCountry: "DE", expectedCurrency: "eur" })).toEqual({

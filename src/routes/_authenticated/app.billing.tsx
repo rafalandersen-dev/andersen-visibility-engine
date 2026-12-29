@@ -36,6 +36,7 @@ import {
   MARKET_CURRENCY,
   COUNTRY_OPTIONS,
   deriveBillingMarket,
+  newCheckoutNeedsReview,
   planPrice,
   addOnPrice,
   type PlanId,
@@ -395,6 +396,10 @@ function BillingPage() {
       return;
     if (reviewFor(planId) !== "ready") {
       if (countryStatus === "ready") return;
+      if (countryStatus === "marketReview") {
+        toast.error(c("continuity.review.marketReview"));
+        return;
+      }
       toast.error(t("billingScreen.reason.billingCountry"), {
         description: t("billing.saveProfile"),
       });
@@ -442,6 +447,8 @@ function BillingPage() {
           answer.reason === "request_unavailable"
         ) {
           toast.error(c("continuity.review.checkoutUnresolved"));
+        } else if (answer.reason === "market_review_required") {
+          toast.error(c("continuity.review.marketReview"));
         } else if (answer.reason === "checkout_context_changed") {
           setLifecycle(null);
           toast.error(c("continuity.status.unavailable"));
@@ -723,6 +730,9 @@ function BillingPage() {
   const verifiedPlanId: PlanId | null = summary?.planId ?? null;
   const limitsPlanId: PlanId = verifiedPlanId ?? "freePreview";
   const verifiedPaid = summary?.access === "paid";
+  // A prior agreement can still be managed. Do not present fallback amounts
+  // as a new offer while this billing country is under review.
+  const hideCataloguePrices = !verifiedPaid && newCheckoutNeedsReview(billingCountry);
   const paidPlanNotice = mode !== "live";
   // One honest line about how this account pays, from verified status only.
   const statusNote =
@@ -1000,9 +1010,11 @@ function BillingPage() {
           {mode === "held" ? t("publicPricing.hold") : c(`continuity.status.${mode}`)}
         </p>
       ) : null}
-      <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
-        {t("billingScreen.commercial.catalogNote")}
-      </p>
+      {!hideCataloguePrices && (
+        <p className="mt-1 max-w-3xl text-xs text-muted-foreground">
+          {t("billingScreen.commercial.catalogNote")}
+        </p>
+      )}
       {/* Why the Free choice is not offered, when it is not. The handler
           holds either way; this says so beside the disabled control. */}
       {summary && summary.access !== "free" && !freeChoiceAllowed ? (
@@ -1041,12 +1053,14 @@ function BillingPage() {
               <h3 className="font-display text-lg">
                 {pid === "freePreview" ? t("billingScreen.freePreview") : meta.name}
               </h3>
-              <div className="mt-1.5 flex flex-wrap items-baseline gap-1">
-                <span className="font-display text-2xl">{money(planPrice(market, pid))}</span>
-                {pid !== "freePreview" ? (
-                  <span className="text-xs text-muted-foreground">{t("billing.perMonth")}</span>
-                ) : null}
-              </div>
+              {!hideCataloguePrices && (
+                <div className="mt-1.5 flex flex-wrap items-baseline gap-1">
+                  <span className="font-display text-2xl">{money(planPrice(market, pid))}</span>
+                  {pid !== "freePreview" ? (
+                    <span className="text-xs text-muted-foreground">{t("billing.perMonth")}</span>
+                  ) : null}
+                </div>
+              )}
               <ul className="mt-4 space-y-1.5 text-xs flex-1">
                 {meta.features.map((f) => (
                   <li key={f} className="flex gap-1.5">
@@ -1094,9 +1108,11 @@ function BillingPage() {
         <div className="rounded-xl border border-border bg-card p-5 flex items-center justify-between gap-4">
           <div>
             <h3 className="font-display text-lg">{t("billing.assistedSetup")}</h3>
-            <div className="mt-1 text-sm text-muted-foreground">
-              {money(addOnPrice(market, "assistedSetup"))} {t("billing.oneTime")}
-            </div>
+            {!hideCataloguePrices && (
+              <div className="mt-1 text-sm text-muted-foreground">
+                {money(addOnPrice(market, "assistedSetup"))} {t("billing.oneTime")}
+              </div>
+            )}
           </div>
           <Button asChild variant="outline" size="sm">
             <a href="mailto:support@milogrowth.com?subject=Assisted%20Setup">
@@ -1107,9 +1123,11 @@ function BillingPage() {
         <div className="rounded-xl border border-border bg-card p-5 flex items-center justify-between gap-4">
           <div>
             <h3 className="font-display text-lg">{t("billing.monthlyCare")}</h3>
-            <div className="mt-1 text-sm text-muted-foreground">
-              {money(addOnPrice(market, "monthlyCare"))} {t("billing.perMonth")}
-            </div>
+            {!hideCataloguePrices && (
+              <div className="mt-1 text-sm text-muted-foreground">
+                {money(addOnPrice(market, "monthlyCare"))} {t("billing.perMonth")}
+              </div>
+            )}
           </div>
           <Button asChild variant="outline" size="sm">
             <a href="mailto:support@milogrowth.com?subject=Monthly%20Care">

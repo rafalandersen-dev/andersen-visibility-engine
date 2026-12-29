@@ -4,7 +4,7 @@
  * customer confirms it through the billing page's own protected checkout action.
  */
 import { parseSignupInterest } from "./auth-redirect";
-import type { PlanId } from "./billing";
+import { newCheckoutNeedsReview, type PlanId } from "./billing";
 
 export type PaidPlanId = Exclude<PlanId, "freePreview">;
 
@@ -48,8 +48,8 @@ interface CheckoutCountry {
 }
 
 /** Mirror the checkout service's saved-country checks on both entry points.
- * Previously saved two-letter codes retain their market. Never price from a
- * display region or treat the OTHER selector option as a country code. */
+ * A stored country can map to a legacy market without permitting a new sale.
+ * Never use a display region or the OTHER selector option as a country code. */
 export function checkoutCountryStatus(input: CheckoutCountry) {
   if (input.saving) return "loading";
   if (input.saveFailed) return "saveFailed";
@@ -58,6 +58,7 @@ export function checkoutCountryStatus(input: CheckoutCountry) {
     return "unlistedCountry";
   if (!input.savedCountry) return "needsCountry";
   if (input.formCountry !== input.savedCountry) return "unsavedCountry";
+  if (newCheckoutNeedsReview(input.savedCountry)) return "marketReview";
   return "ready";
 }
 

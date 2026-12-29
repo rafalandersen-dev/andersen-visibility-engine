@@ -61,10 +61,57 @@ describe("Billing country across signup and checkout", () => {
     expect(checkoutCountryStatus(input)).toBe(expected);
     expect(billingHandoffReview({ ...review, ...input })).toBe(expected);
   });
-  it("keeps a legacy two-letter saved country on the existing server market, without creating an offer", () => {
+  it.each(["US", "us", " Us "])(
+    "holds a new sale for a saved %s without changing existing agreements",
+    (code) => {
+      const input = { savedCountry: code, formCountry: code };
+      expect(checkoutCountryStatus(input)).toBe("marketReview");
+      expect(COUNTRY_OPTIONS.some((c) => c.code === "US")).toBe(false);
+      for (const mode of ["test", "live"] as const) {
+        expect(billingHandoffReview({ ...review, ...input, mode })).toBe("marketReview");
+        const summary = {
+          planId: "growth",
+          access: "paid",
+          provider: "stripe",
+        } as const;
+        expect(billingHandoffReview({ ...review, ...input, mode, summary })).toBe("paidAlready");
+        expect(
+          billingHandoffReview({
+            ...review,
+            ...input,
+            mode,
+            summary,
+            plan: "growth",
+          }),
+        ).toBe("current");
+      }
+      const saved = { billingCountry: code, needsReview: false };
+      expect(resolveServerMarket({ ...saved, lockedCurrency: null })).toEqual({
+        ok: false,
+        reason: "market_review_required",
+      });
+      expect(resolveServerMarket({ ...saved, lockedCurrency: "eur" })).toEqual({
+        ok: true,
+        market: "Other",
+        currency: "eur",
+      });
+      expect(resolveServerMarket({ ...saved, lockedCurrency: "sek" })).toEqual({
+        ok: false,
+        reason: "currency_switch_held",
+      });
+      expect(
+        resolveServerMarket({
+          ...saved,
+          lockedCurrency: "eur",
+          needsReview: true,
+        }),
+      ).toEqual({ ok: false, reason: "market_review_required" });
+      expect(checkoutCountryStatus({ ...input, formCountry: "DE" })).toBe("unsavedCountry");
+    },
+  );
+  it("keeps other two-letter legacy countries on their existing markets", () => {
     for (const [code, currency] of [
       ["uk", "gbp"],
-      ["US", "eur"],
       ["NO", "eur"],
     ]) {
       expect(checkoutCountryStatus({ formCountry: code, savedCountry: code })).toBe("ready");
