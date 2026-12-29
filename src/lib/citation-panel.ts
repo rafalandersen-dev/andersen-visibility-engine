@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { answerEvidenceSchema } from "./answer-evidence";
-import { instantKey } from "./schedule-instant";
+import { claimAtOrAfterSlot, instantKey } from "./schedule-instant";
 import {
   countDistinctSubstantiveChanges,
   isVerifiedImprovement,
@@ -229,6 +229,16 @@ export function supportedInstantMs(iso: string): number | null {
   // the calendar and explicit database offset without changing stored text.
   const value = iso.replace(/(\.\d{3})0+(?=Z|[+-])/, "$1");
   return instantKey(value) === null ? null : Date.parse(value);
+}
+/** A server receipt may have microseconds. Never round a late approval back
+ * onto a capture. Older exact instants may use extra trailing zeroes. */
+export function approvalCovers(approvedAt: string, observedAt: string): boolean {
+  const clean = (value: string) => value.replace(/(\.\d{6})0+(?=Z|[+-])/, "$1");
+  return (
+    typeof approvedAt === "string" &&
+    typeof observedAt === "string" &&
+    claimAtOrAfterSlot(clean(approvedAt), clean(observedAt))
+  );
 }
 /** The Stockholm wall-clock day-number (days since the epoch for the local Y-M-D) and MILLISECOND-of-day
  * for an instant, or null if unparseable. The weekly cadence is checked on these LOCAL parts to the
@@ -582,9 +592,7 @@ export function protocolDeviations(
         // after `capturedAt` — or a pair of timestamps that cannot be ordered — cannot sanction
         // this observation, so it fails closed. This is independent of the round check, so both may
         // surface on one capture.
-        const approvedAt = Date.parse(run.approvedAt);
-        const capturedAt = Date.parse(context.time.capturedAt);
-        if (!Number.isFinite(approvedAt) || !Number.isFinite(capturedAt) || capturedAt < approvedAt)
+        if (!approvalCovers(run.approvedAt, context.time.capturedAt))
           out.push("brand_run_approved_after_capture");
       }
     }
@@ -743,9 +751,11 @@ export function panelCounts(
   if (panel.kind === "brand") assertBrandRunBudget(panel, captures, approvedBrandRuns);
   const planned = plannedSlots(panel).length;
   const complete = captures.filter((c) => c.outcome === "complete");
-  const citationEligible = complete.filter((c) => c.citationsComplete && c.ownCitation !== null);
-  const mentionEligible = complete.filter((c) => c.mention !== null);
-  const recommendationEligible = complete.filter((c) => c.recommended !== null);
+  const citationEligible = complete.filter(
+    (c) => c.citationsComplete === true && typeof c.ownCitation === "boolean",
+  );
+  const mentionEligible = complete.filter((c) => typeof c.mention === "boolean");
+  const recommendationEligible = complete.filter((c) => typeof c.recommended === "boolean");
   return {
     kind: panel.kind,
     planned,
@@ -756,8 +766,9 @@ export function panelCounts(
     ownCitation: {
       present: citationEligible.filter((c) => c.ownCitation).length,
       eligible: citationEligible.length,
-      partialPositive: captures.filter((c) => c.outcome !== "complete" && c.partialPositiveCitation)
-        .length,
+      partialPositive: captures.filter(
+        (c) => c.outcome !== "complete" && c.partialPositiveCitation === true,
+      ).length,
     },
     mention: {
       present: mentionEligible.filter((c) => c.mention).length,
@@ -767,7 +778,12 @@ export function panelCounts(
       present: recommendationEligible.filter((c) => c.recommended).length,
       eligible: recommendationEligible.length,
     },
-    unreviewed: complete.filter((c) => c.ownCitation === null && c.mention === null).length,
+    unreviewed: complete.filter(
+      (c) =>
+        typeof c.ownCitation !== "boolean" &&
+        typeof c.mention !== "boolean" &&
+        typeof c.recommended !== "boolean",
+    ).length,
   };
 }
 /** A reviewed capture carrying its own identity and the panel/client it was captured under, so
@@ -966,8 +982,8 @@ export function comparablePairs(
           c.questionId === q.id &&
           c.round === round &&
           c.outcome === "complete" &&
-          c.citationsComplete &&
-          c.ownCitation !== null,
+          c.citationsComplete === true &&
+          typeof c.ownCitation === "boolean",
       );
     const baseline = eligible(rounds.baseline);
     const followUp = eligible(rounds.followUp);

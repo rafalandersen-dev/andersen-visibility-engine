@@ -9,6 +9,7 @@ import {
   type EvidencePrompt,
 } from "./answer-evidence";
 import {
+  approvalCovers,
   brandRunSchema,
   captureContextSchema,
   discoveryScheduleDeviations,
@@ -81,7 +82,9 @@ function assertConsumerV1Panel(panel: PanelProtocol, ctx: z.RefinementCtx) {
 // experiment (spec §5.3). The panel's own binding guard forces text == the bound prompt's text, so a
 // reused prompt also collides on text; both are still checked so the intent holds independently.
 export function v1DiscoveryQuestionsDistinct(panel: PanelProtocol): boolean {
-  const bindings = new Set(panel.questions.map((q) => `${q.promptId}:${q.promptRevision}`));
+  const bindings = new Set(
+    panel.questions.map((q) => `${canonicalUuid(q.promptId)}:${q.promptRevision}`),
+  );
   const texts = new Set(panel.questions.map((q) => q.text));
   return bindings.size === panel.questions.length && texts.size === panel.questions.length;
 }
@@ -138,9 +141,8 @@ function assertLockedRunSchedule(panel: PanelProtocol, ctx: z.RefinementCtx) {
     });
     return;
   }
-  const approvedMs = panel.approval ? Date.parse(panel.approval.approvedAt) : NaN;
-  const earliest = Math.min(...panel.schedule!.slots.map((s) => Date.parse(s.intendedAt)));
-  if (!Number.isFinite(approvedMs) || !Number.isFinite(earliest) || earliest < approvedMs)
+  const approvedAt = panel.approval?.approvedAt;
+  if (!approvedAt || panel.schedule!.slots.some((s) => !approvalCovers(approvedAt, s.intendedAt)))
     ctx.addIssue({
       code: "custom",
       path: ["schedule"],
@@ -660,10 +662,8 @@ export function resolveStoredCaptures(
     // demoted to `protocol_deviant`. A genuine failure/truncation is preserved as itself, never
     // masked. The write RPC refuses new pre-approval captures outright; this covers pre-approval
     // records already on disk without rewriting raw history and needs no change to citation-panel.ts.
-    const approvedAt = panel.approval ? Date.parse(panel.approval.approvedAt) : NaN;
-    const capturedAt = Date.parse(context.time.capturedAt);
     const approvedBeforeCapture =
-      Number.isFinite(approvedAt) && Number.isFinite(capturedAt) && capturedAt >= approvedAt;
+      !!panel.approval && approvalCovers(panel.approval.approvedAt, context.time.capturedAt);
     // v1 is consumer-only (spec §§2, 5.2): a stored capture on an API surface is never a complete
     // consumer measurement. The write path refuses new API captures; this flags any already-stored
     // one so historical invalid data cannot read as a complete consumer slot — it is a deviation and
