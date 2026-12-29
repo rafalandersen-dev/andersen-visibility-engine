@@ -396,3 +396,96 @@ it("returns completed batch results when heartbeat acknowledgement stalls", asyn
     vi.useRealTimers();
   }
 });
+
+it("counts an unbound interrupted claim without sending or rewriting a queue row", async () => {
+  mocked.rpc.mockImplementation(async (name) => ({
+    data:
+      name === "reap_stale_scheduled_publishes"
+        ? [{ user_id: "owner", asset_id: "a", last_error: "interrupted" }]
+        : [],
+    error: null,
+  }));
+  const summary = await runScheduledPublishes();
+  expect(summary).toMatchObject({
+    reaped: 1,
+    recordingFailed: 1,
+    claimed: 0,
+    retrying: 0,
+    published: 0,
+    failed: 0,
+  });
+  expect(mocked.failure).not.toHaveBeenCalled();
+  expect(mocked.publish).not.toHaveBeenCalled();
+  expect(mocked.update).not.toHaveBeenCalled();
+  expect(mocked.rpc).toHaveBeenCalledWith(
+    "record_cron_heartbeat",
+    expect.objectContaining({
+      summary: expect.objectContaining({ reaped: 1, recordingFailed: 1 }),
+    }),
+  );
+});
+
+it.each([true, false])(
+  "counts a lost failure note once even when the queue write also fails (queue saved %s)",
+  async (saved) => {
+    mocked.publish.mockRejectedValueOnce(new Error("connector refused"));
+    mocked.failure.mockRejectedValueOnce(new Error("identity unconfirmed"));
+    if (!saved) mocked.eq.mockRejectedValueOnce(new Error("queue unavailable"));
+    const summary = await runScheduledPublishes();
+    expect(summary).toMatchObject({
+      published: 0,
+      claimed: 1,
+      failed: saved ? 1 : 0,
+      retrying: 0,
+      recordingFailed: 1,
+    });
+    expect(mocked.publish).toHaveBeenCalledOnce();
+    expect(mocked.failure).toHaveBeenCalledOnce();
+    expect(mocked.update).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: "failed" }),
+    );
+    expect(mocked.rpc).toHaveBeenCalledWith(
+      "record_cron_heartbeat",
+      expect.objectContaining({ summary: expect.objectContaining({ recordingFailed: 1 }) }),
+    );
+  },
+);
+
+it.each([
+  { data: null, error: null },
+  { data: {}, error: null },
+  { data: [], error: { message: "unconfirmed" } },
+  { data: [] },
+])("stops before claiming articles after unconfirmed cleanup %#", async (response) => {
+  mocked.rpc.mockResolvedValueOnce(response);
+  await expect(runScheduledPublishes()).rejects.toThrow("scheduled_cleanup_unconfirmed");
+  expect(mocked.rpc).toHaveBeenCalledExactlyOnceWith("reap_stale_scheduled_publishes");
+  expect(mocked.failure).not.toHaveBeenCalled();
+  expect(mocked.publish).not.toHaveBeenCalled();
+  expect(mocked.update).not.toHaveBeenCalled();
+});
+
+it("leaves parked work untouched while processing a separate confirmed claim", async () => {
+  mocked.rpc.mockResolvedValueOnce({
+    data: [
+      { user_id: "x", asset_id: "older", last_error: "interrupted" },
+      { user_id: "y", asset_id: "other", last_error: "interrupted" },
+    ],
+    error: null,
+  });
+  mocked.publish.mockResolvedValueOnce({ publishedAt: bookedAt, platform: "wordpress" });
+  expect(await runScheduledPublishes()).toMatchObject({
+    claimed: 1,
+    reaped: 2,
+    recordingFailed: 2,
+    published: 1,
+    retrying: 0,
+  });
+  expect(mocked.failure).not.toHaveBeenCalled();
+  expect(mocked.publish).toHaveBeenCalledExactlyOnceWith(
+    "owner",
+    "a",
+    expect.objectContaining({ queueId: "row", projectId: "p" }),
+  );
+  expect(mocked.eq).toHaveBeenCalledExactlyOnceWith("id", "row");
+});

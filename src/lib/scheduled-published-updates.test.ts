@@ -183,15 +183,89 @@ describe("scheduled published update at fire time", () => {
 
   it("leaves a first-publication row for an article published manually before the slot a no-op", async () => {
     seed(live); // no update intent: the row was armed before the manual publish
+    const before = structuredClone(h.store);
     await expect(fire()).resolves.toMatchObject({ liveUrl: live.liveUrl });
+    expect(h.store).toEqual(before);
     expect(h.wp).not.toHaveBeenCalled();
     expect(h.approved).not.toHaveBeenCalled();
   });
 
   it("ignores an intent that belongs to a different queue row", async () => {
     seed(armed());
+    const before = structuredClone(h.store);
     await fire("00000000-0000-4000-8000-0000000000bb");
+    expect(h.store).toEqual(before);
     expect(h.wp).not.toHaveBeenCalled();
+  });
+
+  it("does not erase an update incident or promote its opportunity on a stale no-op", async () => {
+    seed(armed());
+    await recordScheduledPublishFailure(owner, "a", "Unknown result", true, false, "p", booking);
+    expect(stored().scheduledUpdateFailure).toEqual(booking);
+    const before = structuredClone(h.store);
+    await expect(fire()).resolves.toMatchObject({ liveUrl: live.liveUrl });
+    expect(h.store).toEqual(before);
+    expect(h.wp).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "replacement",
+    "intent",
+    "slot",
+    "hold",
+    "cancelled",
+    "incident",
+    "site",
+    "object",
+    "deleted",
+    "duplicate",
+  ])("retains a confirmed receipt without overwriting a changed target (%s)", async (change) => {
+    const other = "00000000-0000-4000-8000-0000000000bb";
+    seed({ ...armed(), scheduledPublishQueueId: QUEUE });
+    let afterChange: unknown;
+    h.wp.mockImplementationOnce(async () => {
+      const article = stored();
+      if (change === "replacement") article.scheduledPublishQueueId = other;
+      if (change === "intent")
+        article.scheduledPublishedUpdate = scheduledUpdateIntent(live, other, HASH);
+      if (change === "slot") article.scheduledPublishAt = "2026-11-17T08:00:00.000001Z";
+      if (change === "hold") article.scheduledPublishStatus = "review_required";
+      if (change === "cancelled" || change === "incident") {
+        article.scheduledPublishAt = undefined;
+        article.scheduledPublishQueueId = undefined;
+        article.scheduledPublishedUpdate = undefined;
+        article.scheduledPublishStatus = change === "incident" ? "failed" : undefined;
+        if (change === "incident") article.scheduledUpdateFailure = { ...booking, queueId: other };
+      }
+      if (change === "site")
+        (h.store.data.projects as { websiteUrl: string }[])[0].websiteUrl = "https://new.invalid";
+      if (change === "object") article.wordpressPostId = 99;
+      if (change === "deleted") h.store.data.content = [];
+      if (change === "duplicate")
+        (h.store.data.content as ContentAsset[]).push({ ...article, projectId: "other" });
+      afterChange = structuredClone(h.store.data);
+      return { success: true, liveUrl: "https://receipt.invalid/confirmed", postId: 77 };
+    });
+    await expect(fire()).resolves.toMatchObject({ liveUrl: "https://receipt.invalid/confirmed" });
+    expect(h.store.data).toEqual(afterChange);
+    expect(h.wp).toHaveBeenCalledOnce();
+  });
+
+  it("applies a receipt at an equivalent instant without overwriting unrelated edits", async () => {
+    seed(armed());
+    h.wp.mockImplementationOnce(async () => {
+      stored().scheduledPublishAt = "2026-11-17T09:00:00+01:00";
+      stored().title = "Saved edit";
+      return { success: true, liveUrl: "https://receipt.invalid/confirmed", postId: 77 };
+    });
+    await fire();
+    expect(stored()).toMatchObject({
+      liveUrl: "https://receipt.invalid/confirmed",
+      title: "Saved edit",
+      scheduledPublishStatus: undefined,
+      scheduledPublishedUpdate: undefined,
+    });
+    expect(h.wp).toHaveBeenCalledOnce();
   });
 
   it.each([
@@ -396,6 +470,37 @@ describe("scheduled published update at fire time", () => {
     expect(h.liveSend).toHaveBeenCalledOnce();
   });
 
+  it("accepts the custom connector's own newly saved draft ID on success", async () => {
+    seed(
+      armed({
+        ...live,
+        publishPlatform: "custom",
+        wordpressPostId: undefined,
+        publishExternalId: undefined,
+      } as ContentAsset),
+      {
+        connectorType: "custom",
+        livePublishEndpoint: "https://hook.example/live",
+        publishEndpoint: "https://hook.example/draft",
+      },
+    );
+    h.draft.mockResolvedValue({ externalId: "ext-new", sentAt: "2026-11-17T08:00:00Z" });
+    h.liveSend.mockResolvedValue({
+      liveUrl: live.liveUrl,
+      publishedAt: "2026-11-17T08:00:01Z",
+      externalId: "ext-new",
+    });
+    await fire();
+    expect(stored()).toMatchObject({
+      livePublishedAt: "2026-11-17T08:00:01Z",
+      publishExternalId: "ext-new",
+      scheduledPublishStatus: undefined,
+      scheduledPublishedUpdate: undefined,
+    });
+    expect(h.draft).toHaveBeenCalledOnce();
+    expect(h.liveSend).toHaveBeenCalledOnce();
+  });
+
   // The earlier claim's workspace mutation can run after the owner rebooked
   // or after a concurrent edit forced the mutation to read a newer revision.
   const booking = { queueId: QUEUE, publishAt: "2026-11-17T09:00:00+01:00" };
@@ -444,6 +549,149 @@ describe("scheduled published update at fire time", () => {
     expect(h.store.data).toEqual(before);
   });
 
+  it("keeps only the exact failed update reference after a worker parks a live article", async () => {
+    seed({ ...armed(), scheduledPublishQueueId: QUEUE });
+    await recordScheduledPublishFailure(owner, "a", "private refusal", true, false, "p", {
+      ...booking,
+    });
+    expect(stored()).toMatchObject({
+      scheduledUpdateFailure: booking,
+      livePublishStatus: "published",
+      liveUrl: live.liveUrl,
+      scheduledPublishStatus: "failed",
+    });
+    expect(stored().scheduledUpdateFailure).toEqual(booking);
+    expect(stored().scheduledPublishedUpdate).toBeUndefined();
+    expect(stored().scheduledPublishQueueId).toBeUndefined();
+    expect(h.wp).not.toHaveBeenCalled();
+  });
+  it("retains no incident for a retryable failure, an unbound publication or a success", async () => {
+    seed(armed());
+    await recordScheduledPublishFailure(owner, "a", "temporary", false, false, "p", booking);
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+    seed({ ...live, scheduledPublishQueueId: QUEUE });
+    await recordScheduledPublishFailure(owner, "a", "refusal", true, false, "p", booking);
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+    seed({ ...armed(), scheduledUpdateFailure: booking });
+    await fire();
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+  });
+
+  it.each(["armed", "replacement", "held", "failed", "cancelled"] as const)(
+    "leaves an existing publication alone on an unidentified interrupted claim (%s)",
+    async (state) => {
+      const other = "00000000-0000-4000-8000-0000000000bb";
+      const original = armed();
+      const variants = {
+        armed: original,
+        replacement: {
+          ...original,
+          scheduledPublishedUpdate: scheduledUpdateIntent(live, other, HASH),
+        },
+        held: { ...original, scheduledPublishStatus: "review_required" as const },
+        failed: {
+          ...live,
+          scheduledPublishStatus: "failed" as const,
+          scheduledPublishAt: undefined,
+          scheduledUpdateFailure: booking,
+        },
+        cancelled: { ...live, scheduledPublishStatus: undefined, scheduledPublishAt: undefined },
+      };
+      seed(variants[state]);
+      const before = structuredClone(h.store);
+      await expect(recordScheduledPublishFailure(owner, "a", "interrupted", true)).rejects.toThrow(
+        "scheduled_failure_identity_unconfirmed",
+      );
+      expect(h.store).toEqual(before);
+      expect(h.wp).not.toHaveBeenCalled();
+      expect(h.liveSend).not.toHaveBeenCalled();
+    },
+  );
+  it("does not change either project when a damaged snapshot duplicates an article ID", async () => {
+    seed(armed());
+    const docs = h.store.data.content as ContentAsset[];
+    docs.push({ ...armed(), projectId: "another-project" });
+    const before = structuredClone(h.store);
+    await expect(
+      recordScheduledPublishFailure(owner, "a", "stale", true, false, "p", booking),
+    ).rejects.toThrow("scheduled_failure_identity_unconfirmed");
+    expect(h.store).toEqual(before);
+  });
+  it.each(["pending", "replaced", "cancelled", "moved", "missing"] as const)(
+    "does not write any first-send failure without a booking (%s)",
+    async (state) => {
+      seed({
+        id: "a",
+        projectId: "p",
+        scheduledPublishAt: booking.publishAt,
+        scheduledPublishStatus: "pending",
+      } as ContentAsset);
+      if (state === "replaced") stored().scheduledPublishAt = "2026-11-18T08:00:00Z";
+      if (state === "cancelled") {
+        stored().scheduledPublishAt = undefined;
+        stored().scheduledPublishStatus = undefined;
+      }
+      if (state === "moved") {
+        (h.store.data.projects as { id: string }[]).push({ id: "other" });
+        stored().projectId = "other";
+      }
+      if (state === "missing") h.store.data.content = [];
+      const before = structuredClone(h.store);
+      await expect(recordScheduledPublishFailure(owner, "a", "interrupted", true)).rejects.toThrow(
+        "scheduled_failure_identity_unconfirmed",
+      );
+      expect(h.store).toEqual(before);
+    },
+  );
+  it("records a first-send failure for its confirmed booking without an update", async () => {
+    seed({
+      id: "a",
+      projectId: "p",
+      scheduledPublishAt: booking.publishAt,
+      scheduledPublishStatus: "pending",
+    } as ContentAsset);
+    await recordScheduledPublishFailure(owner, "a", "interrupted", true, false, "p", booking);
+    expect(stored()).toMatchObject({
+      scheduledPublishStatus: "failed",
+      scheduledPublishError: "interrupted",
+    });
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+  });
+  it("does not bind the failure to an appointment a microsecond away", async () => {
+    seed({ ...armed(), scheduledPublishAt: "2026-11-17T08:00:00.000001Z" });
+    const before = structuredClone(h.store.data);
+    await recordScheduledPublishFailure(owner, "a", "stale", true, false, "p", booking);
+    expect(h.store.data).toEqual(before);
+  });
+  it("clears failed incident references on rebooking and cancellation", async () => {
+    const { writeScheduleMirror, clearScheduleMirror } = await import("./publish.server");
+    const old = {
+      ...live,
+      scheduledPublishAt: undefined,
+      scheduledPublishStatus: "failed" as const,
+      scheduledUpdateFailure: booking,
+    };
+    const next = "00000000-0000-4000-8000-0000000000bb";
+    seed(old);
+    await writeScheduleMirror(
+      owner,
+      "a",
+      booking.publishAt,
+      scheduledUpdateIntent(live, next, HASH),
+    );
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+    expect(stored().scheduledPublishedUpdate?.queueId).toBe(next);
+    expect(stored().scheduledPublishQueueId).toBe(next);
+    await recordScheduledPublishFailure(owner, "a", "late", true, false, "p", booking);
+    expect(stored().scheduledPublishStatus).toBe("pending");
+    await clearScheduleMirror(owner, "a");
+    expect(stored().scheduledPublishQueueId).toBeUndefined();
+    expect(stored().scheduledPublishedUpdate).toBeUndefined();
+    seed(old);
+    await clearScheduleMirror(owner, "a");
+    expect(stored().scheduledUpdateFailure).toBeUndefined();
+    expect(stored().liveUrl).toBe(live.liveUrl);
+  });
   it("still records a source hold for the same booking at an equivalent offset", async () => {
     seed(armed());
     await recordScheduledPublishFailure(owner, "a", "Source unavailable", true, true, "p", booking);
@@ -471,7 +719,7 @@ describe("scheduled published update at fire time", () => {
   it("keeps the live page and clears the intent when the update is parked", async () => {
     const { recordScheduledPublishFailure } = await import("./publish.server");
     seed(armed());
-    await recordScheduledPublishFailure(owner, "a", "refused", true);
+    await recordScheduledPublishFailure(owner, "a", "refused", true, false, "p", booking);
     expect(stored()).toMatchObject({
       livePublishStatus: "published",
       liveUrl: live.liveUrl,

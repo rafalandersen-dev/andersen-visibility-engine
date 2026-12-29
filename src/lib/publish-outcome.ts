@@ -5,6 +5,9 @@
  * the decision logic — which asset, which project, what the blob looks like
  * afterwards — is unit-testable without a database or a request context.
  */
+import { hasPriorPublication } from "./scheduled-published-updates";
+import { z } from "zod";
+import { instantKey } from "./schedule-instant";
 import type { ContentAsset, Project, WordPressPublishResult, ShopifyPublishResult } from "./types";
 import type { WorkspaceData } from "./workspace.server";
 
@@ -156,9 +159,59 @@ export function findAssetAndProject(
 export const CLEARED_SCHEDULE_FIELDS: Partial<ContentAsset> = {
   sourceHeldPublishAt: undefined,
   scheduledPublishAt: undefined,
+  scheduledPublishQueueId: undefined,
   scheduledPublishStatus: undefined,
+  scheduledUpdateFailure: undefined,
   scheduledPublishedUpdate: undefined,
 };
+
+/** Legacy and automatic mirrors can have only the time. Each recorded ID
+ * must independently match, even when a replacement reused the instant. */
+export function matchesScheduledBooking(
+  asset: ContentAsset,
+  booking: { queueId: string; publishAt: string },
+): boolean {
+  return (
+    asset.scheduledPublishStatus === "pending" &&
+    instantKey(booking.publishAt) !== null &&
+    instantKey(asset.scheduledPublishAt ?? "") === instantKey(booking.publishAt) &&
+    (asset.scheduledPublishQueueId === undefined ||
+      asset.scheduledPublishQueueId === booking.queueId) &&
+    (!asset.scheduledPublishedUpdate || asset.scheduledPublishedUpdate.queueId === booking.queueId)
+  );
+}
+
+const incidentId = z.string().uuid();
+
+/** Correlate an alert with the saved article. The caller must independently
+ * confirm its owner, project, asset and the actual failed row. This check
+ * neither proves delivery nor grants permission to send an update. */
+export function matchesFailedUpdate(
+  asset: ContentAsset,
+  queueId: string,
+  publishAt: string,
+): boolean {
+  if (!hasPriorPublication(asset) || !incidentId.safeParse(queueId).success) return false;
+  const slot = instantKey(publishAt);
+  if (!slot) return false;
+  if (asset.scheduledPublishStatus === "failed") {
+    const ref = asset.scheduledUpdateFailure;
+    return (
+      !!ref &&
+      ref.queueId === queueId &&
+      instantKey(ref.publishAt) === slot &&
+      asset.scheduledPublishQueueId === undefined &&
+      asset.scheduledPublishAt === undefined &&
+      asset.scheduledPublishedUpdate === undefined
+    );
+  }
+  // The queue can already be parked even if the workspace write was interrupted.
+  return (
+    asset.scheduledUpdateFailure === undefined &&
+    asset.scheduledPublishedUpdate?.queueId === queueId &&
+    matchesScheduledBooking(asset, { queueId, publishAt })
+  );
+}
 
 /**
  * Patch one asset inside the blob, immutably. Touches nothing else.
@@ -229,12 +282,22 @@ export function scheduledPublishFailurePatch(
   message: string,
   terminal: boolean,
   preserveSourceSchedule: boolean,
+  booking?: { queueId: string; publishAt: string },
 ): Partial<ContentAsset> {
   if (!terminal) return { scheduledPublishError: message };
   return {
     scheduledPublishStatus: "failed",
+    // The failed update can still be inspected after the armed fields are cleared.
+    // Copy only the exact row reference, never a delivery object or a retry instruction.
+    scheduledUpdateFailure:
+      booking &&
+      asset.scheduledPublishedUpdate?.queueId === booking.queueId &&
+      matchesScheduledBooking(asset, booking)
+        ? { queueId: booking.queueId, publishAt: booking.publishAt }
+        : undefined,
     scheduledPublishError: message,
     scheduledPublishAt: undefined,
+    scheduledPublishQueueId: undefined,
     scheduledPublishedUpdate: undefined,
     ...(preserveSourceSchedule
       ? { sourceHeldPublishAt: asset.scheduledPublishAt ?? asset.sourceHeldPublishAt }
