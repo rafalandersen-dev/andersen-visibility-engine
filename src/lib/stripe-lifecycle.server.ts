@@ -1669,6 +1669,10 @@ export async function createStripeLifecycleCheckout(
   if (opened !== true) return { ok: false, reason: "request_conflict" };
   if (view.status !== "open") return { ok: false, reason: "session_not_open" };
   if (!view.url) return { ok: false, reason: "session_url_unexpected" };
+  // The saved country or checkout permission may have changed during
+  // session creation. Keep the recorded session for reconciliation.
+  const refusal = await checkCurrentOffer();
+  if (refusal) return refusal;
   return { ok: true, checkoutUrl: view.url, sessionId: view.id, reused: false };
 }
 

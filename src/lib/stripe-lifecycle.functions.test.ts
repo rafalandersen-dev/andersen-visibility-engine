@@ -220,6 +220,34 @@ describe("caller scoping", () => {
     expect(() => call(createStripeLifecycleCheckoutFn, OWNER, data)).toThrow();
     expect(mocks.checkout).not.toHaveBeenCalled();
   });
+  it("returns only the country hold from a saved US checkout, without a link", async () => {
+    mocks.config.mockReturnValue(configFor([], true, true));
+    mocks.checkout.mockResolvedValueOnce({
+      ok: false,
+      reason: "market_review_required",
+    });
+    expect(
+      await call(createStripeLifecycleCheckoutFn, OWNER, {
+        ...shown,
+        expectedMode: "live",
+        expectedCountry: "US",
+        requestId: REQUEST,
+        planId: "starter",
+        currency: "eur",
+      }),
+    ).toEqual({ ok: false, reason: "market_review_required" });
+    expect(mocks.checkout).toHaveBeenCalledExactlyOnceWith({
+      mode: "live",
+      userId: OWNER,
+      requestId: REQUEST,
+      planId: "starter",
+      seatQuantity: 0,
+      expectedCountry: "US",
+      expectedCurrency: "eur",
+      replacesRequestId: undefined,
+    });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
   it("uses the authenticated identity and a server-chosen test mode", async () => {
     expect(
       await call(createStripeLifecycleCheckoutFn, OWNER, {

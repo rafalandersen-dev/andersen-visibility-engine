@@ -168,6 +168,7 @@ import {
   createStripeLifecycleCheckout,
   receiveStripeWebhook,
   replayPendingStripeReceipts,
+  savedBillingMarket,
   stripeLifecycleConfig,
 } from "./stripe-lifecycle.server";
 
@@ -2945,6 +2946,41 @@ describe("A6 — cancel and reverse against real SQL", () => {
   const cancelled = growthSubscription(NOW_S, {
     cancel_at_period_end: true,
     cancel_at: PERIOD_END,
+  });
+
+  it("keeps a legacy US subscriber on EUR and preserves cancellation and reversal", async () => {
+    await seedOwner();
+    await exec(
+      `UPDATE public.workspace_meta SET billing_profile='{"billingCountry":"US"}' WHERE user_id=$1`,
+      [COMMERCIAL_OWNER],
+    );
+    expect(await savedBillingMarket(COMMERCIAL_OWNER, "eur")).toEqual({
+      ok: true,
+      market: "Other",
+      currency: "eur",
+    });
+    expect(await savedBillingMarket(COMMERCIAL_OWNER, null)).toEqual({
+      ok: false,
+      reason: "market_review_required",
+    });
+    routes[`POST /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`] = () => json(cancelled);
+    subscriptionQueue = [growthSubscription(NOW_S), cancelled];
+    expect(await cancel()).toMatchObject({ ok: true, cancelAtPeriodEnd: true });
+    routes[`POST /v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`] = () =>
+      json(growthSubscription(NOW_S));
+    subscriptionQueue = [cancelled, growthSubscription(NOW_S)];
+    expect(await reverse()).toMatchObject({
+      ok: true,
+      cancelAtPeriodEnd: false,
+    });
+    expect(providerPosts().map((c) => c.path)).toEqual(
+      Array(2).fill(`/v1/subscriptions/${COMMERCIAL_SUBSCRIPTION}`),
+    );
+    expect(await savedBillingMarket(COMMERCIAL_OWNER, "eur")).toEqual({
+      ok: true,
+      market: "Other",
+      currency: "eur",
+    });
   });
 
   it("settles a cancellation whose POST landed and whose ACK was lost, then reverses it", async () => {
@@ -5814,6 +5850,62 @@ describe("C5/C6 — the exported lifecycle reconciler through the frozen guard, 
       routes[`GET /v1/invoices/${invoice.id}`] = () => json(invoice);
       liveRoutes(paid);
     };
+
+    if (country === "DE") {
+      // Use the ordinary EUR fixtures, so a fallback sale would actually succeed.
+      const savedUS = () =>
+        exec(
+          `UPDATE public.workspace_meta SET billing_profile='{"billingCountry":" us ","billingMarket":"Other"}' WHERE user_id=$1`,
+          [COMMERCIAL_OWNER],
+        );
+      const usCheckout = () =>
+        createStripeLifecycleCheckout(
+          {
+            userId: COMMERCIAL_OWNER,
+            requestId,
+            planId,
+            seatQuantity: 0,
+            expectedCountry: "US",
+            expectedCurrency: currency,
+            mode: "live",
+          },
+          deps({ env }),
+        );
+      it("does not reserve a request or call the provider for a legacy US billing profile", async () => {
+        await savedUS();
+        expect(await usCheckout()).toEqual({
+          ok: false,
+          reason: "market_review_required",
+        });
+        expect(rpcNames()).toEqual(["stripe_commercial_billing_country"]);
+        expect(calls).toEqual([]);
+        expect(await request()).toBeUndefined();
+        await noAccess();
+      });
+      if (planId === "starter") {
+        it("refuses to reopen a prior EUR link from a US profile but still reconciles the original receipt", async () => {
+          await open();
+          const before = calls.length;
+          await savedUS();
+          expect(await usCheckout()).toEqual({
+            ok: false,
+            reason: "market_review_required",
+          });
+          expect(calls).toHaveLength(before);
+          expect(await request()).toEqual({
+            status: "open",
+            session_id: session.id,
+          });
+          const response = await deliverFirstPayment(events.checkout);
+          expect(response.status).toBe(200);
+          expect(await response.json()).toEqual({
+            ok: true,
+            applied: "applied_grant",
+          });
+          await onePaidPlan();
+        });
+      }
+    }
 
     it.each([
       ["invoice", "subscription", "checkout"],
