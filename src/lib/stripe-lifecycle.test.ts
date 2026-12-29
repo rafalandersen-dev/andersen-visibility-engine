@@ -2317,6 +2317,29 @@ describe("caller-scoped checkout creation", () => {
     expect(calls.some((c) => c.method === "POST")).toBe(false);
   });
 
+  it.each(["eur", "usd"])(
+    "holds a saved US profile before any provider or request work (%s)",
+    async (expectedCurrency) => {
+      rpcTable({
+        stripe_commercial_billing_country: [{ country: " us ", needs_review: false }],
+      });
+      expect(await create({ expectedCountry: "US", expectedCurrency })).toEqual({
+        ok: false,
+        reason: "market_review_required",
+      });
+      expect(await create({ expectedCountry: "DE", expectedCurrency })).toEqual({
+        ok: false,
+        reason: "checkout_context_changed",
+      });
+      expect(await create({ expectedCurrency })).toEqual({
+        ok: false,
+        reason: "market_review_required",
+      });
+      expect(rpcNames()).toEqual(Array(3).fill("stripe_commercial_billing_country"));
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+
   it("holds the original offer if a second tab changes the country inside the same currency", async () => {
     rpcTable({ stripe_commercial_billing_country: [{ country: "FR", needs_review: false }] });
     expect(await create({ expectedCountry: "DE", expectedCurrency: "eur" })).toEqual({

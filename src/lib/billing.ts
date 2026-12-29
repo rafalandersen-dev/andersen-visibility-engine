@@ -349,6 +349,12 @@ const EU_MARKET_COUNTRIES = new Set([
   "ES",
 ]);
 
+/** A legacy US profile can still have an existing euro subscription. The
+ * fallback catalogue does not authorize a new subscription for that country. */
+export function newCheckoutNeedsReview(country: string | null | undefined): boolean {
+  return country?.trim().toUpperCase() === "US";
+}
+
 /** Map a billing country (ISO-2) to its billing market. Never trusts display region. */
 export function deriveBillingMarket(country: string | undefined): BillingMarket {
   const c = (country || "").trim().toUpperCase();
