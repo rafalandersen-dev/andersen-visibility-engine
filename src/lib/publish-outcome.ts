@@ -1,3 +1,5 @@
+import { publicationActionId } from "./publication-action";
+export { publicationActionId } from "./publication-action";
 /**
  * Pure workspace-blob transforms used by the scheduled-publish runner.
  *
@@ -5,7 +7,16 @@
  * the decision logic — which asset, which project, what the blob looks like
  * afterwards — is unit-testable without a database or a request context.
  */
-import type { ContentAsset, Project, WordPressPublishResult, ShopifyPublishResult } from "./types";
+import { hasPriorPublication } from "./scheduled-published-updates";
+import { z } from "zod";
+import { instantKey } from "./schedule-instant";
+import type {
+  ContentAsset,
+  Opportunity,
+  Project,
+  WordPressPublishResult,
+  ShopifyPublishResult,
+} from "./types";
 import type { WorkspaceData } from "./workspace.server";
 
 /** Thrown when the asset/project cannot support a publish at all (never retried). */
@@ -156,9 +167,59 @@ export function findAssetAndProject(
 export const CLEARED_SCHEDULE_FIELDS: Partial<ContentAsset> = {
   sourceHeldPublishAt: undefined,
   scheduledPublishAt: undefined,
+  scheduledPublishQueueId: undefined,
   scheduledPublishStatus: undefined,
+  scheduledUpdateFailure: undefined,
   scheduledPublishedUpdate: undefined,
 };
+
+/** Legacy and automatic mirrors can have only the time. Each recorded ID
+ * must independently match, even when a replacement reused the instant. */
+export function matchesScheduledBooking(
+  asset: ContentAsset,
+  booking: { queueId: string; publishAt: string },
+): boolean {
+  return (
+    asset.scheduledPublishStatus === "pending" &&
+    instantKey(booking.publishAt) !== null &&
+    instantKey(asset.scheduledPublishAt ?? "") === instantKey(booking.publishAt) &&
+    (asset.scheduledPublishQueueId === undefined ||
+      asset.scheduledPublishQueueId === booking.queueId) &&
+    (!asset.scheduledPublishedUpdate || asset.scheduledPublishedUpdate.queueId === booking.queueId)
+  );
+}
+
+const incidentId = z.string().uuid();
+
+/** Correlate an alert with the saved article. The caller must independently
+ * confirm its owner, project, asset and the actual failed row. This check
+ * neither proves delivery nor grants permission to send an update. */
+export function matchesFailedUpdate(
+  asset: ContentAsset,
+  queueId: string,
+  publishAt: string,
+): boolean {
+  if (!hasPriorPublication(asset) || !incidentId.safeParse(queueId).success) return false;
+  const slot = instantKey(publishAt);
+  if (!slot) return false;
+  if (asset.scheduledPublishStatus === "failed") {
+    const ref = asset.scheduledUpdateFailure;
+    return (
+      !!ref &&
+      ref.queueId === queueId &&
+      instantKey(ref.publishAt) === slot &&
+      asset.scheduledPublishQueueId === undefined &&
+      asset.scheduledPublishAt === undefined &&
+      asset.scheduledPublishedUpdate === undefined
+    );
+  }
+  // The queue can already be parked even if the workspace write was interrupted.
+  return (
+    asset.scheduledUpdateFailure === undefined &&
+    asset.scheduledPublishedUpdate?.queueId === queueId &&
+    matchesScheduledBooking(asset, { queueId, publishAt })
+  );
+}
 
 /**
  * Patch one asset inside the blob, immutably. Touches nothing else.
@@ -183,6 +244,96 @@ export function applyAssetPatch(
   return { ...data, content };
 }
 
+export type PublicationReceiptLink = Readonly<{
+  projectId: string;
+  assetId: string;
+  actionId: string;
+  currentContentAssetId?: string;
+  status: Opportunity["status"];
+  createdAt?: string;
+  version?: number;
+  approvedContentVersionId?: string;
+}>;
+
+// The workspace is untyped at runtime. Recognize active lifecycle values
+// (including pre-migration names) explicitly so an unknown state stays put.
+const unpublished = new Set<Opportunity["status"]>([
+  "captured",
+  "prioritized",
+  "scheduled",
+  "drafting",
+  "in_review",
+  "approved",
+  "New",
+  "In Brief",
+  "Drafting",
+  "Linked",
+]);
+
+/** Capture the original first-send link before dispatch. A receipt belongs
+ * to the article even when the plan has no unambiguous item to advance. */
+export function publicationReceiptLink(
+  asset: ContentAsset,
+  opportunities: unknown,
+): PublicationReceiptLink | null {
+  const actionId = publicationActionId(asset);
+  if (
+    !actionId ||
+    typeof asset.id !== "string" ||
+    !asset.id.trim() ||
+    typeof asset.projectId !== "string" ||
+    !asset.projectId.trim()
+  )
+    return null;
+  const rows = asArray<Opportunity>(opportunities).filter((o) => o?.id === actionId);
+  if (rows.length !== 1) return null;
+  const o = rows[0];
+  if (
+    o.projectId !== asset.projectId ||
+    (o.currentContentAssetId !== undefined && o.currentContentAssetId !== asset.id) ||
+    o.archivedAt ||
+    o.deletedAt ||
+    !unpublished.has(o.status) ||
+    o.publishedAt ||
+    o.canonicalUrl ||
+    o.resultSnapshotId ||
+    (o.measurementStatus !== undefined && o.measurementStatus !== "not_started")
+  )
+    return null;
+  return {
+    projectId: asset.projectId,
+    assetId: asset.id,
+    actionId,
+    currentContentAssetId: o.currentContentAssetId,
+    status: o.status,
+    createdAt: o.createdAt,
+    version: o.version,
+    approvedContentVersionId: o.approvedContentVersionId,
+  };
+}
+
+/** Re-evaluate against the newest workspace on every revision retry. An
+ * absent link at dispatch must not be acquired from a newly created row. */
+export function matchingPublicationActionId(
+  link: PublicationReceiptLink | null,
+  asset: ContentAsset,
+  opportunities: unknown,
+): string | null {
+  if (!link) return null;
+  const current = publicationReceiptLink(asset, opportunities);
+  return current &&
+    current.projectId === link.projectId &&
+    current.assetId === link.assetId &&
+    current.actionId === link.actionId &&
+    current.currentContentAssetId === link.currentContentAssetId &&
+    current.status === link.status &&
+    current.createdAt === link.createdAt &&
+    current.version === link.version &&
+    current.approvedContentVersionId === link.approvedContentVersionId
+    ? link.actionId
+    : null;
+}
+
 /**
  * Patch the asset AND promote its linked opportunity to published — the same
  * bookkeeping the editor does after a manual publish. Without it the Plan board
@@ -199,17 +350,24 @@ export function applyPublishSuccess(
   data: WorkspaceData,
   assetId: string,
   assetPatch: Partial<ContentAsset>,
+  originalLink?: PublicationReceiptLink | null,
 ): WorkspaceData {
+  const matches = asArray<ContentAsset>(data.content).filter((c) => c?.id === assetId);
+  if (matches.length !== 1) return data;
+  const before = matches[0];
   const next = applyAssetPatch(data, assetId, assetPatch);
-  const content = asArray<ContentAsset>(next.content);
-  const asset = content.find((c) => c?.id === assetId);
-  const oppId = asset?.opportunityId ?? asset?.sourceOpportunityId;
-  if (!asset?.liveUrl || !oppId) return next;
+  // A previously saved URL is not evidence for a new first publication.
+  if (!assetPatch.liveUrl || !assetPatch.livePublishedAt) return next;
+  const asset = { ...before, ...assetPatch };
+  const link =
+    originalLink === undefined ? publicationReceiptLink(before, data.opportunities) : originalLink;
+  const oppId = matchingPublicationActionId(link, asset, data.opportunities);
+  if (!oppId) return next;
 
   return {
     ...next,
     opportunities: asArray<Record<string, unknown>>(data.opportunities).map((o) =>
-      o?.id === oppId
+      o?.id === oppId && o.projectId === asset.projectId
         ? {
             ...o,
             status: "published",
@@ -229,12 +387,22 @@ export function scheduledPublishFailurePatch(
   message: string,
   terminal: boolean,
   preserveSourceSchedule: boolean,
+  booking?: { queueId: string; publishAt: string },
 ): Partial<ContentAsset> {
   if (!terminal) return { scheduledPublishError: message };
   return {
     scheduledPublishStatus: "failed",
+    // The failed update can still be inspected after the armed fields are cleared.
+    // Copy only the exact row reference, never a delivery object or a retry instruction.
+    scheduledUpdateFailure:
+      booking &&
+      asset.scheduledPublishedUpdate?.queueId === booking.queueId &&
+      matchesScheduledBooking(asset, booking)
+        ? { queueId: booking.queueId, publishAt: booking.publishAt }
+        : undefined,
     scheduledPublishError: message,
     scheduledPublishAt: undefined,
+    scheduledPublishQueueId: undefined,
     scheduledPublishedUpdate: undefined,
     ...(preserveSourceSchedule
       ? { sourceHeldPublishAt: asset.scheduledPublishAt ?? asset.sourceHeldPublishAt }
