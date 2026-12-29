@@ -6,6 +6,8 @@ const en = {
   empty: "This study has no eligible complete answer from before the change.",
   stale:
     "A selected answer no longer qualifies. Review the current answers or remove the unavailable selection.",
+  excluded:
+    "Some observations no longer count. Review the original answers and the proof of the change.",
   removeFinding: "Remove this finding from the selection",
   clear: "Remove unavailable selections",
 };
@@ -19,6 +21,8 @@ export const baselineCopy: Record<OnboardingLanguage, typeof en> = {
     empty: "W tym badaniu nie ma pełnej odpowiedzi sprzed zmiany, która spełnia warunki.",
     stale:
       "Wybrana odpowiedź nie spełnia już warunków. Sprawdź aktualne odpowiedzi lub usuń niedostępne pozycje z wyboru.",
+    excluded:
+      "Część obserwacji nie spełnia już warunków. Sprawdź pierwotne odpowiedzi i potwierdzenie zmiany.",
     removeFinding: "Usuń to ustalenie z wyboru",
     clear: "Usuń niedostępne pozycje z wyboru",
   },
@@ -30,6 +34,8 @@ export const baselineCopy: Record<OnboardingLanguage, typeof en> = {
     empty: "Studien saknar fullständiga svar från tiden före ändringen som uppfyller kraven.",
     stale:
       "Ett valt svar uppfyller inte längre kraven. Granska de aktuella svaren eller ta bort det otillgängliga svaret från urvalet.",
+    excluded:
+      "Vissa observationer räknas inte längre. Granska de ursprungliga svaren och underlaget för ändringen.",
     removeFinding: "Ta bort den här iakttagelsen från urvalet",
     clear: "Ta bort otillgängliga svar från urvalet",
   },
@@ -41,6 +47,8 @@ export const baselineCopy: Record<OnboardingLanguage, typeof en> = {
     empty: "Undersøgelsen har ingen fuldstændige svar fra før ændringen, der opfylder kravene.",
     stale:
       "Et valgt svar opfylder ikke længere kravene. Gennemgå de aktuelle svar, eller fjern det utilgængelige svar fra dit valg.",
+    excluded:
+      "Nogle observationer tæller ikke længere. Gennemgå de oprindelige svar og dokumentationen for ændringen.",
     removeFinding: "Fjern denne observation fra valget",
     clear: "Fjern utilgængelige svar fra valget",
   },

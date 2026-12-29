@@ -4,6 +4,11 @@ import { useT, useAppLanguage } from "@/i18n";
 import { Button } from "./ui/button";
 import { readResolvedCapturesFn } from "@/lib/citation-protocol.functions";
 import { currentStudyBaselines, selectedStudy } from "@/lib/study-baselines";
+import {
+  currentImprovementBaseline,
+  type BaselineState,
+  type StudyEvidence,
+} from "@/lib/current-improvement";
 import { baselineCopy } from "@/i18n/study-baselines";
 import { readPublicationApprovalProvenanceFn } from "@/lib/citation-approval.functions";
 import { readProjectTeamRosterFn } from "@/lib/project-team.functions";
@@ -55,7 +60,7 @@ import {
   retestReadiness,
   tasksForFinding,
   taskStatus,
-  type AttestedDetail,
+  type EvidenceRow,
   type ChangeArtifact,
   type CitationImprovementDetail,
   type ForwardState,
@@ -1020,6 +1025,15 @@ export function CitationForwardPanel({
         rows={rows}
         opportunities={opportunities}
         initialOpen={initialOpenImprovementId ?? null}
+        attempts={
+          evidence.isError ||
+          evidence.isFetching ||
+          evidence.isPaused ||
+          evidence.isPending ||
+          !evidence.data?.complete
+            ? null
+            : attempts
+        }
         artifacts={{
           data: artifacts.data?.artifacts,
           isError: artifacts.isError || artifacts.isPaused,
@@ -1057,6 +1071,7 @@ function ImprovementList({
   rows,
   opportunities,
   initialOpen,
+  attempts,
   artifacts,
 }: {
   projectId: string;
@@ -1070,6 +1085,7 @@ function ImprovementList({
   rows: Parameters<typeof findingLink>[1];
   opportunities: Parameters<typeof taskStatus>[0];
   initialOpen: string | null;
+  attempts: readonly EvidenceRow[] | null;
   /** The owner-scoped artifact read (Codex R5): the EXACT bound artifact (id + digest) supplies the approved
    * before/after fields the owner compares against; anything else fails visibly. */
   artifacts: { data: ChangeArtifact[] | undefined; isError: boolean; isPending: boolean };
@@ -1111,10 +1127,10 @@ function ImprovementList({
       const entries = await Promise.all(
         attestedIds.map(async (id) => {
           const d = await getCitationImprovementFn({ data: { ...scope, id } });
-          return [id, d as AttestedDetail] as const;
+          return [id, d] as const;
         }),
       );
-      return new Map<string, AttestedDetail>(entries);
+      return new Map<string, CitationImprovementDetail>(entries);
     },
     enabled: !isError && !isPending && !paused && !refreshing && attestedIds.length > 0,
     gcTime: 0,
@@ -1244,16 +1260,80 @@ function ImprovementList({
       setBusy(false);
     }
   }
-  const studies = readinessByStudy(list, attested.data ?? new Map());
   const needsDetails = attestedIds.length > 0;
+  const copy = baselineCopy[useAppLanguage()];
+  // A correction invalidates this exact key in the capture editor. Never
+  // substitute a newer answer for a historical observation.
+  const coverage = useQuery({
+    queryKey: ["citation-coverage", ownerId, projectId],
+    queryFn: () => readResolvedCapturesFn({ data: scope }),
+    enabled:
+      !isError &&
+      !isPending &&
+      !paused &&
+      !refreshing &&
+      (needsDetails || d?.verifiedEligible === true),
+    staleTime: 0,
+    retry: false,
+  });
+  const evidence: StudyEvidence = {
+    snapshot:
+      coverage.isError || coverage.isPending || coverage.isFetching || coverage.isPaused
+        ? null
+        : (coverage.data ?? null),
+    attempts,
+    artifacts: artifacts.isError || artifacts.isPending ? null : (artifacts.data ?? null),
+  };
+  const proofFor = (id: string): BaselineState => {
+    const row = attested.data?.get(id);
+    return row ? currentImprovementBaseline(row, evidence) : "unavailable";
+  };
+  const studies = readinessByStudy(list, attested.data ?? new Map(), proofFor);
+  const eligibility = ((): "yes" | "no" | "unknown" => {
+    if (!d?.verifiedEligible || d.independentStatus === "disputed") return "no";
+    if (
+      isError ||
+      isPending ||
+      refreshing ||
+      paused ||
+      detail.isFetching ||
+      detail.isPaused ||
+      detail.isError
+    )
+      return "unknown";
+    const head = heads.find((s) => s.id === d.id);
+    if (!head || head.independentStatus === "disputed" || head.verifiedEligible !== true)
+      return "no";
+    if (attested.isError || attested.isFetching || attested.isPaused || attested.isPending)
+      return "unknown";
+    const counts = readinessByStudy([head], attested.data ?? new Map(), proofFor)?.[0]?.counts;
+    if (!counts || counts.incomplete) return "unknown";
+    if (counts.distinctVerified !== 1) return "no";
+    // The independently opened detail may be newer than the list or vice versa.
+    const displayed = readinessByStudy([head], new Map([[d.id, d]]), () =>
+      currentImprovementBaseline(d, evidence),
+    )?.[0]?.counts;
+    return !displayed || displayed.incomplete
+      ? "unknown"
+      : displayed.distinctVerified === 1
+        ? "yes"
+        : "no";
+  })();
   // Cached query data is still populated during a refetch. It cannot support
   // a current readiness count until the fresh list and details have settled.
   const readinessState: "unavailable" | "loading" | "ready" =
-    isError || paused || (needsDetails && (attested.isError || attested.isPaused))
+    isError ||
+    paused ||
+    (needsDetails &&
+      (attested.isError || attested.isPaused || coverage.isError || coverage.isPaused))
       ? "unavailable"
       : isPending ||
           refreshing ||
-          (needsDetails && (attested.isFetching || attested.data === undefined))
+          (needsDetails &&
+            (attested.isFetching ||
+              attested.data === undefined ||
+              coverage.isFetching ||
+              coverage.isPending))
         ? "loading"
         : !studies || studies.some((study) => study.counts.incomplete)
           ? "unavailable"
@@ -1533,6 +1613,7 @@ function ImprovementList({
                 projectId={projectId}
                 ownerId={ownerId}
                 detail={d}
+                eligibility={eligibility}
                 isHead={headIds.has(d.id)}
               />
             ) : null}
@@ -1577,6 +1658,11 @@ function ImprovementList({
                 <bdi className="font-mono text-[11px]">{study.panelId}</bdi>
               </p>
               <ReadinessCounts readiness={study.counts} />
+              {study.counts.staleBaselines ? (
+                <p data-stale-baselines className="text-muted-foreground">
+                  {copy.excluded}
+                </p>
+              ) : null}
             </section>
           ))
         ) : (

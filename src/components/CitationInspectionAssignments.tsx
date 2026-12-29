@@ -25,11 +25,13 @@ export function CitationInspectionAssignments({
   projectId,
   ownerId,
   detail,
+  eligibility,
   isHead,
 }: {
   projectId: string;
   ownerId: string;
   detail: CitationImprovementDetail;
+  eligibility: "yes" | "no" | "unknown";
   isHead: boolean;
 }) {
   const t = useT();
@@ -88,10 +90,12 @@ export function CitationInspectionAssignments({
         <span className={chip} data-independent={independent}>
           {t(`citationChange.independent.${independent}`)}
         </span>
-        <span className={chip} data-eligible={detail.verifiedEligible ? "yes" : "no"}>
-          {detail.verifiedEligible
-            ? t("citationChange.eligible.yes")
-            : t("citationChange.eligible.no")}
+        <span className={chip} data-eligible={eligibility}>
+          {eligibility === "unknown"
+            ? t("citationForward.readiness.unavailable")
+            : eligibility === "yes"
+              ? t("citationChange.eligible.yes")
+              : t("citationChange.eligible.no")}
         </span>
       </div>
       <p className="text-muted-foreground">{t("citationChange.independent.note")}</p>
