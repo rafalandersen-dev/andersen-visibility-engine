@@ -39,7 +39,11 @@ beforeEach(() => {
 });
 describe("authenticated recovery inspection action", () => {
   it("retains authentication middleware and derives the owner from the session", async () => {
-    await call({ projectId: "project" });
+    await expect(call({ projectId: "project" })).resolves.toMatchObject({
+      ownerId: "authenticated-owner",
+      projectId: "project",
+      state: "absent",
+    });
     expect(
       mocks.middleware.mock.calls.every(
         ([value]) => JSON.stringify(value) === JSON.stringify([{ kind: "authenticated" }]),

@@ -1,3 +1,4 @@
+import { scheduleReview } from "@/i18n/schedule-review";
 import { scheduleConnectorReady } from "@/lib/calendar-schedule";
 import { scheduledUpdateRefusal } from "@/lib/scheduled-published-updates";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
@@ -1924,14 +1925,15 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             className="mt-3 rounded-md border border-amber-500/30 bg-amber-500/5 px-3 py-3 space-y-2"
             role="status"
           >
-            <p className="text-sm font-medium">{t("approval.scheduleHeld")}</p>
+            <p className="text-sm font-medium">{scheduleReview[locale].held}</p>
             <p className="text-xs">
-              {t("approval.scheduleHeldBody", {
-                when: live.scheduledPublishAt
+              {scheduleReview[locale].original(
+                live.scheduledPublishAt
                   ? formatDateTimeLocal(live.scheduledPublishAt, locale)
                   : "—",
-              })}
+              )}
             </p>
+            <p className="text-xs">{scheduleReview[locale].verify}</p>
             <div className="flex flex-wrap gap-2">
               <Button
                 size="sm"

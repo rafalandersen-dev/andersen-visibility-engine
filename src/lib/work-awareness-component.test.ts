@@ -7,15 +7,38 @@ vi.mock("@tanstack/react-router", () => ({
   Link: ({ children }: { children: React.ReactNode }) => createElement("a", null, children),
 }));
 vi.mock("./work-awareness.functions", () => ({ getWorkAwarenessFn: vi.fn() }));
-vi.mock("./auth", () => ({ useAuth: () => ({ user: { id: "owner" } }) }));
+vi.mock("./auth", () => ({
+  useAuth: () => ({
+    user: { id: "owner" },
+    session: { user: { id: "owner" }, expires_at: 4102444800 },
+    loading: false,
+    isCurrentSession: () => true,
+  }),
+}));
 vi.mock("./store", () => ({
   useStore: (selector: (s: unknown) => unknown) =>
-    selector({ projects: [{ id: "p", name: "Project" }], activeProjectId: "p" }),
+    selector({
+      userId: "owner",
+      hydrated: true,
+      hydrationFailed: false,
+      projects: [{ id: "p", name: "Project" }],
+      activeProjectId: "p",
+    }),
   setActiveProject: vi.fn(),
 }));
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => key, useAppLanguage: () => "en" }));
 import { WorkAwareness } from "@/components/WorkAwareness";
+const idle = {
+  isSuccess: true,
+  fetchStatus: "idle",
+  isError: false,
+  isFetching: false,
+  isPending: false,
+  isPlaceholderData: false,
+};
 const report = {
+  ownerId: "owner",
+  requestedPage: 0,
   projectId: "p",
   checkedAt: "2026-09-10T12:00:00Z",
   timeZone: "UTC",
@@ -30,17 +53,19 @@ const report = {
       title: "Held draft",
       publishAt: "2026-09-01T12:00:00Z",
       state: "resume",
+      held: true,
       late: true,
     },
   ],
   weeks: [],
 };
 beforeEach(() => {
-  m.query.mockReturnValue({ data: report, isError: false, isPending: false });
+  m.query.mockReturnValue({ ...idle, data: report, isError: false, isPending: false });
 });
 describe("in-app work presentation", () => {
   it("falls back to explicit UTC dates if a retained report has an invalid zone", () => {
     m.query.mockReturnValue({
+      ...idle,
       data: { ...report, timeZone: "Invalid/Zone" },
       isError: false,
       isPending: false,
@@ -55,7 +80,8 @@ describe("in-app work presentation", () => {
     for (const text of [
       "awareness.paused",
       "awareness.resume",
-      "awareness.late",
+      "The original time has passed.",
+      "Check the destination and publication history",
       "Held draft",
       "notifications.calendar",
       "awareness.help",
@@ -63,7 +89,7 @@ describe("in-app work presentation", () => {
       expect(html).toContain(text);
   });
   it("hides previous successful records if recheck fails and does not report an empty queue", () => {
-    m.query.mockReturnValue({ data: report, isError: true, isPending: false });
+    m.query.mockReturnValue({ ...idle, data: report, isError: true, isPending: false });
     const html = renderToStaticMarkup(createElement(WorkAwareness));
     expect(html).toContain("awareness.error");
     expect(html).not.toContain("Held draft");
@@ -71,6 +97,7 @@ describe("in-app work presentation", () => {
   });
   it("labels saved weekly blockers as historical and preserves current cancelled slots", () => {
     m.query.mockReturnValue({
+      ...idle,
       data: {
         ...report,
         engine: "weekly",
@@ -92,4 +119,38 @@ describe("in-app work presentation", () => {
     expect(html).toContain("weekly.action.capacity-required");
     expect(html).toContain("weekly.state.cancelled");
   });
+});
+
+it.each([
+  { isPlaceholderData: true },
+  { isPending: true },
+  { fetchStatus: "paused" },
+  { isFetching: true },
+  { isSuccess: false },
+])("suppresses retained results during an inconclusive refresh %j", (overrides) => {
+  m.query.mockReturnValue({ ...idle, data: report, ...overrides });
+  const html = renderToStaticMarkup(createElement(WorkAwareness));
+  expect(html).not.toContain("Held draft");
+  expect(html).not.toContain("No publication holds");
+});
+it.each([{ projectId: "other" }, { ownerId: "other" }, { requestedPage: 1 }])(
+  "checks response scope %j",
+  (overrides) => {
+    m.query.mockReturnValue({ ...idle, data: { ...report, ...overrides } });
+    const html = renderToStaticMarkup(createElement(WorkAwareness));
+    expect(html).not.toContain("Held draft");
+    expect(html).toContain("awareness.error");
+  },
+);
+it("distinguishes a pending approval from an uncertain send", () => {
+  m.query.mockReturnValue({
+    ...idle,
+    data: {
+      ...report,
+      approvals: [{ ...report.approvals[0], held: false, state: "approval", late: false }],
+    },
+  });
+  const html = renderToStaticMarkup(createElement(WorkAwareness));
+  expect(html).toContain("awareness.approval");
+  expect(html).not.toContain("Check the destination and publication history");
 });

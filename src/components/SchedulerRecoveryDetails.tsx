@@ -1,33 +1,108 @@
-import { useState } from "react";
+import { scheduleReview } from "@/i18n/schedule-review";
+import { canOpenSavedWork } from "@/lib/saved-work";
+import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { getSchedulerRecoveryFn } from "@/lib/operational-notifications.functions";
 import { useAuth } from "@/lib/auth";
-import { setActiveProject } from "@/lib/store";
+import { getState, setActiveProject } from "@/lib/store";
 import { useT, useAppLanguage } from "@/i18n";
 import { Button } from "@/components/ui/button";
 
 export function SchedulerRecoveryDetails({ projectId }: { projectId: string }) {
+  const { user, session, loading, isCurrentSession } = useAuth();
+  const expires = session?.expires_at ?? 0;
+  if (
+    !projectId ||
+    loading ||
+    !user?.id ||
+    user.is_anonymous ||
+    session?.user.id !== user.id ||
+    session.user.is_anonymous ||
+    !Number.isSafeInteger(expires) ||
+    expires * 1000 <= Date.now() ||
+    !isCurrentSession()
+  )
+    return null;
+  return (
+    <Inspection
+      key={JSON.stringify([user.id, projectId, expires])}
+      ownerId={user.id}
+      projectId={projectId}
+      expires={expires}
+      current={isCurrentSession}
+    />
+  );
+}
+
+function Inspection({
+  ownerId,
+  projectId,
+  expires,
+  current,
+}: {
+  ownerId: string;
+  projectId: string;
+  expires: number;
+  current: () => boolean;
+}) {
   const [open, setOpen] = useState(false);
+  const [blocked, setBlocked] = useState(false);
+  const [, checkExpiry] = useState(0);
   const t = useT(),
-    locale = useAppLanguage(),
-    { user } = useAuth();
+    locale = useAppLanguage();
+  const valid = () => current() && expires * 1000 > Date.now();
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function arm() {
+      const remaining = expires * 1000 - Date.now();
+      if (remaining <= 0) checkExpiry((n) => n + 1);
+      else timer = setTimeout(arm, Math.min(remaining, 2147483647));
+    }
+    arm();
+    return () => clearTimeout(timer);
+  }, [expires]);
   const query = useQuery({
-    queryKey: ["scheduler-recovery", user?.id, projectId],
-    queryFn: () => getSchedulerRecoveryFn({ data: { projectId } }),
-    enabled: open && !!user,
+    queryKey: ["scheduler-recovery", ownerId, projectId, expires],
+    queryFn: async () => {
+      if (!valid()) throw new Error("recovery_source_unavailable");
+      const data = await getSchedulerRecoveryFn({ data: { projectId } });
+      if (!valid() || data.ownerId !== ownerId || data.projectId !== projectId)
+        throw new Error("recovery_source_unavailable");
+      return data;
+    },
+    enabled: open && valid(),
     staleTime: 0,
+    retry: false,
+    gcTime: 0,
   });
-  const report = query.data;
+  if (!valid()) return null;
+  const waiting = query.isFetching || query.isPending;
+  const report =
+    !blocked &&
+    !waiting &&
+    !query.isError &&
+    !query.isPlaceholderData &&
+    query.isSuccess &&
+    query.fetchStatus === "idle" &&
+    query.data?.ownerId === ownerId &&
+    query.data.projectId === projectId
+      ? query.data
+      : undefined;
   return (
     <div className="mt-4 border-t pt-3">
-      <Button variant="outline" aria-expanded={open} onClick={() => setOpen((value) => !value)}>
-        {t("notifications.recoveryInspect")}
+      <Button
+        variant="outline"
+        className="h-auto max-w-full whitespace-normal break-words py-2"
+        aria-expanded={open}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {scheduleReview[locale].inspect}
       </Button>
       {open && (
         <div className="mt-3 space-y-3 text-sm" aria-live="polite">
-          {query.isPending && <p>{t("notifications.loading")}</p>}
-          {query.isError && <p role="alert">{t("notifications.recoveryReadError")}</p>}
+          {waiting && <p>{t("notifications.loading")}</p>}
+          {!waiting && !report && <p role="alert">{t("notifications.recoveryReadError")}</p>}
           {report && (
             <>
               <p className="font-medium">{t(`notifications.recoveryState.${report.state}`)}</p>
@@ -53,7 +128,10 @@ export function SchedulerRecoveryDetails({ projectId }: { projectId: string }) {
                     })}
                   </p>
                   {report.counts.review_required > 0 && (
-                    <p>{t("approval.heldCount", { count: report.counts.review_required })}</p>
+                    <div>
+                      <p>{scheduleReview[locale].heldCount(report.counts.review_required)}</p>
+                      <p>{scheduleReview[locale].verify}</p>
+                    </div>
                   )}
                   <p className="text-muted-foreground">
                     {t("notifications.recoveryEvidenceLimit")}
@@ -65,7 +143,17 @@ export function SchedulerRecoveryDetails({ projectId }: { projectId: string }) {
                           className="break-words underline underline-offset-4"
                           to="/app/editor"
                           search={{ id: asset.id }}
-                          onClick={() => setActiveProject(projectId)}
+                          onClick={(event) => {
+                            if (
+                              !valid() ||
+                              !canOpenSavedWork(getState(), ownerId, projectId, asset.id)
+                            ) {
+                              event.preventDefault();
+                              setBlocked(true);
+                              return;
+                            }
+                            setActiveProject(projectId);
+                          }}
                         >
                           {asset.title}
                         </Link>
@@ -84,7 +172,16 @@ export function SchedulerRecoveryDetails({ projectId }: { projectId: string }) {
               )}
             </>
           )}
-          <Button variant="ghost" disabled={query.isFetching} onClick={() => void query.refetch()}>
+          <Button
+            variant="ghost"
+            disabled={query.isFetching}
+            onClick={() => {
+              if (valid()) {
+                setBlocked(false);
+                void query.refetch();
+              }
+            }}
+          >
             {t("notifications.refresh")}
           </Button>
         </div>
