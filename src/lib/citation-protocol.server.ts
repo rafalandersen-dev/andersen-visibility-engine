@@ -328,6 +328,35 @@ export async function readResolvedCaptures(raw: z.infer<typeof scope>, rpc?: Kno
     protocol.brandRuns,
     erasedSlotKeys,
   );
+  // The citation-list declaration belongs to one exact answer revision. Never
+  // pass answer text, automatic labels or source URLs into the coverage read.
+  const declarations = new Map<string, boolean>();
+  for (const row of survivingAnswers) {
+    const key = canonicalUuid(row.id);
+    let complete = false;
+    if (
+      !declarations.has(key) &&
+      row.input.status === "complete" &&
+      row.input.citationsComplete === true
+    ) {
+      try {
+        parseManualCaptureInput(row.input);
+        complete = true;
+      } catch {
+        // Keep incompatible legacy observations readable, never count them
+        // as proof that the original list was complete.
+      }
+    }
+    declarations.set(key, complete);
+  }
+  const studyCaptures: Array<(typeof captures)[number] & { citationListComplete?: boolean }> =
+    captures.map((c) => ({
+      ...c,
+      citationListComplete:
+        c.outcome === "complete" &&
+        c.panelResolved === true &&
+        declarations.get(canonicalUuid(c.answerId)) === true,
+    }));
   // Content-free erased-slot facts: an erased consumed attempt (a deleted capture that left a
   // tombstone) is surfaced as an erased observation so the report never mistakes it for an absent/
   // missed slot. Any slot a (reconciled) surviving capture still occupies is excluded (no double
@@ -381,7 +410,7 @@ export async function readResolvedCaptures(raw: z.infer<typeof scope>, rpc?: Kno
   return {
     panels: protocol.panels,
     brandRuns: protocol.brandRuns,
-    captures,
+    captures: studyCaptures,
     erasedSlots,
     reports,
     erasureOverflow: protocol.erasureOverflow,
