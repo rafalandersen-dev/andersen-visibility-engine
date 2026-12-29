@@ -364,10 +364,25 @@ describe("automatic Plan refills", () => {
       { ...suggestion, id: "dismissed", title: "Avoid this", status: "dismissed" },
     ];
     h.discover.mockResolvedValueOnce({ opportunities: [fresh, fresh, { title: " avoid THIS " }] });
+    const before = structuredClone(workspace);
     const { projects } = await runMonthlyAutoScheduler(now);
     expect(h.discover).toHaveBeenCalledOnce();
     expect(h.generate).not.toHaveBeenCalled();
-    expect(h.mutate).not.toHaveBeenCalled();
+    expect(h.mutate).toHaveBeenCalledTimes(1);
+    const write = h.mutate.mock.calls[0][1];
+    const input = structuredClone(before);
+    const applied = write(input);
+    expect(input).toEqual(before); // callback is pure, safe to re-run under CAS
+    expect(applied.result).toBe(true);
+    expect(applied.data).toEqual({
+      ...before,
+      projects: [
+        { ...before.projects[0], monthlyDiscoveryExhaustedFor: "2026-10" },
+        ...before.projects.slice(1),
+      ],
+    });
+    expect(applied.data.projects[1]).toEqual(before.projects[1]);
+    expect(write(structuredClone(applied.data)).data).toEqual(applied.data); // re-run adds nothing
     expect(projects[0]).toMatchObject({ generated: 0, armed: 0, flaggedEmpty: 2 });
   });
 

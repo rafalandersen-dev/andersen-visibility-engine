@@ -556,6 +556,16 @@ async function runForProject(
     );
     return stableStringify(rows) === stableStringify(pinned);
   }
+
+  // Malformed non-null markers count as spent: a hint may only ever withhold paid work.
+  function discoverySpent(p: Project): boolean {
+    const marker: unknown = p.monthlyDiscoveryExhaustedFor;
+    if (marker === undefined || marker === null) return false;
+    return (
+      typeof marker !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(marker) || marker >= plannedKey
+    );
+  }
+
   async function mayStartWork(topics: MonthlyCandidate[] = [], pinDiscovery = false) {
     await assertSchedulerLease(userId, projectId, lease);
     const current = await monthlySnapshot(scope);
@@ -565,7 +575,8 @@ async function runForProject(
         projectContentLanguage(current.project) === projectContentLanguage(project) &&
         topics.every((topic) => matchesMonthlyTopic(current.ws, project, topic)) &&
         (!pinDiscovery ||
-          (pinnedRowsUnchanged(current.ws.opportunities, opportunities) &&
+          (!discoverySpent(current.project) &&
+            pinnedRowsUnchanged(current.ws.opportunities, opportunities) &&
             pinnedRowsUnchanged(current.ws.discoverySuggestions, suggestions)))) ||
       contextChanged()
     );
@@ -656,7 +667,13 @@ async function runForProject(
       });
     }
     const needed = report.target - candidates.length;
-    if (needed > 0 && needsPaidDiscovery(opportunities, suggestions, report.target)) {
+    const wantsDiscovery =
+      needed > 0 && needsPaidDiscovery(opportunities, suggestions, report.target);
+    if (wantsDiscovery && discoverySpent(project)) {
+      report.notes.push(
+        "Automatic paid discovery skipped because the stored exhaustion marker is malformed or covers this or a later planned month.",
+      );
+    } else if (wantsDiscovery) {
       try {
         if (!(await mayStartWork(candidates, true))) return report;
       } catch (error) {
@@ -691,6 +708,7 @@ async function runForProject(
       // Scan the full response before applying the slot limit. A duplicate
       // never displaces a later unique idea or triggers a second Discover.
       const seen = blockedRefillKeys(opportunities, suggestions, { includePending: true });
+      const generatedFrom = candidates.length;
       for (const item of fresh?.opportunities ?? []) {
         if (!usableRefillTitle(item?.title)) continue;
         const opportunity = {
@@ -708,6 +726,45 @@ async function runForProject(
         seen.add(key);
         candidates.push({ source: "generated", opportunity });
         if (candidates.length === report.target) break;
+      }
+      if (
+        fresh &&
+        !dispatchFailure &&
+        Array.isArray(fresh.opportunities) &&
+        fresh.opportunities.length > 0 &&
+        candidates.length === generatedFrom
+      ) {
+        let confirmed = false;
+        try {
+          await assertSchedulerLease(userId, projectId, lease);
+          confirmed = (
+            await mutateWorkspace<boolean>(userId, (data) => {
+              const projects = Array.isArray(data.projects) ? (data.projects as Project[]) : [];
+              const matches = projects.filter((p) => p?.id === projectId);
+              const target = matches.length === 1 ? matches[0] : undefined;
+              if (!target || !sameTarget(target)) return { data, result: false };
+              // Same, later or malformed marker already suppresses: leave it untouched.
+              if (discoverySpent(target)) return { data, result: true };
+              return {
+                data: {
+                  ...data,
+                  projects: projects.map((p) =>
+                    p === target ? { ...p, monthlyDiscoveryExhaustedFor: plannedKey } : p,
+                  ),
+                },
+                result: true,
+              };
+            })
+          ).result;
+        } catch (error) {
+          throw new SchedulerPartialFailure(report, error);
+        }
+        if (confirmed !== true) {
+          throw new SchedulerPartialFailure(
+            report,
+            new Error("scheduler_discovery_marker_unconfirmed"),
+          );
+        }
       }
     }
   }
