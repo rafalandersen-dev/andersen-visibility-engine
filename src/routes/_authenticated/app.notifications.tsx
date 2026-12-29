@@ -1,3 +1,5 @@
+import { publicationUpdateCopy } from "@/i18n/publication-update";
+import { isUpdateNotice, notificationEditorSearch } from "@/lib/publication-update-ui";
 import { WorkAwareness } from "@/components/WorkAwareness";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
@@ -23,6 +25,9 @@ function NotificationsPage() {
   const locale = useAppLanguage();
   const { user } = useAuth();
   const projects = useStore((s) => s.projects);
+  const content = useStore((s) =>
+    user?.id && s.hydrated && s.userId === user.id ? s.content : undefined,
+  );
   const client = useQueryClient();
   const key = ["operational-notifications", user?.id];
   const query = useQuery({
@@ -83,7 +88,11 @@ function NotificationsPage() {
               deadline = date.toISOString();
             }
           }
-          const editor = item.kind === "approval_due" || item.kind === "publication_failed";
+          const editor = notificationEditorSearch(item);
+          const update =
+            query.isSuccess && query.data.fresh && content && isUpdateNotice(item, content)
+              ? publicationUpdateCopy[locale]
+              : undefined;
           const capacity =
             item.kind === "generation_capacity_low" ||
             item.kind === "generation_capacity_unavailable";
@@ -109,13 +118,13 @@ function NotificationsPage() {
                     missing: item.detail.missing ?? 0,
                     total: item.detail.total ?? 0,
                   })
-                : t(
-                    item.kind === "approval_due"
-                      ? "notifications.approval"
-                      : item.kind === "publication_failed"
-                        ? "notifications.failure"
+                : item.kind === "publication_failed"
+                  ? (update?.reminder ?? publicationUpdateCopy[locale].failure)
+                  : t(
+                      item.kind === "approval_due"
+                        ? "notifications.approval"
                         : "notifications.manual",
-                  );
+                    );
           return (
             <article key={item.id} className="rounded-2xl border bg-card p-5 sm:p-6">
               <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -123,7 +132,9 @@ function NotificationsPage() {
                 <span>·</span>
                 <span>{item.read_at ? t("notifications.saved") : t("notifications.unread")}</span>
               </div>
-              <h2 className="mt-2 text-lg font-semibold">{t(`notifications.${item.kind}`)}</h2>
+              <h2 className="mt-2 text-lg font-semibold">
+                {update?.title ?? t(`notifications.${item.kind}`)}
+              </h2>
               <p className="mt-1 break-words font-medium">{item.target_title}</p>
               <p className="mt-2 text-sm text-muted-foreground">{body}</p>
               {deadline && (
@@ -147,7 +158,7 @@ function NotificationsPage() {
                   <Button asChild>
                     <Link
                       to="/app/editor"
-                      search={{ id: item.target_id }}
+                      search={editor}
                       onClick={() => setActiveProject(item.project_id)}
                     >
                       {t("notifications.open")}

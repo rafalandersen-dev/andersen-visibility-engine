@@ -795,8 +795,12 @@ export interface ContentAsset {
    * together by the scheduling server fn and by the runner.
    */
   scheduledPublishAt?: string;
+  /** Queue row returned by booking, when available. Never grants permission to send. */
+  scheduledPublishQueueId?: string;
   scheduledPublishStatus?: ScheduledPublishStatus;
   scheduledPublishError?: string;
+  /** Reference for a failed update alert. Never an armed booking or authority to publish. */
+  scheduledUpdateFailure?: { queueId: string; publishAt: string };
   /** Intended date retained after a source hold; never an armed queue mirror. */
   sourceHeldPublishAt?: string;
   /**

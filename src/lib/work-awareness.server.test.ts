@@ -41,6 +41,8 @@ vi.mock("@/integrations/supabase/client.server", () => ({
   },
 }));
 import { readWorkAwareness } from "./work-awareness.server";
+import { liveIdentity } from "./scheduled-published-updates";
+import type { ContentAsset } from "./types";
 const owner = "00000000-0000-4000-8000-000000000001";
 const now = new Date("2026-09-10T12:00:00Z");
 const asset = { id: "a", projectId: "p", title: "Saved draft", status: "Approved" };
@@ -53,6 +55,8 @@ const row = () => ({
 });
 const qrow = (status = "review_required", day = "01") => ({
   id: "00000000-0000-4000-8000-000000000002",
+  user_id: owner,
+  project_id: "p",
   asset_id: "a",
   publish_at: `2026-09-${day}T12:00:00Z`,
   status,
@@ -92,7 +96,9 @@ describe("private live awareness", () => {
   it("filters terminal history before the cap and requests an exact relevant count", async () => {
     await readWorkAwareness(owner, { projectId: "p", page: 0 }, now);
     expect(m.statuses).toHaveBeenCalledWith("status", ["pending", "review_required"]);
-    expect(m.select).toHaveBeenCalledWith("id,asset_id,publish_at,status", { count: "exact" });
+    expect(m.select).toHaveBeenCalledWith("id,user_id,project_id,asset_id,publish_at,status", {
+      count: "exact",
+    });
   });
   it.each([1001, 2, null])(
     "rejects incomplete relevant data with exact count %s",
@@ -198,4 +204,110 @@ describe("private live awareness", () => {
       /sync_operational_notifications|queue_operational_email_digest|begin_operational_email_delivery|\.insert\(|\.update\(/,
     );
   });
+});
+
+describe("held updates of a live article", () => {
+  const held = { ...qrow(), publish_at: "2026-09-01T12:00:00.123456Z" };
+  const other = "00000000-0000-4000-8000-000000000003";
+  const hash = "a".repeat(64);
+  const live = {
+    ...asset,
+    livePublishStatus: "published",
+    liveUrl: "https://example.invalid/private-path",
+    scheduledPublishQueueId: held.id,
+    scheduledPublishAt: "2026-09-01T14:00:00.123456+02:00",
+    scheduledPublishStatus: "review_required",
+    scheduledPublishError: "private diagnostic",
+  } as ContentAsset;
+  const intent = { queueId: held.id, versionHash: hash, identity: liveIdentity(live) };
+  const update = { ...live, scheduledPublishedUpdate: intent };
+  const inspect = async (
+    changes: Partial<ContentAsset> = {},
+    rows = [held],
+    others: unknown[] = [],
+  ) => {
+    const saved = row();
+    m.workspace.mockResolvedValue({
+      ...saved,
+      data: { ...saved.data, content: [{ ...update, ...changes }, ...others] },
+    });
+    m.query.mockResolvedValue({ data: rows, count: rows.length, error: null });
+    return (await readWorkAwareness(owner, { projectId: "p", page: 0 }, now)).approvals;
+  };
+  it.each([true, false])("shows the saved approval state only (approved=%s)", async (approved) => {
+    m.approval.mockResolvedValue({ approved, version: { hash } });
+    const result = await inspect();
+    expect(result).toEqual([
+      {
+        id: held.id,
+        assetId: asset.id,
+        title: asset.title,
+        publishAt: held.publish_at,
+        state: approved ? "resume" : "approval",
+        late: true,
+      },
+    ]);
+    expect(JSON.stringify(result)).not.toContain("private");
+    expect(m.approval).toHaveBeenCalledExactlyOnceWith(
+      { ownerId: owner, projectId: "p", assetId: asset.id },
+      { read: expect.any(Function) },
+    );
+  });
+  it("recognizes the legacy intent ID after an unsuccessful edit and revoked approval", async () => {
+    m.approval.mockResolvedValue({ approved: false, version: { hash: "b".repeat(64) } });
+    expect(
+      await inspect({ scheduledPublishQueueId: undefined, livePublishStatus: "failed" }),
+    ).toMatchObject([{ id: held.id, state: "approval" }]);
+  });
+  it("leaves other holds visible when a newer approved edit differs from this booking", async () => {
+    m.approval.mockResolvedValue({ approved: true, version: { hash: "b".repeat(64) } });
+    const next = { ...held, id: other, asset_id: "b" };
+    expect(await inspect({}, [held, next], [{ ...asset, id: "b" }])).toMatchObject([
+      { id: other, assetId: "b" },
+    ]);
+  });
+  it("does not attribute an update to an ambiguous project", async () => {
+    const saved = row();
+    saved.data.projects.push({ ...saved.data.projects[0] });
+    m.workspace.mockResolvedValue({ ...saved, data: { ...saved.data, content: [update] } });
+    m.query.mockResolvedValue({ data: [held], count: 1, error: null });
+    expect((await readWorkAwareness(owner, { projectId: "p", page: 0 }, now)).approvals).toEqual(
+      [],
+    );
+    expect(m.approval).not.toHaveBeenCalled();
+  });
+  it("drops unbound, contradictory or superseded live updates before looking up approval", async () => {
+    const variants: Partial<ContentAsset>[] = [
+      { projectId: "other" },
+      { scheduledPublishStatus: "pending" },
+      { scheduledPublishStatus: "failed" },
+      { scheduledPublishAt: undefined },
+      { scheduledPublishAt: "2026-09-01T12:00:00.123457Z" },
+      { scheduledPublishQueueId: other },
+      { scheduledPublishedUpdate: undefined },
+      { scheduledPublishedUpdate: { ...intent, versionHash: "invalid" } },
+      { scheduledPublishedUpdate: { ...intent, queueId: other } },
+      { scheduledPublishedUpdate: { ...intent, identity: "old destination" } },
+      { scheduledUpdateFailure: { queueId: held.id, publishAt: held.publish_at } },
+    ];
+    for (const changes of variants) expect(await inspect(changes)).toEqual([]);
+    for (const rows of [
+      [{ ...held, project_id: "other" }],
+      [{ ...held, user_id: other }],
+      [{ ...held, asset_id: "b" }],
+      [{ ...held, id: other }],
+      [held, { ...held, id: other }],
+      [held, { ...held, id: other, status: "pending" }],
+    ])
+      expect(await inspect({}, rows)).toEqual([]);
+    expect(await inspect({}, [held], [{ ...update }])).toEqual([]);
+    expect(m.approval).not.toHaveBeenCalled();
+  });
+  it.each(["pending", "failed", "cancelled", "publishing", "published"])(
+    "never presents %s as an update hold",
+    async (status) => {
+      expect(await inspect({}, [{ ...held, status }])).toEqual([]);
+      expect(m.approval).not.toHaveBeenCalled();
+    },
+  );
 });

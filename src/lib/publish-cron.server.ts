@@ -14,6 +14,7 @@
  * A row left in 'publishing' means this process died mid-flight. Those are
  * NEVER republished — see reap_stale_scheduled_publishes in the migration.
  */
+import { claimAtOrAfterSlot } from "./schedule-instant";
 import { isPublishPreflightCapacityError } from "./publish-outcome";
 import {
   publishAssetServerSide,
@@ -30,6 +31,8 @@ interface ScheduledRow {
   project_id: string;
   asset_id: string;
   publish_at: string;
+  status: string;
+  claimed_at: string;
   attempts: number;
   preflight_attempts?: number;
   preflight_started_at?: string | null;
@@ -107,54 +110,61 @@ export async function runScheduledPublishes(
 ): Promise<RunSummary & { heartbeatRecorded: boolean }> {
   const admin = await adminClient();
 
-  // Park anything a dead run left claimed, before taking new work — and tell each
-  // asset about it. The reaper used to go terminal in silence, so the editor kept
-  // promising "Goes live Tuesday 09:00" for a publish that had been abandoned.
-  const { data: reapedData, error: reapError } = await admin.rpc("reap_stale_scheduled_publishes");
-  if (reapError) console.error("[publish-cron] reap failed", reapError.message);
-  const reapedRows = Array.isArray(reapedData)
-    ? (reapedData as Array<{ user_id: string; asset_id: string; last_error: string }>)
-    : [];
-  for (const r of reapedRows) {
-    // One bad row must not abort the batch, and the queue row is already parked.
-    await recordScheduledPublishFailure(r.user_id, r.asset_id, r.last_error, true).catch((err) =>
-      console.error("[publish-cron] could not record reaped failure on asset", {
-        assetId: r.asset_id,
-        message: err instanceof Error ? err.message : "error",
-      }),
-    );
-  }
-  const reaped = reapedRows.length;
+  // Cleanup parks interrupted claims but returns no project, booking ID or
+  // time. Keep existing approvals and replacement bookings intact. Report
+  // every parked row for reconciliation rather than guessing which one fired.
+  const cleanup = await admin.rpc("reap_stale_scheduled_publishes");
+  if (cleanup?.error !== null || !Array.isArray(cleanup.data))
+    throw new Error("scheduled_cleanup_unconfirmed");
+  const reaped = cleanup.data.length;
 
+  const limit = Math.max(1, Math.min(20, Number.isFinite(batchSize) ? Math.floor(batchSize) : 20));
   const { data, error } = await admin.rpc("claim_scheduled_publishes", {
     // Every claimed row starts immediately below. The bounded concurrent batch
     // shares the request window instead of multiplying the source-check deadline
     // by twenty through serial processing. Never claim more than twenty rows.
-    batch_size: Math.max(1, Math.min(20, Number.isFinite(batchSize) ? Math.floor(batchSize) : 20)),
+    batch_size: limit,
     max_attempts: MAX_PUBLISH_ATTEMPTS,
   });
-  if (error) {
-    console.error("[publish-cron] claim failed", error.message);
+  if (error !== null || !Array.isArray(data) || data.length > limit)
     throw new Error("claim_failed");
-  }
 
-  const rows = Array.isArray(data) ? (data as ScheduledRow[]) : [];
+  const rows = data as ScheduledRow[];
+  // The active index permits one booking per article. Inspect the entire
+  // bounded reply first so even a malformed duplicate invalidates both rows.
+  const ids = rows.map((row) => (typeof row?.id === "string" ? row.id.toLowerCase() : undefined));
   const summary: RunSummary = {
     claimed: rows.length,
     published: 0,
     retrying: 0,
     failed: 0,
     reaped,
-    recordingFailed: 0,
+    recordingFailed: reaped,
   };
 
   await Promise.all(
-    rows.map(async (row) => {
+    rows.map(async (row, index) => {
+      if (
+        !row ||
+        row.status !== "publishing" ||
+        !ids[index] ||
+        !row.user_id ||
+        !row.project_id ||
+        !row.asset_id ||
+        !claimAtOrAfterSlot(row.publish_at, row.claimed_at) ||
+        ids.indexOf(ids[index]) !== ids.lastIndexOf(ids[index]) ||
+        rows.some((other, j) => j !== index && other?.asset_id === row.asset_id)
+      ) {
+        summary.recordingFailed += 1;
+        return;
+      }
       try {
         const result = await publishAssetServerSide(row.user_id, row.asset_id, {
           actor: { actorId: row.user_id, initiator: "scheduler" },
           projectId: row.project_id,
           queueId: row.id,
+          publishAt: row.publish_at,
+          claimedAt: row.claimed_at,
         });
         const recorded = await setRow(admin, row.id, {
           status: "published",
@@ -196,6 +206,23 @@ export async function runScheduledPublishes(
           else summary.recordingFailed += 1;
           return;
         }
+        if (
+          permanent &&
+          e &&
+          typeof e === "object" &&
+          (e as { bookingUnconfirmed?: unknown }).bookingUnconfirmed === true
+        ) {
+          // This claim cannot authorize any write to the current article.
+          // Never turn a mismatched booking into a retry or a success.
+          const parked = await setRow(admin, row.id, {
+            status: "failed",
+            last_error: message,
+            retry_after: null,
+          });
+          summary.recordingFailed += 1;
+          if (parked) summary.failed += 1;
+          return;
+        }
         const capacity = !permanent && isPublishPreflightCapacityError(e);
         const preflightAttempts = (row.preflight_attempts ?? 0) + 1;
         const firstPreflight = row.preflight_started_at ?? new Date().toISOString();
@@ -220,6 +247,9 @@ export async function runScheduledPublishes(
         const sourceHold = Boolean(
           e && typeof e === "object" && (e as { sourceHold?: unknown }).sourceHold === true,
         );
+        // Track incomplete records separately from the queue outcome. A row
+        // is counted once even when both the article and queue writes fail.
+        let noteMissing = false;
         await recordScheduledPublishFailure(
           row.user_id,
           row.asset_id,
@@ -228,12 +258,11 @@ export async function runScheduledPublishes(
           sourceHold,
           row.project_id,
           { queueId: row.id, publishAt: row.publish_at },
-        ).catch((err) =>
-          console.error("[publish-cron] could not record failure on asset", {
-            rowId: row.id,
-            message: err instanceof Error ? err.message : "error",
-          }),
-        );
+        ).catch(() => {
+          noteMissing = true;
+          summary.recordingFailed += 1;
+          console.error("[publish-cron] could not record failure on asset", { rowId: row.id });
+        });
 
         if (terminal) {
           const recorded = await setRow(admin, row.id, {
@@ -243,7 +272,7 @@ export async function runScheduledPublishes(
             retry_after: null,
           });
           if (recorded) summary.failed += 1;
-          else summary.recordingFailed += 1;
+          else if (!noteMissing) summary.recordingFailed += 1;
         } else {
           // Retryable means the connector PROVED nothing was created on the site,
           // so another attempt cannot produce a duplicate.
@@ -256,7 +285,7 @@ export async function runScheduledPublishes(
             ...(capacity ? { attempts: Math.max(0, row.attempts - 1) } : {}),
           });
           if (recorded) summary.retrying += 1;
-          else summary.recordingFailed += 1;
+          else if (!noteMissing) summary.recordingFailed += 1;
         }
         console.error("[publish-cron] publish failed", {
           rowId: row.id,

@@ -3,6 +3,8 @@ import { readWorkspaceRow } from "./workspace.server";
 import { readPublicationApproval } from "./publication-approval.server";
 import { readSchedulerControl, readWeeklyPreparation } from "./weekly-preparation.server";
 import { normalizeAutoSchedulerConfig } from "./auto-scheduler";
+import { instantKey } from "./schedule-instant";
+import { hasPriorPublication, isLivePublished, liveIdentity } from "./scheduled-published-updates";
 import { localWeekStart } from "./weekly-preparation";
 import type { ContentAsset, Project } from "./types";
 
@@ -16,6 +18,8 @@ const queueSchema = z
   .array(
     z.object({
       id: z.string().uuid(),
+      user_id: z.string().uuid(),
+      project_id: z.string(),
       asset_id: z.string(),
       publish_at: z.string().datetime({ offset: true }),
       status: z.enum([
@@ -30,6 +34,26 @@ const queueSchema = z
   )
   .max(1000);
 
+// A live page can have an update on hold. Never infer that update from the
+// page alone, a first publication, or an interrupted send in the failed queue.
+function heldUpdate(asset: ContentAsset, q: z.infer<typeof queueSchema>[number]) {
+  const intent = asset.scheduledPublishedUpdate;
+  const slot = instantKey(q.publish_at);
+  return (
+    q.status === "review_required" &&
+    asset.scheduledPublishStatus === q.status &&
+    slot !== null &&
+    instantKey(asset.scheduledPublishAt ?? "") === slot &&
+    (asset.scheduledPublishQueueId === undefined || asset.scheduledPublishQueueId === q.id) &&
+    asset.scheduledUpdateFailure === undefined &&
+    intent?.queueId === q.id &&
+    typeof intent.versionHash === "string" &&
+    /^[a-f0-9]{64}$/.test(intent.versionHash) &&
+    isLivePublished(asset) &&
+    intent.identity === liveIdentity(asset)
+  );
+}
+
 /** Read-only, request-scoped feed. Never persists operational notifications and
  * therefore cannot enter either digest queueing or delivery selection. */
 export async function readWorkAwareness(
@@ -40,9 +64,10 @@ export async function readWorkAwareness(
   z.string().uuid().parse(ownerId);
   const input = awarenessInput.parse(raw);
   const row = await readWorkspaceRow(ownerId);
-  const project = (row?.data.projects as Project[] | undefined)?.find(
+  const projects = (row?.data.projects as Project[] | undefined)?.filter(
     (p) => p.id === input.projectId,
   );
+  const project = projects?.[0];
   if (!row || !project) throw new Error("awareness_unavailable");
   const assets = ((row.data.content ?? []) as ContentAsset[]).filter(
     (a) => a.projectId === project.id,
@@ -50,7 +75,7 @@ export async function readWorkAwareness(
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const result = await supabaseAdmin
     .from("scheduled_publishes")
-    .select("id,asset_id,publish_at,status", { count: "exact" })
+    .select("id,user_id,project_id,asset_id,publish_at,status", { count: "exact" })
     .eq("user_id", ownerId)
     .eq("project_id", project.id)
     .in("status", ["pending", "review_required"])
@@ -65,10 +90,20 @@ export async function readWorkAwareness(
     result.data.length !== result.count
   )
     throw new Error("awareness_unavailable");
-  const queue = queueSchema.parse(result.data);
+  const queue = queueSchema
+    .parse(result.data)
+    .filter((q) => q.user_id === ownerId && q.project_id === project.id);
   const candidates = queue.filter((q) => {
-    const asset = assets.find((a) => a.id === q.asset_id);
-    if (!asset || asset.livePublishStatus === "published") return false;
+    const matches = assets.filter((a) => a.id === q.asset_id);
+    if (matches.length !== 1) return false;
+    const asset = matches[0];
+    if (hasPriorPublication(asset)) {
+      return (
+        projects?.length === 1 &&
+        heldUpdate(asset, q) &&
+        !queue.some((other) => other !== q && (other.asset_id === q.asset_id || other.id === q.id))
+      );
+    }
     return (
       q.status === "review_required" ||
       (q.status === "pending" && Date.parse(q.publish_at) <= now.getTime() + 86400000)
@@ -101,6 +136,14 @@ export async function readWorkAwareness(
           { read: async () => row },
         );
         if (q.status === "pending" && approval.approved) return null;
+        // The UI's "resume" label only says the approved version is still
+        // held. Never attribute a newer approval to the originally booked edit.
+        if (
+          hasPriorPublication(asset) &&
+          approval.approved &&
+          approval.version?.hash !== asset.scheduledPublishedUpdate?.versionHash
+        )
+          return null;
         return {
           id: q.id,
           assetId: asset.id,
