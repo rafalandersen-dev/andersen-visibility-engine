@@ -32,8 +32,11 @@ END; $$;
 
 CREATE SCHEMA review_trial;
 REVOKE ALL ON SCHEMA review_trial FROM PUBLIC,anon,authenticated,service_role;
+-- A second grant write in one transaction can recheck the parent FK. Defer
+-- this one reference to commit so a direct grant writer does not take a key
+-- share on the workspace ahead of the normal workspace-first lock sequence.
 CREATE TABLE review_trial.generation (
- user_id uuid REFERENCES public.workspace_meta(user_id) ON DELETE CASCADE,
+ user_id uuid REFERENCES public.workspace_meta(user_id) ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED,
  project_id text, asset_id text, epoch uuid NOT NULL UNIQUE,
  PRIMARY KEY(user_id,project_id,asset_id)
 );

@@ -272,6 +272,24 @@ def row_races(db):
                 verify(db)
 
 
+
+    # A two-write update can also hold FK locks on content and project.
+    # Hold just the grant with NO KEY UPDATE to exercise the exact row guard.
+    for admission in (False, True):
+        for rollback in (False, True):
+            old = seed(db)
+            queue = claim(db, db.sql(booking(db))) if admission else None
+            request = admit(db, queue, uuid.uuid4()) if admission else booking(db)
+            writer = f"SELECT approved FROM publication_approvals WHERE {where} FOR NO KEY UPDATE;"
+            print("Only the grant is locked before", "admission" if admission else "capture",
+                  "rollback" if rollback else "commit")
+            check(db.pair(writer, request, "55P03", rollback=rollback, immediate=True)[0] == "t",
+                  "missing grant row")
+            verify(db, queue)
+            verify_grant(db, old, False)
+            prove(db, queue if admission else claim(db, db.sql(booking(db))), True)
+
+
     # Reverse the order: while capture/admission has succeeded but not
     # committed, a direct writer must not be able to change the decision.
     for admission in (False, True):

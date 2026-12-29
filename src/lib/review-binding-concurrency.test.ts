@@ -10,7 +10,7 @@ const hosted =
   process.getuid?.() !== 0;
 
 it.runIf(hosted)(
-  "pins a Review decision across 18 competing booking, approval and admission transactions",
+  "pins a Review decision across 22 competing booking, approval and admission transactions",
   () => {
     const results = execFileSync(
       "/usr/bin/python3",
@@ -24,7 +24,7 @@ it.runIf(hosted)(
     console.info(results.trim());
     expect(results.match(/lock verified commit/g)).toHaveLength(6);
     expect(results.match(/lock verified rollback/g)).toHaveLength(6);
-    expect(results.match(/Verified immediate result/g)).toHaveLength(6);
+    expect(results.match(/Verified immediate result/g)).toHaveLength(10);
     expect(results).toContain(
       "Verified owned disposable data directory, private Unix socket, no TCP listener.",
     );
