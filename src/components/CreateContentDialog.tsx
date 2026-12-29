@@ -1,6 +1,6 @@
 import { useNavigate } from "@tanstack/react-router";
 import { assetTypeForContentType } from "@/lib/asset-type-for-content";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -19,10 +19,13 @@ import {
 } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { FilePlus2, Loader2, Sparkles } from "lucide-react";
-import { getState } from "@/lib/store";
+import { useAuth } from "@/lib/auth";
+import { useCreation } from "@/lib/use-creation";
+import { creationCopy } from "@/i18n/create-action";
+import { getState, getWorkspaceSaveContext, useStore } from "@/lib/store";
 import { generateContentForOpportunity, createBlankDraftForOpportunity } from "@/lib/mock-ai";
-import type { AssetType, ContentType } from "@/lib/types";
-import { useT } from "@/i18n";
+import type { AssetType, ContentType, Opportunity } from "@/lib/types";
+import { useT, useAppLanguage } from "@/i18n";
 
 const ASSET_TYPE_OPTIONS: readonly AssetType[] = [
   "brief",
@@ -49,101 +52,152 @@ export function defaultAssetTypeFor(
   return assetTypeForContentType(contentType, lastChoice);
 }
 
-let lastChosenType: AssetType | null = null;
+let lastChosenType: { scope: string; type: AssetType } | null = null;
 
-export function CreateContentDialog({
-  opportunityId,
-  open,
+type Props = { opportunityId: string | null; open: boolean; onOpenChange: (open: boolean) => void };
+function selected(s: ReturnType<typeof getState>, owner: string, opportunityId: string | null) {
+  if (
+    !opportunityId ||
+    !s.hydrated ||
+    s.userId !== owner ||
+    !s.activeProjectId ||
+    s.projects.filter((p) => p.id === s.activeProjectId).length !== 1
+  )
+    return;
+  const rows = s.opportunities.filter((o) => o.id === opportunityId);
+  if (rows.length === 1 && rows[0].projectId === s.activeProjectId) return rows[0];
+}
+export function CreateContentDialog({ opportunityId, open, onOpenChange }: Props) {
+  const { user, session, loading, isCurrentSession } = useAuth();
+  const owner = user?.id;
+  const expires = session?.expires_at ?? 0;
+  const { epoch } = getWorkspaceSaveContext();
+  const opp = useStore((s) => (open && owner ? selected(s, owner, opportunityId) : undefined));
+  if (
+    !open ||
+    !opp ||
+    !owner ||
+    user?.is_anonymous ||
+    loading ||
+    session?.user.id !== owner ||
+    session.user.is_anonymous ||
+    !Number.isSafeInteger(expires)
+  )
+    return null;
+  const current = () => {
+    const context = getWorkspaceSaveContext();
+    if (
+      !context.hydrated ||
+      context.userId !== owner ||
+      context.epoch !== epoch ||
+      !isCurrentSession() ||
+      expires * 1000 <= Date.now()
+    )
+      return false;
+    const now = selected(getState(), owner, opportunityId);
+    return (
+      now?.projectId === opp.projectId &&
+      now.language === opp.language &&
+      now.contentType === opp.contentType &&
+      now.title === opp.title
+    );
+  };
+  if (!current()) return null;
+  const scope = JSON.stringify([owner, epoch, opp.projectId]);
+  return (
+    <Creation
+      key={JSON.stringify([scope, expires, opp.id, opp.language, opp.contentType, opp.title])}
+      {...{ scope, opp, current, onOpenChange }}
+    />
+  );
+}
+
+function Creation({
+  scope,
+  opp,
+  current,
   onOpenChange,
 }: {
-  opportunityId: string | null;
-  open: boolean;
-  onOpenChange: (open: boolean) => void;
+  scope: string;
+  opp: Opportunity;
+  current: () => boolean;
+  onOpenChange: Props["onOpenChange"];
 }) {
-  const t = useT();
+  const t = useT(),
+    copy = creationCopy[useAppLanguage()];
   const navigate = useNavigate();
-  // Look up via getState() (not useStore): the selector depends on the
-  // opportunityId prop, and this app's useStore only re-runs selectors when the
-  // store state itself changes — it would return a stale value here. The opp is
-  // static while the dialog is open, so a non-reactive read is correct.
-  const opp = opportunityId
-    ? getState().opportunities.find((o) => o.id === opportunityId)
-    : undefined;
-  const [assetType, setAssetType] = useState<AssetType>("article");
-  const [busy, setBusy] = useState<null | "generate" | "blank">(null);
-  // P1-5: failures stay VISIBLE — inline error + Retry, dialog stays open.
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (open) {
-      setAssetType(defaultAssetTypeFor(opp?.contentType, lastChosenType));
-      setError(null);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- re-derive per open
-  }, [open, opportunityId]);
-
-  const chooseType = (v: AssetType) => {
-    lastChosenType = v;
-    setAssetType(v);
-  };
-
-  async function generate() {
-    if (!opp) return;
-    setBusy("generate");
-    setError(null);
-    try {
-      const asset = await generateContentForOpportunity(opp.id, assetType);
+  const [assetType, setAssetType] = useState<AssetType>(() =>
+    defaultAssetTypeFor(
+      opp.contentType,
+      lastChosenType?.scope === scope ? lastChosenType.type : null,
+    ),
+  );
+  const { status, activate, checkRecent, retryOpen, clear, locked } = useCreation({
+    current,
+    create: async (kind) => {
+      const draft = await (
+        kind === "generate" ? generateContentForOpportunity : createBlankDraftForOpportunity
+      )(opp.id, assetType);
+      if (
+        !draft ||
+        draft.projectId !== opp.projectId ||
+        draft.opportunityId !== opp.id ||
+        draft.assetType !== assetType
+      )
+        throw new Error("unconfirmed_draft");
+      return draft;
+    },
+    open: async (id) => {
+      await navigate({ to: "/app/editor", search: { id } as never });
+    },
+    recent: async () => {
+      await navigate({ to: "/app/generations", search: { project: opp.projectId } });
+    },
+    done: (kind) => {
       onOpenChange(false);
-      // Toast AFTER navigation so the route-change toast sweep (P2-9) cannot
-      // dismiss it unseen.
-      await navigate({ to: "/app/editor", search: { id: asset.id } as never });
-      toast.success(t("editorScreen.create.created"));
-    } catch (e) {
-      // P1-5: the dialog used to reset silently. Keep it open, show the
-      // mapped gateway message, offer Retry.
-      setError(e instanceof Error ? e.message : t("editorScreen.create.failed"));
-    } finally {
-      setBusy(null);
-    }
-  }
-
-  async function startBlank() {
-    if (!opp) return;
-    setBusy("blank");
-    setError(null);
-    try {
-      const asset = await createBlankDraftForOpportunity(opp.id, assetType);
-      onOpenChange(false);
-      await navigate({ to: "/app/editor", search: { id: asset.id } as never });
-      toast.success(t("editorScreen.create.blankCreated"));
-    } catch (e) {
-      setError(e instanceof Error ? e.message : t("editorScreen.create.blankFailed"));
-    } finally {
-      setBusy(null);
-    }
+      if (kind !== "recent")
+        toast.success(
+          t(kind === "blank" ? "editorScreen.create.blankCreated" : "editorScreen.create.created"),
+        );
+    },
+  });
+  const busy =
+    status.phase === "creating" || status.phase === "opening" || status.phase === "checking"
+      ? status.kind
+      : null;
+  const retain = status.phase === "open_failed";
+  const error = retain
+    ? copy.created
+    : status.phase === "failed"
+      ? copy.blank
+      : status.phase === "uncertain"
+        ? copy.uncertain
+        : null;
+  function chooseType(type: AssetType) {
+    if (!current() || !ASSET_TYPE_OPTIONS.includes(type) || !clear()) return;
+    lastChosenType = { scope, type };
+    setAssetType(type);
   }
 
   return (
-    <Dialog open={open} onOpenChange={(o) => (!busy ? onOpenChange(o) : null)}>
+    <Dialog
+      open
+      onOpenChange={(o) => {
+        if (!locked.current && !busy) onOpenChange(o);
+      }}
+    >
       <DialogContent>
         <DialogHeader>
           <DialogTitle className="font-display">{t("editorScreen.create.title")}</DialogTitle>
           <DialogDescription>
-            {opp ? (
-              <>
-                <span className="text-foreground/85">{opp.title}</span>
-                <br />
-                <span className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
-                  {opp.status}
-                  {opp.source
-                    ? ` · ${t("editorScreen.create.source", { source: opp.source })}`
-                    : ""}{" "}
-                  · {opp.language}
-                </span>
-              </>
-            ) : (
-              t("editorScreen.create.selectOpportunity")
-            )}
+            <span className="text-foreground/85 break-words">{opp.title}</span>
+            <br />
+            <span className="text-xs uppercase tracking-[0.14em] text-muted-foreground">
+              {opp.status}
+              {opp.source
+                ? ` · ${t("editorScreen.create.source", { source: opp.source })}`
+                : ""} · {opp.language}
+            </span>
           </DialogDescription>
         </DialogHeader>
 
@@ -154,7 +208,7 @@ export function CreateContentDialog({
           <Select
             value={assetType}
             onValueChange={(v) => chooseType(v as AssetType)}
-            disabled={!!busy}
+            disabled={!!busy || retain}
           >
             <SelectTrigger>
               <SelectValue />
@@ -179,37 +233,49 @@ export function CreateContentDialog({
             role="alert"
             className="rounded-md border border-red-500/40 bg-red-500/5 px-3 py-2 text-xs text-foreground/85"
           >
-            <span className="font-medium">{t("editorScreen.create.errorLabel")}</span> {error}
+            {error}
+            {status.phase === "uncertain" && (
+              <Button
+                className="mt-2 block h-auto w-full whitespace-normal"
+                variant="outline"
+                onClick={() => void checkRecent()}
+              >
+                {copy.recent}
+              </Button>
+            )}
           </div>
         ) : null}
 
-        <DialogFooter className="flex-wrap gap-2">
+        <DialogFooter className="flex-wrap gap-2 [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal">
           <Button variant="ghost" onClick={() => onOpenChange(false)} disabled={!!busy}>
             {t("common.cancel")}
           </Button>
-          {/* P1-8: content work survives an empty AI balance. */}
-          <Button variant="outline" onClick={startBlank} disabled={!!busy || !opp}>
-            {busy === "blank" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <FilePlus2 className="h-4 w-4" />
-            )}
-            {t("editorScreen.create.startBlank")}
-          </Button>
-          <Button onClick={generate} disabled={!!busy || !opp}>
-            {busy === "generate" ? (
-              <Loader2 className="h-4 w-4 animate-spin" />
-            ) : (
-              <Sparkles className="h-4 w-4" />
-            )}
-            {busy === "generate"
-              ? t("editorScreen.create.generating")
-              : error
-                ? t("editorScreen.create.retry", { type: t(`editorScreen.assetType.${assetType}`) })
-                : t("editorScreen.create.generate", {
-                    type: t(`editorScreen.assetType.${assetType}`),
-                  })}
-          </Button>
+          {retain ? (
+            <Button onClick={() => void retryOpen()}>{copy.open}</Button>
+          ) : (
+            <>
+              <Button variant="outline" onClick={() => void activate("blank")} disabled={!!busy}>
+                {busy === "blank" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <FilePlus2 className="h-4 w-4" />
+                )}
+                {t("editorScreen.create.startBlank")}
+              </Button>
+              <Button onClick={() => void activate("generate")} disabled={!!busy}>
+                {busy === "generate" ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Sparkles className="h-4 w-4" />
+                )}
+                {busy === "generate"
+                  ? t("editorScreen.create.generating")
+                  : t("editorScreen.create.generate", {
+                      type: t(`editorScreen.assetType.${assetType}`),
+                    })}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
