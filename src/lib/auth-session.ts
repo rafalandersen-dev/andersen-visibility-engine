@@ -47,7 +47,7 @@ export function getStartupAuth<T>(client: { readonly auth: T }): T | null {
 export function observeAuthSession(
   source: Source,
   readOwner: (userId: string) => Promise<boolean>,
-  update: (snapshot: AuthSessionSnapshot) => void,
+  update: (snapshot: AuthSessionSnapshot, isCurrentSession: () => boolean) => void,
 ) {
   let active = true,
     sessionRevision = 0,
@@ -57,7 +57,10 @@ export function observeAuthSession(
   const publish = (next: AuthSessionSnapshot) => {
     if (!active) return;
     snapshot = next;
-    update(next);
+    // Invalidate pending downloads synchronously on the auth event, even before
+    // React commits a replacement account. Role refreshes keep the same session.
+    const expected = sessionRevision;
+    update(next, () => active && expected === sessionRevision && !!snapshot.session);
   };
   const refreshRole = async () => {
     if (!active) return;

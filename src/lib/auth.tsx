@@ -39,6 +39,7 @@ type AuthState = {
    * onboarding before their role comes back).
    */
   roleLoaded: boolean;
+  isCurrentSession: () => boolean;
   signOut: () => Promise<void>;
   refreshRole: () => Promise<void>;
 };
@@ -46,15 +47,20 @@ type AuthState = {
 const AuthContext = createContext<AuthState | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [snapshot, setSnapshot] = useState<AuthSessionSnapshot & { storageBlocked?: true }>(
-    INITIAL_AUTH_SESSION,
-  );
+  const [snapshot, setSnapshot] = useState<
+    AuthSessionSnapshot & { storageBlocked?: true; isCurrentSession: () => boolean }
+  >({ ...INITIAL_AUTH_SESSION, isCurrentSession: () => false });
   const observer = useRef<ReturnType<typeof observeAuthSession> | null>(null);
 
   useEffect(() => {
     const auth = getStartupAuth(supabase);
     if (auth === null) {
-      setSnapshot({ ...INITIAL_AUTH_SESSION, loading: false, storageBlocked: true });
+      setSnapshot({
+        ...INITIAL_AUTH_SESSION,
+        loading: false,
+        storageBlocked: true,
+        isCurrentSession: () => false,
+      });
       return;
     }
     const current = observeAuthSession(
@@ -69,7 +75,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (error) throw error;
         return !!data;
       },
-      setSnapshot,
+      (next, isCurrentSession) => setSnapshot({ ...next, isCurrentSession }),
     );
     observer.current = current;
     return () => {

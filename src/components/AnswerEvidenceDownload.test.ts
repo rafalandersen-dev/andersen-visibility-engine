@@ -42,6 +42,7 @@ vi.mock("@/lib/auth", () => ({
     user: { id: ownerId, email: privateEmail },
     session: { user: { id: ownerId, email: privateEmail }, expires_at: expiry },
     loading: false,
+    isCurrentSession: () => true,
   }),
 }));
 vi.mock("@/components/ui/button", () => ({

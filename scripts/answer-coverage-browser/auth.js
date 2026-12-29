@@ -2,7 +2,12 @@
 import { fixture } from "./fixture.js";
 export function useAuth() {
   const user = { id: fixture.actorId };
-  return { user, session: { user, expires_at: 4102444800 }, loading: false };
+  return {
+    isCurrentSession: () => user.id === fixture.actorId,
+    user,
+    session: { user, expires_at: 4102444800 },
+    loading: false,
+  };
 }
 export function AuthProvider({ children }) {
   return children;

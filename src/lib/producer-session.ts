@@ -79,6 +79,14 @@ const pending = new Map<string, Entry>();
  * releases it, so a later attempt's Stay can never cancel an earlier issued request's barrier. */
 const closingLeases = new Map<number, { userId: string; epoch: number; issued: boolean }>();
 let leaseSeq = 0;
+
+/** Capture on an explicit click. Even a short, cancelled sign-out retires that
+ * request. A later click can start a new one as soon as the lease is released. */
+export function downloadSessionGuard(isCurrentSession: () => boolean): () => boolean {
+  const started = leaseSeq;
+  const admitted = isCurrentSession() && !isSessionClosing();
+  return () => admitted && started === leaseSeq && isCurrentSession() && !isSessionClosing();
+}
 let version = 0;
 const listeners = new Set<() => void>();
 const bump = () => {

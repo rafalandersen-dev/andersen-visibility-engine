@@ -4,6 +4,7 @@ import { z } from "zod";
 import { useAppLanguage } from "@/i18n";
 import { evidenceTrace } from "@/i18n/evidence-trace";
 import { useAuth } from "@/lib/auth";
+import { downloadSessionGuard } from "@/lib/producer-session";
 import { getState, getActiveProjectRevision, getWorkspaceSaveContext, useStore } from "@/lib/store";
 import { createFreshExport } from "@/lib/fresh-export";
 import { readAnswerEvidenceFn } from "@/lib/answer-evidence.functions";
@@ -30,7 +31,12 @@ type Props = {
   className: string;
   onBusyChange?: (busy: boolean) => void;
 };
-type Active = Props & { epoch: number; revision: number; expires: number; snapshot: Snapshot };
+type Authenticated = Props & {
+  expires: number;
+  snapshot: Snapshot;
+  isCurrentSession: () => boolean;
+};
+type Active = Authenticated & { epoch: number; revision: number };
 const layout = typeof window === "undefined" ? useEffect : useLayoutEffect;
 
 function unavailable({ className, label }: Props) {
@@ -42,7 +48,7 @@ function unavailable({ className, label }: Props) {
 }
 
 export function AnswerEvidenceDownload(props: Props) {
-  const { user, session, loading } = useAuth();
+  const { user, session, loading, isCurrentSession } = useAuth();
   const expires = session?.expires_at;
   if (
     loading ||
@@ -57,10 +63,17 @@ export function AnswerEvidenceDownload(props: Props) {
     !evidenceProjectId.safeParse(props.projectId).success
   )
     return unavailable(props);
-  return <Scoped {...props} snapshot={props.snapshot} expires={expires} />;
+  return (
+    <Scoped
+      {...props}
+      snapshot={props.snapshot}
+      expires={expires}
+      isCurrentSession={isCurrentSession}
+    />
+  );
 }
 
-function Scoped(props: Props & { expires: number; snapshot: Snapshot }) {
+function Scoped(props: Authenticated) {
   const epoch = useStore(() => getWorkspaceSaveContext().epoch);
   const revision = useStore(() => getActiveProjectRevision());
   const ready = useStore(
@@ -160,6 +173,7 @@ function Bound(props: Active) {
   }, [controller, snapshot, disabled, onBusyChange]);
   async function begin() {
     if (disabled || running.current) return;
+    const sessionActive = downloadSessionGuard(props.isCurrentSession);
     const id = ++serial.current;
     const key = ["answer-evidence", ownerId, projectId];
     const start = client.getQueryState(key);
@@ -167,6 +181,7 @@ function Bound(props: Active) {
       const q = client.getQueryState(key);
       return (
         id === serial.current &&
+        sessionActive() &&
         valid(props) &&
         !!start &&
         !!q &&

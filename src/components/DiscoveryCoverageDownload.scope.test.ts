@@ -1,3 +1,4 @@
+import { acquireClosingLease } from "@/lib/producer-session";
 import { afterEach, beforeEach, it, vi, expect } from "vitest";
 import { createElement, act, type ButtonHTMLAttributes } from "react";
 import type { Root } from "react-dom/client";
@@ -14,6 +15,7 @@ import {
   resetStore,
 } from "@/lib/store";
 const h = vi.hoisted(() => ({
+  current: true,
   backend: null as unknown as ReturnType<
     typeof import("@/lib/workspace-entities.testkit").makeEntityBackend
   >,
@@ -36,6 +38,7 @@ vi.mock("@/lib/auth", () => ({
     user: { id: ownerId },
     session: { user: { id: ownerId }, expires_at: expiry },
     loading: false,
+    isCurrentSession: () => h.current,
   }),
 }));
 vi.mock("@/components/ui/button", () => ({
@@ -135,6 +138,7 @@ function offlineDom() {
 }
 beforeEach(async () => {
   vi.clearAllMocks();
+  h.current = true;
   h.click = undefined;
   blobs = [];
   offlineDom();
@@ -297,4 +301,22 @@ it("discards a response after the page is hidden", async () => {
   await finish();
   expect(h.download).not.toHaveBeenCalled();
   expect(blobs).toHaveLength(0);
+});
+it("retires the count read as soon as the auth observer reports a change", async () => {
+  h.current = false;
+  await finish();
+  expect(h.download).not.toHaveBeenCalled();
+  expect(blobs).toHaveLength(0);
+});
+it.each([true, false])("retires counts across sign-out, cancelled = %s", async (cancelled) => {
+  const close = acquireClosingLease();
+  try {
+    if (cancelled) close.release();
+    else close.markIssued();
+    await finish();
+    expect(h.download).not.toHaveBeenCalled();
+    expect(blobs).toHaveLength(0);
+  } finally {
+    close.release();
+  }
 });
