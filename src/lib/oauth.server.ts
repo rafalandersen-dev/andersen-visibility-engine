@@ -1,3 +1,4 @@
+import { instantKey } from "./schedule-instant";
 /**
  * Claude.ai Custom Connector (OAuth) — Phase 1 foundation.
  *
@@ -449,11 +450,12 @@ type Row = Record<string, unknown>;
 // Awaiting the chain directly yields the multi-row result (supabase builder
 // is thenable); maybeSingle() yields a single row.
 type SelectChain = {
+  gt: (k: string, v: string) => SelectChain;
   eq: (k: string, v: string) => SelectChain;
   is: (k: string, v: null) => SelectChain;
   in: (k: string, v: string[]) => SelectChain;
   maybeSingle: () => Promise<{ data: Row | null; error: unknown }>;
-} & PromiseLike<{ data: Row[] | null; error: unknown }>;
+} & PromiseLike<{ data: Row[] | null; error: unknown; count: number | null }>;
 type UpdateChain = {
   eq: (k: string, v: string) => UpdateChain;
   is: (k: string, v: null) => UpdateChain;
@@ -461,7 +463,7 @@ type UpdateChain = {
   select: (columns: string) => PromiseLike<{ data: Row[] | null; error: unknown }>;
 } & Promise<{ error: unknown }>;
 type Table = {
-  select: (c: string) => SelectChain;
+  select: (c: string, options?: { count: "exact"; head?: boolean }) => SelectChain;
   insert: (r: unknown) => Promise<{ error: { message: string } | null }>;
   update: (r: unknown) => UpdateChain;
 };
@@ -1507,6 +1509,8 @@ export interface TokenGrantRow {
   client_id: string;
   scope: string | null;
   created_at: string | null;
+  rotated_at: string | null;
+  refresh_expires_at: string | null;
   access_expires_at: string | null;
   last_used_at: string | null;
   revoked_at: string | null;
@@ -1527,15 +1531,53 @@ export interface ConnectedAppView {
   scopes: { scope: string; label: string }[];
   grantedAt: string | null;
   status: "active" | "expired" | "revoked";
+  renewableTokenCount: number;
+  latestRefreshExpiresAt: string | null;
   activeTokenCount: number;
   latestTokenCreatedAt: string | null;
   latestTokenExpiresAt: string | null;
   latestTokenLastUsedAt: string | null;
 }
 
+// Count active and renewable records separately. A rotated refresh token cannot
+// renew, but its original access token can still be within its lifetime.
+// The caller supplies one client's records, newest first.
+function summarizeClientGrants(tokens: readonly TokenGrantRow[], nowMs: number) {
+  let activeTokenCount = 0,
+    renewableTokenCount = 0;
+  let latestTokenExpiresAt: string | null = null,
+    latestRefreshExpiresAt: string | null = null;
+  const scopes = new Set<string>();
+  for (const row of tokens) {
+    if (row.revoked_at !== null) continue;
+    const access = row.access_expires_at;
+    const refresh = row.refresh_expires_at;
+    const live = access !== null && Date.parse(access) > nowMs;
+    const renewable = row.rotated_at === null && refresh !== null && Date.parse(refresh) > nowMs;
+    if (live) {
+      activeTokenCount++;
+      if (!latestTokenExpiresAt || Date.parse(access) > Date.parse(latestTokenExpiresAt))
+        latestTokenExpiresAt = access;
+    }
+    if (renewable) {
+      renewableTokenCount++;
+      if (!latestRefreshExpiresAt || Date.parse(refresh) > Date.parse(latestRefreshExpiresAt))
+        latestRefreshExpiresAt = refresh;
+    }
+    if (live || renewable) for (const name of parseScopes(row.scope)) scopes.add(name);
+  }
+  return {
+    scopeSource: [...scopes].join(" "),
+    activeTokenCount,
+    renewableTokenCount,
+    latestTokenExpiresAt,
+    latestRefreshExpiresAt,
+  };
+}
+
 /**
  * Aggregate a user's token + consent rows into one card per client. Pure.
- * status: "active" (≥1 live token) · "expired" (consent stands, no live token)
+ * status: "active" (live or renewable) · "expired" (consent stands, no live token)
  * · "revoked" (no live token, no active consent). Sorted active-first, then by
  * newest token.
  */
@@ -1545,8 +1587,34 @@ export function buildConnectedApps(
   clientNames: Record<string, string | null>,
   nowMs: number,
 ): ConnectedAppView[] {
+  // The issuer compares dates at millisecond precision. Reject ambiguous
+  // timestamps instead of converting an unreliable list into a disconnect.
+  function valid(value: string | null) {
+    return value === null || (typeof value === "string" && instantKey(value) !== null);
+  }
+  if (
+    !Number.isFinite(nowMs) ||
+    tokens.some(
+      (row) =>
+        ![
+          row.created_at,
+          row.access_expires_at,
+          row.refresh_expires_at,
+          row.last_used_at,
+          row.rotated_at,
+          row.revoked_at,
+        ].every(valid) ||
+        (row.scope !== null && typeof row.scope !== "string"),
+    ) ||
+    consents.some(
+      (row) =>
+        ![row.granted_at, row.revoked_at].every(valid) ||
+        (row.scope !== null && typeof row.scope !== "string"),
+    )
+  )
+    throw new Error("grant_list_unavailable");
   const byNewest = (a: string | null, b: string | null) =>
-    String(b ?? "").localeCompare(String(a ?? ""));
+    (b ? Date.parse(b) : -Infinity) - (a ? Date.parse(a) : -Infinity);
   const ids = [
     ...new Set(
       [...tokens.map((t) => t.client_id), ...consents.map((c) => c.client_id)].filter(Boolean),
@@ -1558,15 +1626,15 @@ export function buildConnectedApps(
       .filter((t) => t.client_id === clientId)
       .sort((a, b) => byNewest(a.created_at, b.created_at));
     const latest = ts[0];
-    const live = ts.filter(
-      (t) => !t.revoked_at && t.access_expires_at && Date.parse(t.access_expires_at) > nowMs,
-    );
+    const summary = summarizeClientGrants(ts, nowMs);
+    const available = summary.activeTokenCount > 0 || summary.renewableTokenCount > 0;
     const cs = consents
       .filter((c) => c.client_id === clientId)
       .sort((a, b) => byNewest(a.granted_at, b.granted_at));
     const activeConsent = cs.find((c) => !c.revoked_at);
-    const scopeSource =
-      live[0]?.scope ?? activeConsent?.scope ?? latest?.scope ?? cs[0]?.scope ?? "";
+    const scopeSource = available
+      ? summary.scopeSource
+      : (activeConsent?.scope ?? latest?.scope ?? cs[0]?.scope ?? "");
     return {
       clientId,
       clientName: clientNames[clientId] ?? null,
@@ -1576,17 +1644,19 @@ export function buildConnectedApps(
         : ts.length
           ? ts[ts.length - 1].created_at
           : null,
-      status: live.length > 0 ? "active" : activeConsent ? "expired" : "revoked",
-      activeTokenCount: live.length,
+      status: available ? "active" : activeConsent ? "expired" : "revoked",
+      activeTokenCount: summary.activeTokenCount,
+      renewableTokenCount: summary.renewableTokenCount,
+      latestRefreshExpiresAt: summary.latestRefreshExpiresAt,
       latestTokenCreatedAt: latest?.created_at ?? null,
-      latestTokenExpiresAt: latest?.access_expires_at ?? null,
+      latestTokenExpiresAt: summary.latestTokenExpiresAt,
       latestTokenLastUsedAt: latest?.last_used_at ?? null,
     };
   });
 
   return apps.sort(
     (a, b) =>
-      (b.activeTokenCount > 0 ? 1 : 0) - (a.activeTokenCount > 0 ? 1 : 0) ||
+      Number(b.status === "active") - Number(a.status === "active") ||
       byNewest(a.latestTokenCreatedAt, b.latestTokenCreatedAt),
   );
 }
@@ -1597,32 +1667,52 @@ export function buildConnectedApps(
  */
 export async function listGrantsForUser(userId: string): Promise<ConnectedAppView[]> {
   if (!userId) return [];
-  const db = await admin();
-  const { data: tokens } = await db
-    .from("oauth_tokens")
-    .select("client_id,scope,created_at,access_expires_at,last_used_at,revoked_at")
-    .eq("user_id", userId);
-  const { data: consents } = await db
-    .from("oauth_consents")
-    .select("client_id,scope,granted_at,revoked_at")
-    .eq("user_id", userId);
+  try {
+    const db = await admin();
+    const tokens = await db
+      .from("oauth_tokens")
+      .select(
+        "client_id,scope,created_at,access_expires_at,refresh_expires_at,rotated_at,last_used_at,revoked_at",
+        { count: "exact" },
+      )
+      .eq("user_id", userId);
+    const consents = await db
+      .from("oauth_consents")
+      .select("client_id,scope,granted_at,revoked_at", { count: "exact" })
+      .eq("user_id", userId);
 
-  const t = (tokens ?? []) as unknown as TokenGrantRow[];
-  const c = (consents ?? []) as unknown as ConsentRow[];
-  const ids = [
-    ...new Set([...t.map((r) => r.client_id), ...c.map((r) => r.client_id)].filter(Boolean)),
-  ];
-
-  const names: Record<string, string | null> = {};
-  if (ids.length) {
-    const { data: clients } = await db
-      .from("oauth_clients")
-      .select("client_id,client_name")
-      .in("client_id", ids);
-    for (const row of clients ?? [])
-      names[String(row.client_id ?? "")] = (row.client_name as string | null) ?? null;
+    if (
+      tokens.error ||
+      consents.error ||
+      !Array.isArray(tokens.data) ||
+      !Array.isArray(consents.data) ||
+      tokens.count !== tokens.data.length ||
+      consents.count !== consents.data.length
+    )
+      throw new Error();
+    const t = tokens.data as unknown as TokenGrantRow[];
+    const c = consents.data as unknown as ConsentRow[];
+    const ids = [...new Set([...t, ...c].map((r) => r.client_id))];
+    if (ids.some((id) => !id || typeof id !== "string")) throw new Error();
+    const names: Record<string, string | null> = Object.create(null);
+    if (ids.length) {
+      try {
+        const { data: clients, error } = await db
+          .from("oauth_clients")
+          .select("client_id,client_name")
+          .in("client_id", ids);
+        if (!error)
+          for (const row of clients ?? [])
+            if (typeof row.client_id === "string" && typeof row.client_name === "string")
+              names[row.client_id] = row.client_name;
+      } catch {
+        // A missing display name must not take away the disconnect action.
+      }
+    }
+    return buildConnectedApps(t, c, names, Date.now());
+  } catch {
+    throw new Error("grant_list_unavailable");
   }
-  return buildConnectedApps(t, c, names, Date.now());
 }
 
 /**
@@ -1651,21 +1741,41 @@ export async function revokeGrantsForUserClient(
   } catch {
     // Still revoke existing tokens when the code store is unavailable.
   }
-  const { error: tokenErr } = await db
-    .from("oauth_tokens")
-    .update({ revoked_at: nowIso })
-    .eq("user_id", userId)
-    .eq("client_id", clientId)
-    .is("revoked_at", null);
-  if (tokenErr) throw new Error("revoke_tokens_failed");
+  async function revoke(table: string, failure: string) {
+    try {
+      const { error } = await db
+        .from(table)
+        .update({ revoked_at: nowIso })
+        .eq("user_id", userId)
+        .eq("client_id", clientId)
+        .is("revoked_at", null);
+      if (error) throw new Error();
+    } catch {
+      throw new Error(failure);
+    }
+  }
+  await revoke("oauth_tokens", "revoke_tokens_failed");
   if (!codesCleared) throw new Error("revoke_codes_failed");
-  const { error: consentErr } = await db
-    .from("oauth_consents")
-    .update({ revoked_at: nowIso })
-    .eq("user_id", userId)
-    .eq("client_id", clientId)
-    .is("revoked_at", null);
-  if (consentErr) throw new Error("revoke_consents_failed");
+  await revoke("oauth_consents", "revoke_consents_failed");
+  // Three owner/client-scoped count reads verify the result at this point.
+  // This is not a transaction with any separate authorization in flight.
+  try {
+    const remaining = await Promise.all(
+      ["oauth_authorization_codes", "oauth_tokens", "oauth_consents"].map(async (table) => {
+        const read = db
+          .from(table)
+          .select("client_id", { count: "exact", head: true })
+          .eq("user_id", userId)
+          .eq("client_id", clientId);
+        return table === "oauth_authorization_codes"
+          ? read.is("consumed_at", null).gt("expires_at", nowIso)
+          : read.is("revoked_at", null);
+      }),
+    );
+    if (remaining.some((r) => r.error || r.count !== 0)) throw new Error();
+  } catch {
+    throw new Error("disconnect_unverified");
+  }
 }
 
 // ===========================================================================
