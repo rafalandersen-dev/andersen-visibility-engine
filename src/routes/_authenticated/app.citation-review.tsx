@@ -3,6 +3,7 @@ import { z } from "zod";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { CitationReviewPanel } from "@/components/CitationReviewPanel";
+import { DiscoveryCoverageDownload } from "@/components/DiscoveryCoverageDownload";
 import { CitationPanelProtocolPanel } from "@/components/CitationPanelProtocolPanel";
 import { CitationBusinessFactsPanel } from "@/components/CitationBusinessFactsPanel";
 import { CitationFindingAuthor } from "@/components/CitationFindingAuthor";
@@ -119,6 +120,15 @@ function CitationReviewRoute() {
       {user && sessionEpoch !== null ? (
         <div className="space-y-6 mb-6" key={`${user.id}:${activeProject.id}:${sessionEpoch}`}>
           <CitationPanelProtocolPanel
+            renderDiscoveryExport={(panel, snapshot) => (
+              <DiscoveryCoverageDownload
+                ownerId={user.id}
+                projectId={activeProject.id}
+                panelId={panel.panelId}
+                panelVersion={panel.version}
+                snapshot={snapshot}
+              />
+            )}
             projectId={activeProject.id}
             ownerId={user.id}
             seed={{
