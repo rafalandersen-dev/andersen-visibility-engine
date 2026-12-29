@@ -147,7 +147,7 @@ export const nlCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Niet geverifieerd: {count}",
   "citationForward.readiness.baselineMissing": "Basislijn ontbreekt: {count}",
   "citationForward.readiness.note":
-    "De aantallen komen uit live serverstatussen; hier wordt geen vergelijkingsronde berekend en een eigenaarsverklaring is nooit onafhankelijk bewijs.",
+    "Elke telling geldt voor één panelversie, één klant en één markt. Oudere registraties waarbij de eigenaar het panel heeft opgegeven, staan apart. Deze actuele controles vergelijken geen antwoorden. Een bevestiging van de eigenaar alleen bewijst niet dat er een onafhankelijke controle is uitgevoerd.",
   "citationForward.task.pinnedTitle": "Plan-taken vastgezet op bevindingsversies",
   "citationForward.task.pinnedEmpty":
     "Er is in dit project geen Plan-taak op een bevindingsversie vastgezet.",

@@ -147,7 +147,7 @@ export const mtCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Mhux verifikati: {count}",
   "citationForward.readiness.baselineMissing": "Referenza nieqsa: {count}",
   "citationForward.readiness.note":
-    "L-għadd jiġi mill-istatus ħajjin tas-server; hawn ma jiġi kkalkulat l-ebda rawnd ta' tqabbil u attestazzjoni tas-sid qatt mhi prova indipendenti.",
+    "Kull għadd japplika għal verżjoni waħda tal-panel, klijent wieħed u suq wieħed. Ir-rekords eqdem li fihom is-sid indika l-panel jintwerew separatament. Dawn il-kontrolli f’ħin reali ma jqabblux it-tweġibiet. Il-konferma tas-sid waħedha mhix biżżejjed biex turi li saret verifika indipendenti.",
   "citationForward.task.pinnedTitle": "Kompiti tal-Plan imwaħħla ma' verżjonijiet tas-sejbiet",
   "citationForward.task.pinnedEmpty":
     "L-ebda kompitu tal-Plan mhu mwaħħal ma' verżjoni ta' sejba f'dan il-proġett.",

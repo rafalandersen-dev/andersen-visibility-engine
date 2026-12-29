@@ -314,7 +314,7 @@ export const SK_STAGED_BATCHES = [
     copy: skCitationForward,
     namespaces: ["citationForward"],
     sourceRevision: "citation forward workflow candidate after 64db7a4b (Codex N1 corrections)",
-    sourceHash: "692652100abfecf97689fd04a6f508d7d66db62417cfd2cfc3dc6f2adf8fcb70",
+    sourceHash: "0f63877f470591d1bc4ddf6a4a858f9e5ea9de99ecdac33b93a8694a184a4fc7",
   },
   {
     name: "citation change",

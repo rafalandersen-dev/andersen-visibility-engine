@@ -148,7 +148,7 @@ export const roCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Neverificate: {count}",
   "citationForward.readiness.baselineMissing": "Referință lipsă: {count}",
   "citationForward.readiness.note":
-    "Numărătorile provin din stări de server în timp real; aici nu se calculează nicio rundă de comparație, iar o atestare a proprietarului nu este niciodată dovadă independentă.",
+    "Fiecare număr se referă la o singură versiune a panoului, un singur client și o singură piață. Înregistrările mai vechi în care proprietarul a indicat panoul sunt afișate separat. Aceste verificări în timp real nu compară răspunsurile. Confirmarea proprietarului nu este suficientă pentru a demonstra că a avut loc o verificare independentă.",
   "citationForward.task.pinnedTitle": "Sarcini din Plan fixate la versiuni de constatare",
   "citationForward.task.pinnedEmpty":
     "Nicio sarcină din Plan nu este fixată la o versiune de constatare în acest proiect.",

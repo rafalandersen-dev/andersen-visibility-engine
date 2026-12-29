@@ -149,7 +149,7 @@ export const itCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Non verificati: {count}",
   "citationForward.readiness.baselineMissing": "Riferimento mancante: {count}",
   "citationForward.readiness.note":
-    "I conteggi provengono da stati del server in tempo reale; qui non viene calcolato alcun ciclo di confronto e un'attestazione del titolare non è mai una prova indipendente.",
+    "Ogni conteggio riguarda una versione del pannello, un cliente e un mercato. I record precedenti in cui il proprietario ha indicato il pannello sono mostrati separatamente. Questi controlli in tempo reale non confrontano le risposte. La sola conferma del proprietario non dimostra che sia stata eseguita una verifica indipendente.",
   "citationForward.task.pinnedTitle": "Attività del Plan fissate a versioni di rilievo",
   "citationForward.task.pinnedEmpty":
     "Nessuna attività del Plan è fissata a una versione di rilievo in questo progetto.",

@@ -147,7 +147,7 @@ export const frCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Non vérifiées : {count}",
   "citationForward.readiness.baselineMissing": "Référence manquante : {count}",
   "citationForward.readiness.note":
-    "Les comptes proviennent des statuts serveur en direct ; aucun tour de comparaison n'est calculé ici et une attestation du propriétaire n'est jamais une preuve indépendante.",
+    "Chaque décompte concerne une version du panel, un client et un marché. Les anciens enregistrements pour lesquels le propriétaire a indiqué le panel sont affichés séparément. Ces contrôles en temps réel ne comparent pas les réponses. La seule confirmation du propriétaire ne suffit pas à établir une vérification indépendante.",
   "citationForward.task.pinnedTitle": "Tâches du Plan épinglées à des versions de constat",
   "citationForward.task.pinnedEmpty":
     "Aucune tâche du Plan n'est épinglée à une version de constat dans ce projet.",

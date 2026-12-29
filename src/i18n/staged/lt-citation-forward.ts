@@ -143,7 +143,7 @@ export const ltCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Nepatikrinta: {count}",
   "citationForward.readiness.baselineMissing": "Trūksta atskaitos taško: {count}",
   "citationForward.readiness.note":
-    "Skaičiai gaunami iš tikralaikių serverio būsenų; čia neskaičiuojamas joks palyginimo ratas, o savininko liudijimas niekada nėra nepriklausomas įrodymas.",
+    "Kiekvienas skaičius taikomas vienai skydelio versijai, vienam klientui ir vienai rinkai. Senesni įrašai, kuriuose skydelį nurodė savininkas, rodomi atskirai. Atliekant šias patikras realiuoju laiku atsakymai nelyginami. Vien savininko patvirtinimo nepakanka nepriklausomai patikrai įrodyti.",
   "citationForward.task.pinnedTitle": "Prie išvadų versijų prisegtos Plan užduotys",
   "citationForward.task.pinnedEmpty":
     "Šiame projekte jokia Plan užduotis neprisegta prie išvados versijos.",

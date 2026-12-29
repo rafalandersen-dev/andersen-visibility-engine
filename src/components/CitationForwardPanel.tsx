@@ -48,6 +48,7 @@ import {
   pinnedRowsOf,
   pinnedTasks,
   publishedAttemptsForTask,
+  readinessByStudy,
   readinessDetailIds,
   retestReadiness,
   tasksForFinding,
@@ -926,6 +927,9 @@ export function CitationForwardPanel({
         list={list}
         isError={improvements.isError}
         isPending={improvements.isPending}
+        refreshing={improvements.isFetching}
+        paused={improvements.isPaused}
+        listUpdatedAt={improvements.dataUpdatedAt}
         rows={rows}
         opportunities={opportunities}
         initialOpen={initialOpenImprovementId ?? null}
@@ -945,6 +949,9 @@ function ImprovementList({
   list,
   isError,
   isPending,
+  refreshing,
+  paused,
+  listUpdatedAt,
   rows,
   opportunities,
   initialOpen,
@@ -955,6 +962,9 @@ function ImprovementList({
   list: CitationImprovementSummary[];
   isError: boolean;
   isPending: boolean;
+  refreshing: boolean;
+  paused: boolean;
+  listUpdatedAt: number;
   rows: Parameters<typeof findingLink>[1];
   opportunities: Parameters<typeof taskStatus>[0];
   initialOpen: string | null;
@@ -990,7 +1000,9 @@ function ImprovementList({
   // 20260928120000): both need the fresh detail before they count.
   const attestedIds = readinessDetailIds(list);
   const attested = useQuery({
-    queryKey: ["citation-improvement-attested", ownerId, projectId, attestedIds.join(",")],
+    // A successful list refresh can revoke an observation without changing
+    // the immutable improvement IDs. Resolve details for this list read.
+    queryKey: ["citation-improvement-attested", ownerId, projectId, listUpdatedAt, attestedIds],
     // Codex N2/S2: keep the WHOLE fresh detail (its own live status), not only the immutable record; readiness
     // counts a head only while the newer detail read still says owner_attested with a recorded baseline.
     queryFn: async () => {
@@ -1002,7 +1014,8 @@ function ImprovementList({
       );
       return new Map<string, AttestedDetail>(entries);
     },
-    enabled: attestedIds.length > 0,
+    enabled: !isError && !isPending && !paused && !refreshing && attestedIds.length > 0,
+    gcTime: 0,
     staleTime: 0,
     retry: false,
   });
@@ -1110,16 +1123,20 @@ function ImprovementList({
       setBusy(false);
     }
   }
-  // Codex P3: a pending list read or a pending detail read is never shown as a measured zero; only a LOADED
-  // (possibly empty) list with its needed details yields counts.
+  const studies = readinessByStudy(list, attested.data ?? new Map());
+  const needsDetails = attestedIds.length > 0;
+  // Cached query data is still populated during a refetch. It cannot support
+  // a current readiness count until the fresh list and details have settled.
   const readinessState: "unavailable" | "loading" | "ready" =
-    isError || attested.isError
+    isError || paused || (needsDetails && (attested.isError || attested.isPaused))
       ? "unavailable"
-      : isPending || (attestedIds.length > 0 && attested.data === undefined)
+      : isPending ||
+          refreshing ||
+          (needsDetails && (attested.isFetching || attested.data === undefined))
         ? "loading"
-        : "ready";
-  const readiness = retestReadiness(list, attested.data ?? new Map());
-
+        : !studies || studies.some((study) => study.counts.incomplete)
+          ? "unavailable"
+          : "ready";
   return (
     <div className="space-y-3">
       <h4 className="text-sm font-medium">{t("citationForward.improvement.listTitle")}</h4>
@@ -1424,41 +1441,61 @@ function ImprovementList({
           <Notice tone="error">{t("citationForward.readiness.unavailable")}</Notice>
         ) : readinessState === "loading" ? (
           <p className="text-muted-foreground">{t("citationForward.common.loading")}</p>
+        ) : studies?.length ? (
+          studies.map((study) => (
+            <section
+              key={study.key}
+              className="space-y-1 border-t border-border pt-3 pb-2 [overflow-wrap:anywhere]"
+            >
+              <h6 className="font-medium">
+                <bdi>{study.client.name}</bdi> · <bdi>{study.client.market}</bdi> ·{" "}
+                {t("citationAuthoring.panels.version", { version: study.panelVersion })}
+              </h6>
+              <p className="text-muted-foreground">
+                {t(`citationAuthoring.binding.${study.binding}`)} ·{" "}
+                <bdi className="font-mono text-[11px]">{study.panelId}</bdi>
+              </p>
+              <ReadinessCounts readiness={study.counts} />
+            </section>
+          ))
         ) : (
-          <>
-            <p data-readiness="verified">
-              {t("citationChange.readiness.verified", {
-                count: readiness.distinctVerified,
-                required: readiness.required,
-              })}
-            </p>
-            <p data-readiness="sources">
-              {t("citationChange.readiness.sources", {
-                owner: readiness.attested,
-                independent: readiness.independentlyInspected,
-              })}
-            </p>
-            <p>{t("citationForward.readiness.receipts", { count: readiness.connectorReceipts })}</p>
-            <p>{t("citationChange.readiness.receipts", { count: readiness.receiptsRecorded })}</p>
-            <p data-readiness="independent">
-              {t("citationChange.readiness.independent", {
-                count: readiness.independentlyInspected,
-              })}
-            </p>
-            <p data-readiness="disputed">
-              {t("citationChange.readiness.disputed", { count: readiness.disputed })}
-            </p>
-            <p>
-              {t("citationForward.readiness.approvalBound", { count: readiness.approvalBound })}
-            </p>
-            <p>{t("citationForward.readiness.unverified", { count: readiness.unverified })}</p>
-            <p>
-              {t("citationForward.readiness.baselineMissing", { count: readiness.baselineMissing })}
-            </p>
-          </>
+          <ReadinessCounts readiness={retestReadiness([], new Map())} />
         )}
         <p className="text-muted-foreground">{t("citationForward.readiness.note")}</p>
       </div>
     </div>
+  );
+}
+
+function ReadinessCounts({ readiness }: { readiness: ReturnType<typeof retestReadiness> }) {
+  const t = useT();
+  return (
+    <>
+      <p data-readiness="verified">
+        {t("citationChange.readiness.verified", {
+          count: readiness.distinctVerified,
+          required: readiness.required,
+        })}
+      </p>
+      <p data-readiness="sources">
+        {t("citationChange.readiness.sources", {
+          owner: readiness.attested,
+          independent: readiness.independentlyInspected,
+        })}
+      </p>
+      <p>{t("citationForward.readiness.receipts", { count: readiness.connectorReceipts })}</p>
+      <p>{t("citationChange.readiness.receipts", { count: readiness.receiptsRecorded })}</p>
+      <p data-readiness="independent">
+        {t("citationChange.readiness.independent", {
+          count: readiness.independentlyInspected,
+        })}
+      </p>
+      <p data-readiness="disputed">
+        {t("citationChange.readiness.disputed", { count: readiness.disputed })}
+      </p>
+      <p>{t("citationForward.readiness.approvalBound", { count: readiness.approvalBound })}</p>
+      <p>{t("citationForward.readiness.unverified", { count: readiness.unverified })}</p>
+      <p>{t("citationForward.readiness.baselineMissing", { count: readiness.baselineMissing })}</p>
+    </>
   );
 }
