@@ -23,7 +23,7 @@ import {
   type BillingMarket,
 } from "@/lib/billing";
 import { Check, CircleCheck, Link2, ShieldCheck, ShoppingCart } from "lucide-react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 
 const plans = new Intl.ListFormat("en").format(PLAN_IDS.map((id) => PLAN_META[id].name));
 const description = `Compare Milo Growth’s ${plans} plans. See monthly prices, website limits and publishing options for each plan.`;
@@ -44,12 +44,20 @@ export const Route = createFileRoute("/pricing")({
   component: PricingPage,
 });
 
+// Render the selected region in the first HTML. Only the interactive selectors
+// need the client. A normal registration link works even before React starts.
+const subscribe = () => () => {};
 function PricingPage() {
+  const hydrated = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
   const controls = useAuthLanguage();
   const { t, language } = controls;
   return (
-    <MarketingShell languageControls={controls} hideSignIn>
-      <PricingBody t={t} language={language} />
+    <MarketingShell languageControls={{ ...controls, disabled: !hydrated }} hideSignIn>
+      <PricingBody t={t} language={language} hydrated={hydrated} />
     </MarketingShell>
   );
 }
@@ -62,7 +70,11 @@ const PRICING_MARKETS: BillingMarket[] = [
   "European Union",
 ];
 
-function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "t" | "language">) {
+function PricingBody({
+  t,
+  language,
+  hydrated,
+}: Pick<ReturnType<typeof useAuthLanguage>, "t" | "language"> & { hydrated: boolean }) {
   const [market, setMarket] = useState<BillingMarket>("European Union");
   const currency = MARKET_CURRENCY[market];
   return (
@@ -84,9 +96,16 @@ function PricingBody({ t, language }: Pick<ReturnType<typeof useAuthLanguage>, "
           <div className="text-[10px] uppercase tracking-[0.18em] text-muted-foreground mb-1.5">
             {t("publicPricing.market")}
           </div>
-          <Select value={market} onValueChange={(v) => setMarket(v as BillingMarket)}>
+          <Select
+            value={market}
+            disabled={!hydrated}
+            onValueChange={(value) => {
+              const next = PRICING_MARKETS.find((item) => item === value);
+              if (hydrated && next) setMarket(next);
+            }}
+          >
             <SelectTrigger className="w-48" aria-label={t("publicPricing.market")}>
-              <SelectValue />
+              <SelectValue>{billingMarketLabel(market, t)}</SelectValue>
             </SelectTrigger>
             <SelectContent lang={language}>
               {PRICING_MARKETS.map((m) => (
