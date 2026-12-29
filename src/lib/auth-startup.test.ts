@@ -177,6 +177,31 @@ describe("browser auth startup", () => {
       expect(h.createClient).not.toHaveBeenCalled();
     },
   );
+  it.each([
+    ["signup", "register"],
+    ["register", "register"],
+    ["login", "login"],
+    ["reset", "reset"],
+  ] as const)(
+    "accepts the %s link without losing its scanner reference",
+    async (mode, canonical) => {
+      vi.stubGlobal("localStorage", {});
+      const { Route } = await import("@/routes/auth");
+      const parser = Route.options.validateSearch as unknown as {
+        parse: (value: unknown) => { mode?: string; source?: string; redirect?: string };
+      };
+      const redirect = "/app/onboarding?audit=" + "a".repeat(32);
+      const parsed = parser.parse({ mode, source: "free-audit", redirect });
+      expect(parsed).toEqual({ mode: canonical, source: "free-audit", redirect });
+      expect(() => parser.parse({ mode: "unknown" })).toThrow();
+      if (mode === "signup") {
+        h.search = parsed;
+        const { result } = await mount(Route.options.component as FunctionComponent);
+        expect(result).toContain("<form");
+        expect(result).toContain("Create your account");
+      }
+    },
+  );
   it.each(["login", "reset-password"])("leaves working %s forms available", async (mode) => {
     vi.stubGlobal("localStorage", {});
     h.search = { mode };
