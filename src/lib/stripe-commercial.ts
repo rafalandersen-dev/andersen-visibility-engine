@@ -28,6 +28,7 @@ import {
   PLAN_PRICING,
   PLAN_SEATS,
   deriveBillingMarket,
+  newCheckoutNeedsReview,
   type BillingMarket,
   type PlanId,
 } from "./billing";
@@ -146,6 +147,10 @@ export function resolveServerMarket(input: {
   const country = (input.billingCountry ?? "").trim().toUpperCase();
   // "Not listed" and "absent" are both unknown: neither may pick a market.
   if (!/^[A-Z]{2}$/.test(country)) return { ok: false, reason: "billing_country_unknown" };
+  // Only an already verified subscription supplies a currency lock. Checkout
+  // passes null both on first use and before returning an existing link.
+  if (!input.lockedCurrency && newCheckoutNeedsReview(country))
+    return { ok: false, reason: "market_review_required" };
   const market = deriveBillingMarket(country);
   const currency = (MARKET_CURRENCY[market] ?? "").toLowerCase();
   if (!(currency in SUPPORTED_CURRENCY_EXPONENT))
