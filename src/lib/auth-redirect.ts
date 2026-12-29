@@ -156,3 +156,21 @@ export async function startOAuthSignIn(
   const result = await signIn(provider, { redirect_uri });
   return result ?? { error: null };
 }
+
+// Keep a refresh on the form the visitor chose, including after successful
+// registration. Rebuild the URL from typed routing values only, never form data.
+export function authModeSearch(
+  mode: "signin" | "signup" | "reset",
+  current: { redirect?: string; plan?: unknown; market?: unknown; source?: string },
+) {
+  const interest = parseSignupInterest(current);
+  const redirect = safeRedirect(current.redirect);
+  const selection = { signin: "login", signup: "register", reset: "reset" } as const;
+  return {
+    mode: selection[mode],
+    ...(redirect !== DEFAULT_APP_PATH ? { redirect } : {}),
+    ...(current.source === "free-audit" ? { source: "free-audit" } : {}),
+    ...(interest?.plan ? { plan: interest.plan } : {}),
+    ...(interest?.region ? { market: interest.region } : {}),
+  };
+}

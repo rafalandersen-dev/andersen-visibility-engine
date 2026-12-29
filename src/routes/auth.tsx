@@ -17,7 +17,12 @@ import { AuthStorageNotice } from "@/components/AuthStorageNotice";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { z } from "zod";
 import { PLAN_META } from "@/lib/billing";
-import { parseSignupInterest, postSignupPath, startOAuthSignIn } from "@/lib/auth-redirect";
+import {
+  authModeSearch,
+  parseSignupInterest,
+  postSignupPath,
+  startOAuthSignIn,
+} from "@/lib/auth-redirect";
 
 import {
   EMAIL_LANGUAGE_OPTIONS,
@@ -32,7 +37,6 @@ const searchSchema = z.object({
   // Public entry points (free audit, market pages, pricing) say where the visitor came from and which
   // plan/market they looked at. Interest only: validated by `parseSignupInterest`, never an entitlement.
   source: z.string().optional(),
-  website: z.string().optional(),
   plan: z.string().optional(),
   market: z.string().optional(),
 });
@@ -150,6 +154,16 @@ function AuthPage() {
       />
     );
 
+  function switchMode(next: Mode) {
+    setMode(next);
+    void navigate({
+      to: "/auth",
+      search: authModeSearch(next, search),
+      replace: true,
+      resetScroll: false,
+    });
+  }
+
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (busy) return;
@@ -168,7 +182,7 @@ function AuthPage() {
           },
         });
         toast.success(t("authScreen.signupSent"));
-        setMode("signin");
+        switchMode("signin");
       } else if (mode === "signin") {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
         if (error) throw error;
@@ -183,7 +197,7 @@ function AuthPage() {
           },
         });
         toast.success(t("authScreen.resetRequested"));
-        setMode("signin");
+        switchMode("signin");
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : t("authScreen.error");
@@ -384,7 +398,8 @@ function AuthPage() {
                 <button
                   type="button"
                   className="hover:text-foreground underline-offset-4 hover:underline"
-                  onClick={() => setMode("signup")}
+                  disabled={busy}
+                  onClick={() => switchMode("signup")}
                 >
                   {t("authScreen.createInstead")}
                 </button>
@@ -392,7 +407,8 @@ function AuthPage() {
                   <button
                     type="button"
                     className="hover:text-foreground underline-offset-4 hover:underline"
-                    onClick={() => setMode("reset")}
+                    disabled={busy}
+                    onClick={() => switchMode("reset")}
                   >
                     {t("authScreen.forgot")}
                   </button>
@@ -402,7 +418,8 @@ function AuthPage() {
               <button
                 type="button"
                 className="hover:text-foreground underline-offset-4 hover:underline"
-                onClick={() => setMode("signin")}
+                disabled={busy}
+                onClick={() => switchMode("signin")}
               >
                 ← {t("authScreen.backSignIn")}
               </button>

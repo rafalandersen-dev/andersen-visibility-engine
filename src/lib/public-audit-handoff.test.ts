@@ -22,6 +22,7 @@ import {
   matchingProjects,
   readHandoff,
   saveAuditAction,
+  saveReviewedAudit,
   selectFirstAction,
   type AuditFirstAction,
   type HandoffStorage,
@@ -290,11 +291,12 @@ describe("scanned page provenance", () => {
     // Ordinary: a finding travels by reference and the project prefill is the scanned page.
     const ref = createHandoff(memoryStorage(), selectFirstAction(redirected)!)!;
     const ordinary = auditSetupPath(redirected, "old-shop.example", ref);
-    expect(param(ordinary, "website")).toBe("https://new-shop.example/welcome/");
+    expect(param(ordinary, "website")).toBeNull();
+    expect(ordinary).not.toContain("new-shop");
     expect(next(ordinary)).toBe(`/app/onboarding?audit=${ref}`);
     // Blocked browser storage: no reference, still the scanned page rather than the typed address.
     const blocked = auditSetupPath(redirected, "old-shop.example", null);
-    expect(param(blocked, "website")).toBe("https://new-shop.example/welcome/");
+    expect(param(blocked, "website")).toBeNull();
     expect(next(blocked)).toBe("/app/onboarding?site=https%3A%2F%2Fnew-shop.example%2Fwelcome%2F");
     // A valid response without any suggestion keeps the same verified address.
     const noSuggestion = audit(
@@ -309,11 +311,11 @@ describe("scanned page provenance", () => {
     // No verified (or a tampered) address: fall back to the submitted normalized URL, then the typed text.
     for (const scannedPageUrl of [undefined, "https://new-shop.example/?token=secret"]) {
       const unverified = audit(weak, { ...redirected, scannedPageUrl });
-      expect(param(auditSetupPath(unverified, "typed.example", null), "website")).toBe(
+      expect(param(next(auditSetupPath(unverified, "typed.example", null)), "site")).toBe(
         "https://old-shop.example",
       );
     }
-    expect(param(auditSetupPath(null, "typed.example/path?x=1", null), "website")).toBe(
+    expect(param(next(auditSetupPath(null, "typed.example/path?x=1", null)), "site")).toBe(
       "https://typed.example/path",
     );
   });
@@ -758,5 +760,266 @@ describe("confirmed audit return", () => {
     };
     blocked.remember();
     expect(blocked.t.storage.length).toBe(0);
+  });
+});
+describe("scanned page and reviewed finding stay together", () => {
+  it("does not repeat the site in the sign-in URL or transfer it with an audit reference", () => {
+    for (const host of [
+      "shop.example",
+      "shop.example/space/%C3%B6",
+      "shop.example/client/a?q=42#local",
+    ]) {
+      const path = auditAuthPath(host, REF);
+      const url = new URL(path, "https://milo.invalid");
+      expect([...url.searchParams.keys()].sort()).toEqual(["redirect", "source"]);
+      expect(url.searchParams.get("redirect")).toBe("/app/onboarding?audit=" + REF);
+      expect(decodeURIComponent(path)).not.toContain("shop.example");
+      expect(url.searchParams.get("source")).toBe("free-audit");
+      const fallback = new URL(auditAuthPath(host, null), url.origin);
+      expect(fallback.searchParams.has("website")).toBe(false);
+      expect(
+        new URL(fallback.searchParams.get("redirect")!, url.origin).searchParams.get("site"),
+      ).toBe(auditWebsiteParam(host));
+    }
+  });
+  it.each([
+    "request",
+    "source",
+    "duplicate",
+    "category",
+    "wording",
+    "verified",
+    "missing",
+    "other-project",
+    "repeated-evidence",
+    "nonarray",
+    "empty-row",
+  ])("holds a conflicting saved row (%s) without replacing or confirming it", async (kind) => {
+    const t = await ticket();
+    const { deps, server } = setup();
+    const result = await saveAuditAction(deps, t, "a");
+    const row = server.rows.get(result.opportunityId)!;
+    switch (kind) {
+      case "request":
+        row.requestId = "owner-edited";
+        break;
+      case "source":
+        row.source = "manual";
+        break;
+      case "duplicate":
+        server.rows.set("second", { ...row, id: "second" });
+        break;
+      case "category":
+        row.evidence!.find((e) => e.label === "Category")!.value = "content";
+        break;
+      case "wording":
+        row.evidence!.find((e) => e.label === "Observation")!.value = "Another finding";
+        break;
+      case "verified":
+        row.evidence = row.evidence!.filter((e) => e.label !== "Page source");
+        break;
+      case "missing":
+        row.evidence = row.evidence!.filter((e) => e.label !== "Observation");
+        break;
+      case "other-project":
+        row.projectId = "b";
+        break;
+      case "repeated-evidence":
+        row.evidence!.push({ label: "Observation", value: "Another finding" });
+        break;
+      case "nonarray":
+        row.evidence = {} as Opportunity["evidence"];
+        break;
+      case "empty-row":
+        row.evidence!.push(null as never);
+        break;
+    }
+    const original = structuredClone(server.rows);
+    await expect(saveAuditAction(deps, t, "a")).rejects.toMatchObject({ reason: "unavailable" });
+    expect(server.rows).toEqual(original);
+    expect(deps.insertAtRevision).toHaveBeenCalledTimes(1);
+  });
+  it("rejects a changed review while the workspace reloads", async () => {
+    const t = await ticket(),
+      { deps } = setup();
+    const reload = deps.reloadWorkspaceForUser;
+    deps.reloadWorkspaceForUser = async (id) => {
+      const key = "milo_audit_handoff:" + t.ref,
+        original = JSON.parse(t.storage.getItem(key)!);
+      t.storage.setItem(
+        key,
+        JSON.stringify({
+          ...original,
+          action: { ...action, recommendation: "Changed while loading" },
+        }),
+      );
+      return reload(id);
+    };
+    await expect(saveAuditAction(deps, t, "a")).rejects.toMatchObject({ reason: "unavailable" });
+    expect(deps.insertAtRevision).not.toHaveBeenCalled();
+  });
+  it("never confirms a different website following a write", async () => {
+    const t = await ticket(),
+      { deps, state } = setup();
+    const insert = deps.insertAtRevision;
+    deps.insertAtRevision = async (...args) => {
+      const value = await insert(...args);
+      state.projects[0].websiteUrl = "other.example";
+      return value;
+    };
+    await expect(saveAuditAction(deps, t, "a")).rejects.toMatchObject({
+      reason: "project_mismatch",
+    });
+    expect(insert).toHaveBeenCalledTimes(1);
+  });
+});
+describe("one confirmed destination for a reviewed scan", () => {
+  const helpers = async () => {
+    const t = await ticket();
+    const one = setup(),
+      two = setup("milo.example", one.server);
+    for (const tab of [one, two]) tab.state.projects.push(project("b", "www.milo.example"));
+    const key = "milo_audit_handoff:" + t.ref;
+    return { t, one, two, key };
+  };
+  for (const [a, b] of [
+    ["a", "b"],
+    ["b", "a"],
+    ["a", "a"],
+    ["b", "b"],
+  ])
+    it("consumes only once for concurrent " + a + " then " + b, async () => {
+      const { t, one, two, key } = await helpers();
+      const first = saveReviewedAudit(one.deps, t, a, action),
+        next = saveReviewedAudit(two.deps, t, b, action);
+      const results = await Promise.allSettled([first, next]);
+      expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+      expect(one.server.rows.size).toBe(1);
+      expect([...one.server.rows.values()][0].projectId).toBe(a);
+      expect(two.deps.insertAtRevision).not.toHaveBeenCalled();
+      expect(readHandoff(t.storage, t.ref, t.ownerId)).toMatchObject({
+        status: "receipt",
+        projectId: a,
+      });
+      expect(t.storage.getItem(key)).not.toContain(action.observation);
+    });
+  it("reserves nothing on a failed initial read", async () => {
+    const { t, one, two } = await helpers();
+    one.deps.reloadWorkspaceForUser = async () => "unavailable";
+    await expect(saveReviewedAudit(one.deps, t, "a", action)).rejects.toMatchObject({
+      reason: "not_persisted",
+    });
+    expect(readHandoff(t.storage, t.ref, t.ownerId)).toEqual({ status: "ok", action });
+    expect((await saveReviewedAudit(two.deps, t, "b", action)).status).toBe("saved");
+  });
+  it("keeps a lost write on the original project until confirmed, even after remount", async () => {
+    const { t, one, two, key } = await helpers();
+    const write = one.deps.insertAtRevision,
+      original = JSON.parse(t.storage.getItem(key)!);
+    const firstRead = one.deps.reloadWorkspaceForUser;
+    let offline = false;
+    one.deps.reloadWorkspaceForUser = async (id) => (offline ? "unavailable" : firstRead(id));
+    one.deps.insertAtRevision = async (...args) => {
+      await write(...args);
+      offline = true;
+      throw Error("connection dropped");
+    };
+    await expect(saveReviewedAudit(one.deps, t, "a", action)).rejects.toMatchObject({
+      reason: "not_persisted",
+    });
+    expect(await claimHandoff(t.storage, t.ref, t.ownerId)).toEqual({
+      status: "ok",
+      action,
+      pendingProjectId: "a",
+    });
+    expect(await claimHandoff(t.storage, t.ref, "someone-else")).toEqual({ status: "unavailable" });
+    await expect(saveReviewedAudit(two.deps, t, "b", action)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    await expect(saveReviewedAudit(two.deps, t, "a", action)).resolves.toMatchObject({
+      status: "already-saved",
+    });
+    expect(JSON.parse(t.storage.getItem(key)!)).toMatchObject({
+      v: 3,
+      projectId: "a",
+      expiresAt: original.expiresAt,
+    });
+    expect(two.deps.insertAtRevision).not.toHaveBeenCalled();
+    expect(one.server.rows.size).toBe(1);
+  });
+  it("allows a fresh save on the same project after a write never reached the server", async () => {
+    const { t, one, two } = await helpers();
+    one.deps.insertAtRevision = async () => {
+      throw Error("dropped");
+    };
+    await expect(saveReviewedAudit(one.deps, t, "b", action)).rejects.toMatchObject({
+      reason: "not_persisted",
+    });
+    await expect(saveReviewedAudit(two.deps, t, "a", action)).rejects.toMatchObject({
+      reason: "unavailable",
+    });
+    await expect(saveReviewedAudit(two.deps, t, "b", action)).resolves.toMatchObject({
+      status: "saved",
+    });
+    expect(one.server.rows.size).toBe(1);
+  });
+  it.each(["observation", "observedAt", "url", "category", "pageVerified", "recommendation"])(
+    "requires the exact %s shown on screen",
+    async (k) => {
+      const { t, one } = await helpers();
+      await expect(
+        saveReviewedAudit(one.deps, t, "a", { ...action, [k]: "different" }),
+      ).rejects.toMatchObject({ reason: "unavailable" });
+      expect(one.deps.insertAtRevision).not.toHaveBeenCalled();
+      expect(one.deps.reloadWorkspaceForUser).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["denied", "silent", "lock"])(
+    "makes no write if project reservation fails (%s)",
+    async (kind) => {
+      const { t, one } = await helpers();
+      if (kind === "lock")
+        vi.stubGlobal("navigator", {
+          locks: {
+            request: async () => {
+              throw Error("denied");
+            },
+          },
+        });
+      else
+        t.storage.setItem = () => {
+          if (kind === "denied") throw Error("denied");
+        };
+      await expect(saveReviewedAudit(one.deps, t, "a", action)).rejects.toMatchObject({
+        reason: "not_persisted",
+      });
+      expect(one.deps.insertAtRevision).not.toHaveBeenCalled();
+    },
+  );
+  it("rejects a new user at the start of the queued save", async () => {
+    const { t, one } = await helpers();
+    const promise = saveReviewedAudit(one.deps, t, "a", action);
+    one.state.userId = "u2";
+    await expect(promise).rejects.toMatchObject({ reason: "not_ready" });
+    expect(one.deps.insertAtRevision).not.toHaveBeenCalled();
+  });
+  it("rejects a reused project ID rather than selecting the first", async () => {
+    const { t, one } = await helpers();
+    one.state.projects.push(project("a", "other.example"));
+    await expect(saveReviewedAudit(one.deps, t, "a", action)).rejects.toMatchObject({
+      reason: "project_mismatch",
+    });
+    expect(one.deps.insertAtRevision).not.toHaveBeenCalled();
+  });
+  it("keeps a receipt closed when duplicate project or task keys appear", async () => {
+    const { t, one } = await helpers();
+    const saved = await saveReviewedAudit(one.deps, t, "a", action);
+    const row = [...one.server.rows.values()][0],
+      receipt = { ...saved, projectId: "a" };
+    const projects = one.state.projects;
+    expect(resolveAuditReceipt(receipt, projects, [row])).toBeTruthy();
+    expect(resolveAuditReceipt(receipt, [...projects, projects[0]], [row])).toBeNull();
+    expect(resolveAuditReceipt(receipt, projects, [row, { ...row, id: "other" }])).toBeNull();
+    expect(resolveAuditReceipt(receipt, projects, [row, { ...row, projectId: "b" }])).toBeNull();
   });
 });
