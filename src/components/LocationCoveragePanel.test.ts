@@ -8,6 +8,8 @@ const h = vi.hoisted(() => ({
   locale: "en" as "en" | "pl" | "sv" | "da",
   error: false,
   records: [] as unknown[],
+  readPage: vi.fn(),
+  readPublications: undefined as (() => Promise<unknown>) | undefined,
   owner: "00000000-0000-4000-8000-000000000001",
 }));
 vi.mock("@/lib/auth", () => ({ useAuth: () => ({ user: { id: h.owner } }) }));
@@ -16,33 +18,36 @@ vi.mock("@tanstack/react-router", () => ({
     createElement("a", { href: to }, children),
 }));
 vi.mock("@/lib/project-knowledge.functions", () => ({}));
-vi.mock("@/lib/publication-evidence.functions", () => ({}));
+vi.mock("@/lib/publication-evidence.functions", () => ({ readPublicationEvidenceFn: h.readPage }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: ({ queryKey }: { queryKey: string[] }) => ({
-    isPending: false,
-    isError: h.error,
-    isFetching: false,
-    refetch: vi.fn(),
-    data:
-      queryKey[0] === "location-coverage"
-        ? {
-            sources: [
-              {
-                ownerId: h.owner,
-                projectId: "p",
-                id: "00000000-0000-4000-8000-000000000002",
-                revision: 1,
-                kind: "owner",
-                label: "Owner",
-                fingerprint: "a".repeat(64),
-                observedAt: "2020-01-01T00:00:00Z",
-                status: "active",
-              },
-            ],
-            records: h.records,
-          }
-        : { total: 0, items: [] },
-  }),
+  useQuery: ({ queryKey, queryFn }: { queryKey: string[]; queryFn: () => Promise<unknown> }) => {
+    if (queryKey[0] === "coverage-publications") h.readPublications = queryFn;
+    return {
+      isPending: false,
+      isError: h.error,
+      isFetching: false,
+      refetch: vi.fn(),
+      data:
+        queryKey[0] === "location-coverage"
+          ? {
+              sources: [
+                {
+                  ownerId: h.owner,
+                  projectId: "p",
+                  id: "00000000-0000-4000-8000-000000000002",
+                  revision: 1,
+                  kind: "owner",
+                  label: "Owner",
+                  fingerprint: "a".repeat(64),
+                  observedAt: "2020-01-01T00:00:00Z",
+                  status: "active",
+                },
+              ],
+              records: h.records,
+            }
+          : { total: 0, items: [] },
+    };
+  },
 }));
 vi.mock("@/i18n", () => ({ useT: () => (key: string) => locationCoverage[h.locale][key] ?? key }));
 import { LocationCoveragePanel } from "./LocationCoveragePanel";
@@ -56,10 +61,19 @@ const project = {
 const render = () => renderToStaticMarkup(createElement(LocationCoveragePanel, { project }));
 beforeEach(() => {
   h.records = [];
+  h.readPage.mockReset();
+  h.readPublications = undefined;
   h.error = false;
   h.locale = "en";
 });
 describe("actual coverage panel", () => {
+  it("loads only the publication page scoped to the displayed owner and project", async () => {
+    render();
+    await h.readPublications?.();
+    expect(h.readPage).toHaveBeenCalledWith({
+      data: { expectedOwnerId: h.owner, projectId: project.id, page: 0 },
+    });
+  });
   it.each(["en", "pl", "sv", "da"] as const)(
     "renders honest integrated empty states and actions in %s",
     (locale) => {
