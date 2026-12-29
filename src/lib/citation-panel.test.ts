@@ -10,6 +10,7 @@ import {
   plannedSlots,
   protocolDeviations,
   slotOutcome,
+  supportedInstantMs,
   type BrandRun,
   type CaptureContext,
   type PanelProtocol,
@@ -1128,6 +1129,75 @@ describe("descriptive counts and comparable pairs (CI11-T19, T20, T21, T38)", ()
       "SY-D01",
     ]);
   });
+  it.each([
+    ["2026-09-20T12:00:00.123455+02:00", false],
+    ["2026-09-20T12:00:00.123456+02:00", true],
+    ["2026-09-20T10:00:00.123457Z", true],
+    ["2026-09-20T10:00:00.1234567Z", false],
+  ] as const)(
+    "orders both forms of proof against the exact approval instant %s",
+    (at, eligible) => {
+      const legacy = verifiedImprovement(90, at);
+      legacy.record.change.approvedAt = "2026-09-20T10:00:00.123456Z";
+      const current = { ...legacy, verifiedEligible: true, verifiedAt: at };
+      for (const proof of [legacy, current]) {
+        expect(isVerifiedImprovement(proof)).toBe(eligible);
+        expect(
+          comparablePairs(
+            panel(),
+            {
+              captures: [captured("SY-D01", 1), captured("SY-D01", 4)],
+              findings: scopedFindings,
+              improvements: [proof, secondChange(91, "2026-09-25T10:00:00Z")],
+            },
+            { baseline: 1, followUp: 4 },
+          ).comparable,
+        ).toBe(eligible);
+      }
+    },
+  );
+  it.each([
+    "2026-09-31T12:00:00Z",
+    "2026-09-28T12:00:00",
+    "2026-09-28",
+    "2026-09-28T12:00:00+16:00",
+    "2026-09-28T12:00:00.0000001Z",
+  ])("never resurrects an older proof when the live timestamp is invalid %s", (verifiedAt) => {
+    const live = {
+      ...verifiedImprovement(90, "2026-09-21T10:00:00Z"),
+      verifiedEligible: true,
+      verifiedAt,
+    };
+    expect(liveVerifiedAt(live)).toBeNull();
+    expect(isVerifiedImprovement(live)).toBe(false);
+  });
+  it("retains exact padded milliseconds and valid leap days across offsets", () => {
+    const leap = "2028-02-29T01:00:00.123000000+01:00";
+    expect(supportedInstantMs(leap)).toBe(Date.parse("2028-02-29T00:00:00.123Z"));
+    expect(supportedInstantMs("2027-02-29T01:00:00Z")).toBeNull();
+  });
+  it.each(["2026-09-31T09:00:00Z", "2026-10-05T09:00:00", "2026-10-05T09:00:00+16:00"])(
+    "excludes a malformed follow-up even when JS could assign it a date %s",
+    (capturedAt) => {
+      const result = comparablePairs(
+        panel(),
+        {
+          captures: [captured("SY-D01", 1), captured("SY-D01", 4, { capturedAt })],
+          findings: scopedFindings,
+          improvements: [
+            verifiedImprovement(90, "2026-09-23T10:00:00Z"),
+            secondChange(91, "2026-09-25T10:00:00Z"),
+          ],
+        },
+        { baseline: 1, followUp: 4 },
+      );
+      expect(result.comparable).toBe(false);
+      expect(result.missing).toContainEqual({
+        questionId: "SY-D01",
+        reason: "capture_timestamp_invalid",
+      });
+    },
+  );
   it("refuses duplicate improvements, self-pairing rounds and malformed follow-up chronology", () => {
     const p = panel();
     const rounds = { baseline: 1, followUp: 4 };
@@ -1232,6 +1302,38 @@ describe("descriptive counts and comparable pairs (CI11-T19, T20, T21, T38)", ()
     );
     expect(result.comparable).toBe(false);
     expect(result.missing.every((item) => item.reason === "comparison_rounds_invalid")).toBe(true);
+  });
+  it("keeps intermediate weeks visible without substituting either for the planned retest", () => {
+    const p = panel();
+    const captures = [
+      captured("SY-D01", 1),
+      captured("SY-D01", 2, { capturedAt: "2026-09-21T09:00:00Z" }),
+      captured("SY-D01", 3, { capturedAt: "2026-09-28T09:00:00Z" }),
+      captured("SY-D01", 4),
+    ];
+    const evidence = {
+      captures,
+      findings: scopedFindings,
+      improvements: [
+        verifiedImprovement(90, "2026-09-23T10:00:00Z"),
+        secondChange(91, "2026-09-25T10:00:00Z"),
+      ],
+    };
+    for (const [baseline, followUp] of [
+      [1, 2],
+      [1, 3],
+      [2, 3],
+      [2, 4],
+      [3, 4],
+    ]) {
+      const result = comparablePairs(p, evidence, { baseline, followUp });
+      expect(result.comparable).toBe(false);
+      expect(result.pairs).toHaveLength(0);
+      expect(result.missing).toHaveLength(p.questions.length);
+      expect(result.missing.every((m) => m.reason === "comparison_rounds_invalid")).toBe(true);
+    }
+    expect(comparablePairs(p, evidence, { baseline: 1, followUp: 4 }).comparable).toBe(true);
+    expect(panelCounts(p, captures)).toMatchObject({ planned: 40, recorded: 4 });
   });
   it("does not claim a discovery retest for an unapproved panel or a brand diagnostic", () => {
     const improvements = [

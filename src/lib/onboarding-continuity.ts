@@ -113,9 +113,30 @@ export type FirstStep =
   | { kind: "describeAudience"; subject: string }
   | { kind: "connectSite"; subject: string };
 
-function host(url: string): string {
+/** Display a public-looking site name only. No lookup or connection occurs.
+ * Reject malformed authorities before URL can silently repair them. */
+export function onboardingWebsiteHost(value: unknown): string {
+  if (typeof value !== "string" || value.length > 2048 || /[\p{Cc}\p{Cf}]/u.test(value)) return "";
+  const raw = value.trim();
+  if (!raw || /[\s\\]/.test(raw)) return "";
+  const authority = raw.replace(/^https?:\/\//i, "").split(/[/?#]/, 1)[0];
+  if (!authority || /[@%]/.test(authority) || authority.endsWith(":")) return "";
   try {
-    return new URL(url.startsWith("http") ? url : `https://${url}`).hostname.replace(/^www\./, "");
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : "https://" + raw);
+    if (url.username || url.password || url.port) return "";
+    const hostname = url.hostname.replace(/\.$/, "");
+    const subject = hostname.replace(/^www\./, "");
+    const labels = subject.split(".");
+    const suffix = labels.at(-1) ?? "";
+    if (
+      hostname.length > 253 ||
+      labels.length < 2 ||
+      labels.some((s) => !/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(s)) ||
+      !/^(?:[a-z]{2,63}|xn--[a-z0-9-]+)$/.test(suffix) ||
+      /^(?:localhost|local|internal|test|invalid|onion|home|lan)$/.test(suffix)
+    )
+      return "";
+    return subject;
   } catch {
     return "";
   }
@@ -128,7 +149,7 @@ export function firstUsefulStep(
 ): FirstStep {
   const named = services.filter((service) => service.name.trim());
   if (!named.length) return { kind: "addService" };
-  const site = host(project.websiteUrl?.trim() ?? "");
+  const site = onboardingWebsiteHost(project.websiteUrl);
   if (!site) return { kind: "addWebsite" };
   if (!project.targetAudience?.trim()) {
     const top = named.find((service) => service.priority === "High") ?? named[0];

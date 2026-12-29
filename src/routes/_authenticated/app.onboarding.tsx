@@ -59,6 +59,7 @@ import { translate, useAppLanguage } from "@/i18n";
 import { continuityText, type ContinuityKey } from "@/i18n/onboarding-continuity";
 import {
   firstUsefulStep,
+  onboardingWebsiteHost,
   paidPlanInterest,
   type FirstStep,
   type PaidPlanId,
@@ -184,14 +185,6 @@ function initialData(): WizardData {
     competitorUrls: ["", "", ""],
     growthGoals: [],
   };
-}
-
-function hostFromUrl(url: string): string {
-  try {
-    return new URL(url.startsWith("http") ? url : `https://${url}`).hostname.replace(/^www\./, "");
-  } catch {
-    return "";
-  }
 }
 
 function OnboardingWizard() {
@@ -507,7 +500,7 @@ function OwnedOnboardingWizard({
 
   function buildProjectPayload(): Omit<Project, "id"> {
     return {
-      name: w.businessName.trim() || hostFromUrl(w.websiteUrl) || "My project",
+      name: w.businessName.trim() || onboardingWebsiteHost(w.websiteUrl) || "My project",
       websiteUrl: w.websiteUrl.trim(),
       businessName: w.businessName.trim(),
       businessType: w.businessType.trim(),

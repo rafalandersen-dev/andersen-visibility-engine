@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { answerEvidenceSchema } from "./answer-evidence";
+import { instantKey } from "./schedule-instant";
 import {
   countDistinctSubstantiveChanges,
   isVerifiedImprovement,
@@ -223,9 +224,11 @@ function isMillisecondPrecise(iso: string): boolean {
  * Used to compare two capture instants by VALUE at the supported precision at intake, so TS admission and
  * the SQL guard agree; the raw stored string is never rewritten. */
 export function supportedInstantMs(iso: string): number | null {
-  const ms = Date.parse(iso);
-  if (!Number.isFinite(ms) || !isMillisecondPrecise(iso)) return null;
-  return ms;
+  if (typeof iso !== "string" || !isMillisecondPrecise(iso)) return null;
+  // Older captures may pad exact milliseconds with extra zeros. Validate
+  // the calendar and explicit database offset without changing stored text.
+  const value = iso.replace(/(\.\d{3})0+(?=Z|[+-])/, "$1");
+  return instantKey(value) === null ? null : Date.parse(value);
 }
 /** The Stockholm wall-clock day-number (days since the epoch for the local Y-M-D) and MILLISECOND-of-day
  * for an instant, or null if unparseable. The weekly cadence is checked on these LOCAL parts to the
@@ -877,10 +880,18 @@ export function comparablePairs(
   // separate approved run, which this function does not receive or authorize.
   if (panel.kind !== "discovery") return refusal("discovery_panel_required");
   if (
-    [rounds.baseline, rounds.followUp].some(
-      (round) => !Number.isInteger(round) || round < 1 || round > panel.rounds,
-    ) ||
-    rounds.followUp < rounds.baseline
+    rounds.baseline === rounds.followUp &&
+    Number.isInteger(rounds.baseline) &&
+    rounds.baseline >= 1 &&
+    rounds.baseline <= panel.rounds
+  )
+    return refusal("baseline_and_follow_up_same_round");
+  // §5.3 fixes the final retest to weeks 1 and 4. Weeks 2 and 3 remain
+  // available in panelCounts as context, including when a final slot is missing.
+  if (
+    panel.rounds !== DISCOVERY_ROUNDS ||
+    rounds.baseline !== 1 ||
+    rounds.followUp !== DISCOVERY_ROUNDS
   )
     return refusal("comparison_rounds_invalid");
   // Bind each verified improvement to this panel/client through its findings and baseline
@@ -890,9 +901,8 @@ export function comparablePairs(
   const boundAt = new Map<Improvement, number>();
   let firstBaselineCutoff = Infinity;
   for (const live of improvements) {
-    // Only a LIVE owner_attested improvement is counted; a downgraded status (approval revoked, baseline
-    // deleted, finding dismissed/dissented, source forgotten) drops it here even though its immutable record
-    // is unchanged (finding 4063851250). Everything below reads the immutable record's structure.
+    // Use live eligibility for both inspection paths. Revoked approvals,
+    // removed baselines and disputes can invalidate an immutable record.
     if (!isVerifiedImprovement(live)) continue;
     const imp = live.record;
     // Duplicate detection is semantic too: a mixed-case repeat of the same finding/baseline UUID is a
@@ -946,7 +956,6 @@ export function comparablePairs(
     countDistinctSubstantiveChanges(
       bound.filter((imp) => (boundAt.get(imp) ?? Number.NaN) < instant),
     );
-  const sameRound = rounds.baseline === rounds.followUp;
   const pairs: Array<{ questionId: string; baseline: ReviewedCapture; followUp: ReviewedCapture }> =
     [];
   const missing: Array<{ questionId: string; reason: string }> = [];
@@ -960,11 +969,6 @@ export function comparablePairs(
           c.citationsComplete &&
           c.ownCitation !== null,
       );
-    // A round cannot be its own baseline and follow-up; that would compare a capture with itself.
-    if (sameRound) {
-      missing.push({ questionId: q.id, reason: "baseline_and_follow_up_same_round" });
-      continue;
-    }
     const baseline = eligible(rounds.baseline);
     const followUp = eligible(rounds.followUp);
     if (!baseline) {
