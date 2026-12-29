@@ -91,18 +91,18 @@ export const saveCitationImprovementFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }) => {
     if (context.userId !== data.expectedOwnerId) throw Error("evidence_owner_changed");
-    return (await import("./citation-record.server")).saveCitationImprovement(
-      { ownerId: context.userId, projectId: data.projectId },
-      {
-        scope: data.scope,
-        improvement: data.improvement,
-        binding: data.binding,
-        changeBinding: data.changeBinding,
-        expectedVersion: data.expectedVersion ?? null,
-        expectedHeadId: data.expectedHeadId ?? null,
-        expectedFindingRowIds: data.expectedFindingRowIds ?? null,
-      },
-    );
+    const target = { ownerId: context.userId, projectId: data.projectId };
+    const input = {
+      scope: data.scope,
+      improvement: data.improvement,
+      binding: data.binding,
+      changeBinding: data.changeBinding,
+      expectedVersion: data.expectedVersion ?? null,
+      expectedHeadId: data.expectedHeadId ?? null,
+      expectedFindingRowIds: data.expectedFindingRowIds ?? null,
+    };
+    await (await import("./study-baselines.server")).confirmStudyBaselines(target, input);
+    return (await import("./citation-record.server")).saveCitationImprovement(target, input);
   });
 export const readCitationImprovementsFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])

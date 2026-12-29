@@ -9,6 +9,7 @@
  * observation, never independent proof; identities are the store's own (no UUID alias is fabricated).
  */
 import { z } from "zod";
+import { beforeChange } from "./study-baselines";
 import {
   findingPriority,
   improvementSchema,
@@ -220,11 +221,10 @@ export function bindingFromAttempt(row: EvidenceRow): CitationPublicationBinding
 /** Baseline captures must PRECEDE the publication (server authoritative; UI pre-check). */
 export function eligibleBaselines<T extends { id: string; capturedAt: string }>(
   answers: readonly T[],
-  publishedAt: string | null,
+  when: string | null,
+  publishedAt?: string | null,
 ): T[] {
-  if (!publishedAt) return [];
-  const p = Date.parse(publishedAt);
-  return answers.filter((a) => Date.parse(a.capturedAt) < p);
+  return answers.filter((a) => beforeChange(a.capturedAt, when, publishedAt));
 }
 export interface ImprovementDraft {
   improvementId: string;
@@ -349,7 +349,11 @@ export function buildImprovementPayload(
     issues.push("approval_unavailable");
   if (attempt) {
     const eligible = new Set(
-      eligibleBaselines(deps.answers, attempt.finishedAt ?? attempt.startedAt).map((a) => a.id),
+      eligibleBaselines(
+        deps.answers,
+        attempt.finishedAt ?? attempt.startedAt,
+        attempt.outcomeData?.publishedAt,
+      ).map((a) => a.id),
     );
     if (draft.baselineCaptureIds.some((id) => !eligible.has(id)))
       issues.push("baseline_after_publication");

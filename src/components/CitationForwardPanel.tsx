@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useT } from "@/i18n";
+import { useT, useAppLanguage } from "@/i18n";
 import { Button } from "./ui/button";
-import { readAnswerEvidenceFn } from "@/lib/answer-evidence.functions";
+import { readResolvedCapturesFn } from "@/lib/citation-protocol.functions";
+import { currentStudyBaselines, selectedStudy } from "@/lib/study-baselines";
+import { baselineCopy } from "@/i18n/study-baselines";
 import { readPublicationApprovalProvenanceFn } from "@/lib/citation-approval.functions";
 import { readProjectTeamRosterFn } from "@/lib/project-team.functions";
 import { readChangeArtifactsFn } from "@/lib/citation-change.functions";
@@ -145,12 +147,6 @@ export function CitationForwardPanel({
     staleTime: 0,
     retry: false,
   });
-  const answers = useQuery({
-    queryKey: ["answer-evidence", ownerId, projectId],
-    queryFn: () => readAnswerEvidenceFn({ data: scope }),
-    staleTime: 0,
-    retry: false,
-  });
   const improvements = useQuery({
     queryKey: ["citation-improvements", ownerId, projectId],
     queryFn: () => readCitationImprovementsFn({ data: scope }),
@@ -181,10 +177,6 @@ export function CitationForwardPanel({
   const rows = useMemo(() => findings.data?.findings ?? [], [findings.data]);
   const heads = useMemo(() => headRows(rows).filter((r) => r.decision !== "dismissed"), [rows]);
   const attempts = useMemo(() => evidence.data?.items ?? [], [evidence.data]);
-  const answerRows = useMemo(
-    () => (answers.data?.answers ?? []).map((a) => ({ id: a.id, capturedAt: a.input.capturedAt })),
-    [answers.data],
-  );
   const list = useMemo(() => improvements.data?.improvements ?? [], [improvements.data]);
   const pinned = useMemo(() => pinnedTasks(opportunities), [opportunities]);
   // Codex N2/S3: the approver of the chosen attempt's exact asset version comes from the owner-scoped provenance
@@ -210,6 +202,44 @@ export function CitationForwardPanel({
   const draftReceipt = draftArtifact
     ? (draftArtifact.receipts.find((r) => r.id === draft?.changeReceiptId) ?? null)
     : null;
+  const copy = baselineCopy[useAppLanguage()];
+  // A project may contain unrelated prompts, older versions and corrected
+  // answers. Query the same resolved snapshot as the panel view, on demand.
+  const answers = useQuery({
+    queryKey: ["citation-coverage", ownerId, projectId],
+    queryFn: () => readResolvedCapturesFn({ data: scope }),
+    enabled: !!draft && (!!draftAttempt || !!draftReceipt),
+    staleTime: 0,
+    retry: false,
+  });
+  const source = changeMode ? artifacts : evidence;
+  const baseline = (() => {
+    if (!draft?.findingRowIds.length || !(draft.publicationId || draft.changeReceiptId))
+      return { kind: "select", options: [] } as const;
+    if (!source.isFetching && !source.isPending && !draftAttempt && !draftReceipt)
+      return { kind: "unavailable", options: [] } as const;
+    const reads = [findings, source, answers];
+    if (reads.some((q) => q.isError || q.isPaused))
+      return { kind: "unavailable", options: [] } as const;
+    if (reads.some((q) => q.isPending || q.isFetching))
+      return { kind: "loading", options: [] } as const;
+    if (!answers.data || (draftReceipt && !draftReceipt.current))
+      return { kind: "unavailable", options: [] } as const;
+    const study = selectedStudy(draft.findingRowIds, heads);
+    const resolved = study && currentStudyBaselines(study, answers.data);
+    if (!resolved) return { kind: "unavailable", options: [] } as const;
+    const options = draftAttempt
+      ? eligibleBaselines(
+          resolved,
+          draftAttempt.finishedAt ?? draftAttempt.startedAt,
+          draftAttempt.outcomeData?.publishedAt,
+        )
+      : eligibleBaselines(resolved, draftReceipt!.performedAt);
+    return { kind: options.length ? "ready" : "empty", options } as const;
+  })();
+  const baselineOptions = baseline.options;
+  const missingChoice =
+    draft?.baselineCaptureIds.some((id) => !baselineOptions.some((a) => a.id === id)) ?? false;
   const provenance = useQuery({
     queryKey: [
       "publication-approval-provenance",
@@ -327,20 +357,20 @@ export function CitationForwardPanel({
     dispatch({ type: "start", draft: d });
   }
   function review() {
-    if (!draft) return;
+    if (!draft || missingChoice) return;
     dispatch({
       type: "review",
       result: buildImprovementPayload(draft, {
         rows,
         attempts,
-        answers: answerRows,
+        answers: baselineOptions,
         approvals,
         artifacts: artifacts.data?.artifacts,
       }),
     });
   }
   async function save() {
-    if (!draft || !reviewed || busy) return;
+    if (!draft || !reviewed || busy || missingChoice) return;
     setBusy(true);
     const startedFor = identity;
     dispatch({ type: "saveStarted" });
@@ -377,6 +407,8 @@ export function CitationForwardPanel({
         } catch {
           /* the conflict message alone is honest: no continuation without a read head */
         }
+      } else if (code === "citation_improvement_baseline_unresolved") {
+        refreshStudyEvidence(qc, ownerId, projectId);
       } else if (code === "citation_improvement_finding_stale") {
         // The reviewed finding rows moved: refresh the finding list so the form shows the current versions;
         // the owner must choose them explicitly and review again (nothing was written).
@@ -386,13 +418,14 @@ export function CitationForwardPanel({
       if (alive.current) setBusy(false);
     }
   }
-  const baselineOptions = draftAttempt
-    ? eligibleBaselines(answerRows, draftAttempt.finishedAt ?? draftAttempt.startedAt)
-    : draftReceipt
-      ? eligibleBaselines(answerRows, draftReceipt.performedAt)
-      : [];
   const draftTask = draft ? (opportunities.find((o) => o.id === draft.taskId) ?? null) : null;
   const draftPins = draftTask ? pinnedRowsOf(draftTask, rows) : [];
+  // The selectable head may advance twice. Preserve the owner's choice until
+  // they explicitly release a pin that the current task no longer displays.
+  const orphanPins =
+    draft?.findingRowIds.filter(
+      (id) => !draftPins.some((pin) => pin.rowId === id || pin.currentHead?.id === id),
+    ) ?? [];
   const toggleRow = (rowId: string, on: boolean) =>
     dispatch({
       type: "edit",
@@ -630,6 +663,7 @@ export function CitationForwardPanel({
                       scope: reviewed.scope,
                       improvement: reviewed.improvement,
                       binding: reviewed.binding,
+                      changeBinding: reviewed.changeBinding,
                       expectedFindingRowIds: reviewed.expectedFindingRowIds,
                       expectedVersion: draft.expectedVersion,
                       expectedHeadId: draft.expectedHeadId,
@@ -650,7 +684,16 @@ export function CitationForwardPanel({
                 </Button>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" disabled={busy} onClick={() => void save()}>
+                {missingChoice && (
+                  <p role="alert">
+                    {baseline.kind === "loading"
+                      ? t("citationForward.common.loading")
+                      : baseline.kind === "unavailable"
+                        ? copy.unavailable
+                        : copy.stale}
+                  </p>
+                )}
+                <Button size="sm" disabled={busy || missingChoice} onClick={() => void save()}>
                   {errorKey
                     ? t("citationForward.improvement.retry")
                     : t("citationForward.improvement.save")}
@@ -686,7 +729,7 @@ export function CitationForwardPanel({
                       <label className="flex items-center gap-2">
                         <input
                           type="checkbox"
-                          disabled={!bindable}
+                          disabled={!bindable && !draft.findingRowIds.includes(p.rowId)}
                           checked={draft.findingRowIds.includes(p.rowId)}
                           onChange={(e) => toggleRow(p.rowId, e.target.checked)}
                         />
@@ -720,6 +763,19 @@ export function CitationForwardPanel({
                     </div>
                   );
                 })}
+                {orphanPins.map((id) => (
+                  <Button
+                    key={id}
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-remove-orphan-pin
+                    className="max-w-full h-auto whitespace-normal break-all"
+                    onClick={() => toggleRow(id, false)}
+                  >
+                    {copy.removeFinding} · {id}
+                  </Button>
+                ))}
               </fieldset>
               <fieldset className="space-y-1">
                 <legend className="font-medium text-foreground/70">
@@ -856,19 +912,25 @@ export function CitationForwardPanel({
                   }
                 />
               </label>
-              <fieldset className="space-y-1">
+              <fieldset className="space-y-1" data-baseline-status={baseline.kind}>
                 <legend className="font-medium text-foreground/70">
                   {t("citationForward.improvement.baselines")}
                 </legend>
-                {!draftAttempt && !draftReceipt ? null : baselineOptions.length === 0 ? (
-                  <p className="text-muted-foreground">
-                    {t("citationForward.improvement.baselinesNone")}
+                {baseline.kind !== "ready" ? (
+                  <p
+                    className="text-muted-foreground"
+                    role={baseline.kind === "unavailable" ? "alert" : "status"}
+                  >
+                    {baseline.kind === "loading"
+                      ? t("citationForward.common.loading")
+                      : copy[baseline.kind]}
                   </p>
                 ) : (
                   baselineOptions.map((a) => (
                     <label key={a.id} className="flex items-center gap-2">
                       <input
                         type="checkbox"
+                        data-baseline-option
                         checked={draft.baselineCaptureIds.includes(a.id)}
                         onChange={(e) =>
                           dispatch({
@@ -887,6 +949,31 @@ export function CitationForwardPanel({
                     </label>
                   ))
                 )}
+                {missingChoice &&
+                  baseline.kind !== "loading" &&
+                  baseline.kind !== "unavailable" && (
+                    <>
+                      <p role="alert">{copy.stale}</p>
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        type="button"
+                        data-clear-baselines
+                        onClick={() =>
+                          dispatch({
+                            type: "edit",
+                            patch: {
+                              baselineCaptureIds: draft.baselineCaptureIds.filter((id) =>
+                                baselineOptions.some((a) => a.id === id),
+                              ),
+                            },
+                          })
+                        }
+                      >
+                        {copy.clear}
+                      </Button>
+                    </>
+                  )}
                 <p className="text-muted-foreground">
                   {t("citationForward.improvement.baselinesHint")}
                 </p>
@@ -899,7 +986,7 @@ export function CitationForwardPanel({
                 </ul>
               ) : null}
               <div className="flex flex-wrap gap-2">
-                <Button size="sm" type="submit" disabled={busy}>
+                <Button size="sm" type="submit" disabled={busy || missingChoice}>
                   {t("citationForward.improvement.review")}
                 </Button>
                 <Button
@@ -935,12 +1022,27 @@ export function CitationForwardPanel({
         initialOpen={initialOpenImprovementId ?? null}
         artifacts={{
           data: artifacts.data?.artifacts,
-          isError: artifacts.isError,
-          isPending: artifacts.isPending,
+          isError: artifacts.isError || artifacts.isPaused,
+          isPending: artifacts.isPending || artifacts.isFetching,
         }}
       />
     </section>
   );
+}
+
+function refreshStudyEvidence(
+  qc: ReturnType<typeof useQueryClient>,
+  ownerId: string,
+  projectId: string,
+) {
+  for (const key of [
+    "citation-coverage",
+    "publication-evidence",
+    "publication-approval-provenance",
+    "citation-change-artifacts",
+  ]) {
+    void qc.invalidateQueries({ queryKey: [key, ownerId, projectId] });
+  }
 }
 
 function ImprovementList({
@@ -1039,7 +1141,15 @@ function ImprovementList({
     );
     return exact ? { state: "fields", fields: exact.fields } : { state: "unavailable", fields: {} };
   })();
-  const positiveAllowed = !d?.changeBinding || ownerContent.state === "fields";
+  const positiveAllowed =
+    !isError &&
+    !isPending &&
+    !paused &&
+    !refreshing &&
+    !detail.isFetching &&
+    !detail.isPaused &&
+    !detail.isError &&
+    (!d?.changeBinding || ownerContent.state === "fields");
   const [showSnapshot, setShowSnapshot] = useState(false);
   const snapshot = useQuery({
     queryKey: [
@@ -1062,7 +1172,8 @@ function ImprovementList({
   }, [open]);
 
   async function recordInspection(detailNow: CitationImprovementDetail) {
-    if (!checkResult || busy) return;
+    if (!checkResult || busy || (checkResult === "shows_approved_content" && !positiveAllowed))
+      return;
     let request: InspectionRequest;
     if (pending && pending.detailId === detailNow.id) {
       request = pending.request;
@@ -1097,11 +1208,21 @@ function ImprovementList({
       setNote(forwardErrorKey(code));
       if (
         code === "citation_improvement_version_conflict" ||
+        code === "citation_improvement_baseline_unresolved" ||
         code === "citation_improvement_finding_stale"
       ) {
-        // The displayed row is no longer the head, or its bound findings moved: drop the frozen request (an
-        // identical retry cannot succeed) and refresh the list so the current version can be opened.
-        setPending(null);
+        // Refresh the reviewed version and its dependencies. An unconfirmed baseline
+        // must never be silently rebound to a corrected observation.
+        if (code === "citation_improvement_baseline_unresolved") {
+          // A read can fail transiently. Keep the exact inspection for an
+          // explicit retry, unless the owner changes their answer or row.
+          refreshStudyEvidence(qc, ownerId, projectId);
+        } else {
+          setPending(null);
+        }
+        void qc.invalidateQueries({
+          queryKey: ["citation-improvement", ownerId, projectId, detailNow.id],
+        });
         void qc.invalidateQueries({ queryKey: ["citation-improvements", ownerId, projectId] });
         void qc.invalidateQueries({ queryKey: ["citation-findings", ownerId, projectId] });
       }
