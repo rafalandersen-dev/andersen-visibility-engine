@@ -728,3 +728,213 @@ describe("scheduled published update at fire time", () => {
     });
   });
 });
+
+describe("scheduler claim and saved version before a connector starts", () => {
+  const claim = (publishAt: string | undefined, queueId = QUEUE) =>
+    publishAssetServerSide(owner, "a", {
+      actor: { actorId: owner, initiator: "scheduler" },
+      projectId: "p",
+      queueId,
+      publishAt,
+    });
+  it.each([
+    "duplicate project",
+    "duplicate article",
+    "held",
+    "other row",
+    "missing time",
+    "moved time",
+    "conflicting ID",
+    "missing destination",
+    "lost intent",
+    "spent",
+    "invalid ID",
+  ] as const)("does not call a connector or report a new publication for %s", async (state) => {
+    seed(armed());
+    if (state === "duplicate project") (h.store.data.projects as object[]).push({ id: "p" });
+    if (state === "duplicate article")
+      (h.store.data.content as ContentAsset[]).push({ ...armed(), projectId: "another" });
+    if (state === "held") stored().scheduledPublishStatus = "review_required";
+    if (state === "conflicting ID")
+      stored().scheduledPublishQueueId = "00000000-0000-4000-8000-0000000000bc";
+    if (state === "missing destination") {
+      stored().liveUrl = undefined;
+      stored().publishExternalId = undefined;
+      stored().wordpressPostId = undefined;
+      stored().scheduledPublishedUpdate = undefined;
+    }
+    if (state === "lost intent") stored().scheduledPublishedUpdate = undefined;
+    if (state === "spent") {
+      stored().scheduledPublishedUpdate = undefined;
+      stored().scheduledPublishAt = undefined;
+      stored().scheduledPublishStatus = undefined;
+    }
+    if (state === "invalid ID")
+      stored().scheduledPublishedUpdate = { ...stored().scheduledPublishedUpdate!, queueId: "bad" };
+    const before = structuredClone(h.store);
+    const id =
+      state === "other row"
+        ? "00000000-0000-4000-8000-0000000000bb"
+        : state === "invalid ID"
+          ? "bad"
+          : QUEUE;
+    await expect(
+      claim(
+        state === "missing time"
+          ? undefined
+          : state === "moved time"
+            ? "2026-11-17T08:00:00.000001Z"
+            : live.scheduledPublishAt,
+        id,
+      ),
+    ).rejects.toMatchObject({ permanent: true, bookingUnconfirmed: true });
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.approved).not.toHaveBeenCalled();
+    expect(h.store).toEqual(before);
+  });
+  it.each([true, false])(
+    "allows a current first send (saved queue ID %s) and blocks replay",
+    async (bound) => {
+      seed({
+        ...live,
+        livePublishStatus: undefined,
+        livePublishedAt: undefined,
+        liveUrl: undefined,
+        wordpressPostId: undefined,
+        publishPlatform: undefined,
+        publishExternalId: undefined,
+        scheduledPublishQueueId: bound ? QUEUE : undefined,
+      });
+      await expect(claim(live.scheduledPublishAt)).resolves.toMatchObject({
+        liveUrl: live.liveUrl,
+      });
+      expect(stored()).toMatchObject({ livePublishStatus: "published", wordpressPostId: 77 });
+      expect(stored().scheduledPublishAt).toBeUndefined();
+      await expect(claim(live.scheduledPublishAt)).rejects.toMatchObject({
+        permanent: true,
+        bookingUnconfirmed: true,
+      });
+      expect(h.wp).toHaveBeenCalledOnce();
+      expect(h.approved).toHaveBeenCalledOnce();
+    },
+  );
+  it("rejects mismatched actors before checking approval", async () => {
+    seed(armed());
+    await expect(
+      publishAssetServerSide(owner, "a", {
+        projectId: "p",
+        actor: { actorId: "other", initiator: "scheduler" },
+        queueId: QUEUE,
+        publishAt: live.scheduledPublishAt,
+      }),
+    ).rejects.toMatchObject({ permanent: true, bookingUnconfirmed: true });
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.approved).not.toHaveBeenCalled();
+  });
+  it("uses the exact saved update even with a different UTC offset", async () => {
+    seed(armed());
+    await expect(claim("2026-11-17T09:00:00+01:00")).resolves.toMatchObject({
+      liveUrl: live.liveUrl,
+    });
+    expect(h.wp).toHaveBeenCalledOnce();
+    expect(h.wp.mock.calls[0][0]).toMatchObject({ postId: 77 });
+    expect(stored().scheduledPublishAt).toBeUndefined();
+  });
+});
+
+describe("automatic first send after the queue committed but the editor write was lost", () => {
+  const automatic = (patch: Partial<ContentAsset> = {}) => {
+    seed(
+      {
+        ...live,
+        livePublishStatus: undefined,
+        livePublishedAt: undefined,
+        liveUrl: undefined,
+        wordpressPostId: undefined,
+        publishPlatform: undefined,
+        publishExternalId: undefined,
+        scheduledPublishAt: undefined,
+        scheduledPublishStatus: undefined,
+        autoSchedulerPlannedAt: live.scheduledPublishAt,
+        ...patch,
+      },
+      { autoScheduler: { enabled: true, mode: "auto_publish" } },
+    );
+  };
+  const claim = (claimedAt: string | undefined) =>
+    publishAssetServerSide(owner, "a", {
+      projectId: "p",
+      queueId: QUEUE,
+      publishAt: "2026-11-17T09:00:00+01:00",
+      claimedAt,
+      actor: { actorId: owner, initiator: "scheduler" },
+    });
+  it.each(["weekly", "monthly"])(
+    "accepts an approved %s slot exactly once with a matching current claim",
+    async (cadence) => {
+      automatic(cadence === "monthly" ? { autoScheduledFor: "2026-11" } : {});
+      await expect(claim("2026-11-17T08:00:00.000001Z")).resolves.toMatchObject({
+        liveUrl: live.liveUrl,
+      });
+      expect(h.approved).toHaveBeenCalledOnce();
+      expect(h.sources).toHaveBeenCalledOnce();
+      await expect(claim("2026-11-17T08:00:00.000001Z")).rejects.toMatchObject({ permanent: true });
+      expect(h.wp).toHaveBeenCalledOnce();
+    },
+  );
+  it.each([
+    "missing claim",
+    "early claim",
+    "wrong time",
+    "no plan",
+    "mirror conflict",
+    "partial mirror",
+    "old failure",
+    "partial update",
+    "prior destination",
+    "earlier attempt",
+    "source hold",
+    "approval hold",
+    "disabled",
+    "review mode",
+  ] as const)("refuses %s without using the planned time as permission", async (state) => {
+    automatic();
+    if (state === "wrong time") stored().autoSchedulerPlannedAt = "2026-11-17T08:00:00.000001Z";
+    if (state === "no plan") stored().autoSchedulerPlannedAt = undefined;
+    if (state === "mirror conflict") stored().scheduledPublishAt = "2026-11-18T08:00:00Z";
+    if (state === "partial mirror") stored().scheduledPublishStatus = "pending";
+    if (state === "old failure") stored().scheduledPublishError = "unconfirmed";
+    if (state === "partial update")
+      stored().scheduledPublishedUpdate = armed().scheduledPublishedUpdate;
+    if (state === "prior destination") stored().wordpressPostId = 77;
+    if (state === "earlier attempt") stored().livePublishAttemptedAt = "2026-11-10T08:00:00Z";
+    if (state === "source hold") stored().sourceHeldPublishAt = live.scheduledPublishAt;
+    if (state === "approval hold") stored().scheduledPublishStatus = "review_required";
+    if (state === "disabled" || state === "review mode")
+      (h.store.data.projects as { autoScheduler: object }[])[0].autoScheduler = {
+        enabled: state !== "disabled",
+        mode: state === "review mode" ? "review" : "auto_publish",
+      };
+    const before = structuredClone(h.store);
+    await expect(
+      claim(
+        state === "missing claim"
+          ? undefined
+          : state === "early claim"
+            ? "2026-11-17T07:59:59.999999Z"
+            : "2026-11-17T08:00:00Z",
+      ),
+    ).rejects.toMatchObject({ permanent: true, bookingUnconfirmed: true });
+    expect(h.wp).not.toHaveBeenCalled();
+    expect(h.store).toEqual(before);
+  });
+  it("still checks the current approval before contacting a connector", async () => {
+    automatic();
+    h.approved.mockRejectedValueOnce(new Error("publication_approval_required"));
+    await expect(claim(live.scheduledPublishAt)).rejects.toMatchObject({
+      permanent: true,
+      publicationHold: true,
+    });
+    expect(h.wp).not.toHaveBeenCalled();
+  });
+});

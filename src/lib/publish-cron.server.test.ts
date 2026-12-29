@@ -17,6 +17,7 @@ vi.mock("./publish.server", () => ({
 import { PublishPreflightCapacityError } from "./publish-outcome";
 import { runScheduledPublishes } from "./publish-cron.server";
 const bookedAt = "2026-09-10T09:00:00+00:00";
+const currentClaim = { status: "publishing", publish_at: bookedAt, claimed_at: bookedAt };
 beforeEach(() => {
   vi.resetAllMocks();
   mocked.update.mockReturnValue({ eq: mocked.eq });
@@ -28,11 +29,11 @@ beforeEach(() => {
         ? [
             {
               id: "row",
+              ...currentClaim,
               user_id: "owner",
               project_id: "p",
               asset_id: "a",
               attempts: 1,
-              publish_at: bookedAt,
             },
           ]
         : [],
@@ -43,6 +44,7 @@ describe("scheduled publication refresh budget", () => {
   it("starts all twenty due rows before awaiting slow source checks, and records every outcome", async () => {
     const rows = Array.from({ length: 20 }, (_, i) => ({
       id: `row${i}`,
+      ...currentClaim,
       user_id: `owner${i}`,
       project_id: "p",
       asset_id: `a${i}`,
@@ -92,8 +94,22 @@ describe("scheduled publication refresh budget", () => {
       data:
         name === "claim_scheduled_publishes"
           ? [
-              { id: "held", user_id: "owner", project_id: "p", asset_id: "held", attempts: 1 },
-              { id: "ready", user_id: "other", project_id: "p", asset_id: "ready", attempts: 1 },
+              {
+                id: "held",
+                ...currentClaim,
+                user_id: "owner",
+                project_id: "p",
+                asset_id: "held",
+                attempts: 1,
+              },
+              {
+                id: "ready",
+                ...currentClaim,
+                user_id: "other",
+                project_id: "p",
+                asset_id: "ready",
+                attempts: 1,
+              },
             ]
           : [],
       error: null,
@@ -140,11 +156,11 @@ it("defers preflight failures with a separate retry budget and preserves connect
         ? [
             {
               id: "row",
+              ...currentClaim,
               user_id: "owner",
               project_id: "p",
               asset_id: "a",
               attempts: 3,
-              publish_at: bookedAt,
             },
           ]
         : [],
@@ -180,6 +196,8 @@ it("passes the claimed queue row id so only that row can authorise a live update
     actor: { actorId: "owner", initiator: "scheduler" },
     projectId: "p",
     queueId: "row",
+    publishAt: bookedAt,
+    claimedAt: bookedAt,
   });
 });
 
@@ -190,6 +208,7 @@ it.each(["attempts", "age"])("parks unavailable preflight after its %s limit", a
         ? [
             {
               id: "row",
+              ...currentClaim,
               user_id: "owner",
               project_id: "p",
               asset_id: "a",
@@ -216,6 +235,7 @@ it("backs off repeated preflight failures without changing the requested publica
         ? [
             {
               id: "row",
+              ...currentClaim,
               user_id: "owner",
               project_id: "p",
               asset_id: "a",
@@ -294,8 +314,22 @@ it.each(["late success", "late rejection"])(
       data:
         name === "claim_scheduled_publishes"
           ? [
-              { id: "slow", user_id: "owner", project_id: "p", asset_id: "a", attempts: 1 },
-              { id: "ready", user_id: "other", project_id: "p", asset_id: "b", attempts: 1 },
+              {
+                id: "slow",
+                ...currentClaim,
+                user_id: "owner",
+                project_id: "p",
+                asset_id: "a",
+                attempts: 1,
+              },
+              {
+                id: "ready",
+                ...currentClaim,
+                user_id: "other",
+                project_id: "p",
+                asset_id: "b",
+                attempts: 1,
+              },
             ]
           : [],
       error: null,
@@ -488,4 +522,121 @@ it("leaves parked work untouched while processing a separate confirmed claim", a
     expect.objectContaining({ queueId: "row", projectId: "p" }),
   );
   expect(mocked.eq).toHaveBeenCalledExactlyOnceWith("id", "row");
+});
+
+it.each([true, false])(
+  "parks only an unmatched claim and leaves the workspace alone (saved %s)",
+  async (saved) => {
+    mocked.publish.mockRejectedValueOnce(
+      Object.assign(new Error("booking changed"), { permanent: true, bookingUnconfirmed: true }),
+    );
+    if (!saved) mocked.eq.mockRejectedValueOnce(new Error("queue unavailable"));
+    expect(await runScheduledPublishes()).toMatchObject({
+      failed: saved ? 1 : 0,
+      recordingFailed: 1,
+      published: 0,
+      retrying: 0,
+    });
+    expect(mocked.update).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ status: "failed", retry_after: null }),
+    );
+    expect(mocked.eq).toHaveBeenCalledExactlyOnceWith("id", "row");
+    expect(mocked.failure).not.toHaveBeenCalled();
+    expect(mocked.publish).toHaveBeenCalledOnce();
+  },
+);
+
+it.each(["pending", "failed", "review_required", "published", "cancelled", "unknown", undefined])(
+  "ignores a non-publishing row (%s) without editing its booking",
+  async (status) => {
+    const row = {
+      ...currentClaim,
+      user_id: "owner",
+      project_id: "p",
+      asset_id: "a",
+      id: "row",
+      status,
+      attempts: 1,
+    };
+    mocked.rpc.mockImplementation(async (name) => ({
+      data: name === "claim_scheduled_publishes" ? [row] : [],
+      error: null,
+    }));
+    expect(await runScheduledPublishes()).toMatchObject({
+      published: 0,
+      recordingFailed: 1,
+      retrying: 0,
+    });
+    expect(mocked.publish).not.toHaveBeenCalled();
+    expect(mocked.failure).not.toHaveBeenCalled();
+    expect(mocked.update).not.toHaveBeenCalled();
+  },
+);
+it.each(["id", "asset", "time", "missing claim", "early claim"] as const)(
+  "isolates a contradictory %s without suppressing a healthy claim",
+  async (key) => {
+    const row = {
+      ...currentClaim,
+      user_id: "owner",
+      project_id: "p",
+      asset_id: "a",
+      id: "row",
+      attempts: 1,
+    };
+    const ready = { ...row, user_id: "other", project_id: "z", asset_id: "b", id: "ready" };
+    const bad =
+      key === "id" || key === "asset"
+        ? [
+            row,
+            {
+              ...row,
+              id: key === "id" ? "ROW" : "other",
+              asset_id: key === "asset" ? "a" : "another",
+            },
+          ]
+        : [
+            {
+              ...row,
+              claimed_at:
+                key === "time"
+                  ? "invalid"
+                  : key === "missing claim"
+                    ? undefined
+                    : "2026-09-10T08:59:59.999999Z",
+            },
+          ];
+    mocked.rpc.mockImplementation(async (name) => ({
+      data: name === "claim_scheduled_publishes" ? [...bad, ready] : [],
+      error: null,
+    }));
+    mocked.publish.mockResolvedValueOnce({ publishedAt: bookedAt, platform: "wordpress" });
+    expect(await runScheduledPublishes()).toMatchObject({
+      published: 1,
+      recordingFailed: bad.length,
+      retrying: 0,
+    });
+    expect(mocked.publish).toHaveBeenCalledExactlyOnceWith(
+      "other",
+      "b",
+      expect.objectContaining({ queueId: "ready", claimedAt: bookedAt }),
+    );
+    expect(mocked.failure).not.toHaveBeenCalled();
+    expect(mocked.eq).toHaveBeenCalledExactlyOnceWith("id", "ready");
+  },
+);
+
+it.each([
+  { data: null, error: null },
+  { data: [] },
+  { data: [{}, {}], error: null },
+  { data: [], error: { message: "unavailable" } },
+])("does not retry or report a clean run after an unconfirmed claim %#", async (reply) => {
+  mocked.rpc.mockImplementation(async (name) =>
+    name === "claim_scheduled_publishes" ? reply : { data: [], error: null },
+  );
+  await expect(runScheduledPublishes(1)).rejects.toThrow("claim_failed");
+  expect(mocked.rpc).toHaveBeenCalledTimes(2);
+  expect(mocked.publish).not.toHaveBeenCalled();
+  expect(mocked.failure).not.toHaveBeenCalled();
+  expect(mocked.update).not.toHaveBeenCalled();
 });

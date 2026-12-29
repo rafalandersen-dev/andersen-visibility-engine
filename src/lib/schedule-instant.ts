@@ -9,3 +9,13 @@ export function instantKey(value: string): string | null {
   const whole = Date.parse(parts[1] + parts[3]);
   return Number.isFinite(whole) ? whole + ":" + (parts[2] ?? "").padEnd(6, "0") : null;
 }
+
+/** Database time may carry microseconds even on the same millisecond. */
+export function claimAtOrAfterSlot(publishAt: string, claimedAt?: string) {
+  const due = instantKey(publishAt);
+  const claim = instantKey(claimedAt ?? "");
+  if (!due || !claim) return false;
+  const [when, fraction] = due.split(":");
+  const [at, micros] = claim.split(":");
+  return Number(at) > Number(when) || (at === when && micros >= fraction);
+}

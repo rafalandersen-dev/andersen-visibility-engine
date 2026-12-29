@@ -17,7 +17,8 @@ import {
   type WorkspaceData,
 } from "./workspace.server";
 import { serializePublicationWrite } from "./publication-write.server";
-import { instantKey } from "./schedule-instant";
+import { z } from "zod";
+import { instantKey, claimAtOrAfterSlot } from "./schedule-instant";
 import { hasPriorPublication } from "./scheduled-published-updates";
 import { assertLivePublicationAllowed } from "./publication-authority";
 const mutateWorkspace: typeof mutateWorkspaceUnserialized = (userId, mutate) =>
@@ -69,6 +70,54 @@ export interface ServerPublishResult {
   platform: "wordpress" | "shopify" | "customEndpoint";
 }
 
+const claimedQueueId = z.string().uuid();
+
+function uniqueScheduledTarget(data: WorkspaceData, assetId: string, projectId: string) {
+  return (
+    Array.isArray(data.content) &&
+    data.content.filter((item) => item?.id === assetId).length === 1 &&
+    Array.isArray(data.projects) &&
+    data.projects.filter((item) => item?.id === projectId).length === 1
+  );
+}
+
+// The automatic queue transaction can commit before a separate editor
+// write times out. The database claim remains authoritative for a first
+// send only. A planned slot never cancels a conflicting schedule or hold.
+function automaticFirstSend(
+  asset: ContentAsset,
+  project: Project,
+  publishAt: string,
+  claimedAt?: string,
+) {
+  if (
+    project.autoScheduler?.enabled !== true ||
+    project.autoScheduler.mode !== "auto_publish" ||
+    asset.status !== "Approved" ||
+    asset.scheduledPublishAt !== undefined ||
+    asset.scheduledPublishStatus !== undefined ||
+    asset.scheduledPublishQueueId !== undefined ||
+    asset.scheduledPublishError !== undefined ||
+    asset.scheduledPublishedUpdate !== undefined ||
+    asset.scheduledUpdateFailure !== undefined ||
+    asset.sourceHeldPublishAt !== undefined ||
+    asset.livePublishStatus !== undefined ||
+    asset.livePublishAttemptedAt ||
+    asset.autoPublishAttemptedAt ||
+    asset.livePublishedAt ||
+    asset.liveUrl ||
+    asset.wordpressPostId ||
+    asset.shopifyArticleGid ||
+    asset.publishExternalId ||
+    asset.republishTargetUrl
+  )
+    return false;
+  return (
+    claimAtOrAfterSlot(publishAt, claimedAt) &&
+    instantKey(asset.autoSchedulerPlannedAt ?? "") === instantKey(publishAt)
+  );
+}
+
 /** Never let an old queue entry follow an asset into a different project. */
 function scheduledTarget(data: WorkspaceData, assetId: string, projectId: string) {
   const target = findAssetAndProject(data, assetId);
@@ -99,6 +148,7 @@ function receiptTarget(asset: ContentAsset, project: Project) {
     asset.scheduledPublishStatus,
     instantKey(asset.scheduledPublishAt ?? "") ?? asset.scheduledPublishAt,
     asset.scheduledPublishQueueId,
+    asset.autoSchedulerPlannedAt,
     intent?.queueId,
     intent?.identity,
     intent?.versionHash,
@@ -340,6 +390,10 @@ export async function publishAssetServerSide(
     actor?: { actorId: string; initiator: "interactive" | "scheduler" };
     /** The firing queue row; the only thing that can authorise a live UPDATE. */
     queueId?: string;
+    /** Exact saved instant returned by the queue claim. */
+    publishAt?: string;
+    /** Only set from a currently publishing row. */
+    claimedAt?: string;
   },
 ): Promise<ServerPublishResult> {
   let isUpdate = false;
@@ -351,6 +405,33 @@ export async function publishAssetServerSide(
     if (!row) throw new PublishNotPossibleError("The workspace no longer exists.");
     const { asset, project } = scheduledTarget(row.data, assetId, options.projectId);
 
+    const updateIntent = firingUpdateIntent(asset, options.queueId);
+    // A real worker must establish that its booking is still current. An
+    // old page by itself is no proof that this job published the new version.
+    // On ambiguity park just the claimed row. A review transition could copy
+    // its old time over the owner's newer booking through a database trigger.
+    if (
+      !uniqueScheduledTarget(row.data, assetId, options.projectId) ||
+      (options.actor?.initiator === "scheduler" &&
+        (options.actor.actorId !== userId ||
+          !options.queueId ||
+          !claimedQueueId.safeParse(options.queueId).success ||
+          !options.publishAt ||
+          (!matchesScheduledBooking(asset, {
+            queueId: options.queueId,
+            publishAt: options.publishAt,
+          }) &&
+            !automaticFirstSend(asset, project, options.publishAt, options.claimedAt)) ||
+          asset.scheduledUpdateFailure !== undefined ||
+          (hasPriorPublication(asset) && !updateIntent)))
+    )
+      throw Object.assign(
+        new PublishNotPossibleError(
+          "The saved article and scheduled booking could not be matched. Check the destination and schedule before any further send.",
+        ),
+        { bookingUnconfirmed: true },
+      );
+
     // The owner can change the project's live mode or withdraw editorial
     // consent after arming and before the queue fires.
     assertLivePublicationAllowed(asset, project);
@@ -358,7 +439,6 @@ export async function publishAssetServerSide(
     // Recognise "already live" even when we never learned the URL: a publish can
     // legitimately succeed with an unknown permalink, and requiring liveUrl here
     // would send such an asset back through the connector and duplicate it.
-    const updateIntent = firingUpdateIntent(asset, options.queueId);
     if (!updateIntent && asset.livePublishStatus === "failed" && hasPriorPublication(asset))
       throw new PublishNotPossibleError(
         "An earlier edit failed. Review the existing page and schedule an update before publishing.",
@@ -524,12 +604,7 @@ export async function recordScheduledPublishFailure(
         : scheduledTarget(data, assetId, projectId);
     // applyAssetPatch matches by article ID. Never stamp two copies in a
     // damaged workspace, including a copy in an unrelated project.
-    if (
-      !Array.isArray(data.content) ||
-      data.content.filter((item) => item?.id === assetId).length !== 1 ||
-      !Array.isArray(data.projects) ||
-      data.projects.filter((item) => item?.id === asset.projectId).length !== 1
-    )
+    if (!uniqueScheduledTarget(data, assetId, asset.projectId))
       throw new Error("scheduled_failure_identity_unconfirmed");
     // The owner may have moved the slot after a stale worker was reaped.
     // Recheck the mirror on every revision retry before writing this failure.
