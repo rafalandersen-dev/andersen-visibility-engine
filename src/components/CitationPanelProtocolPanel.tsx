@@ -1075,11 +1075,15 @@ export function CitationPanelProtocolPanel({
         </p>
       ) : null}
       <PanelCoverage
-        renderDiscoveryExport={coverage.isFetching ? undefined : renderDiscoveryExport}
+        renderDiscoveryExport={
+          coverage.isFetching || coverage.isPaused || coverage.isError
+            ? undefined
+            : renderDiscoveryExport
+        }
         state={
           coverage.isError
             ? { kind: "error" }
-            : coverage.isPending
+            : coverage.isPending || coverage.isFetching || coverage.isPaused
               ? { kind: "loading" }
               : { kind: "ready", data: coverage.data }
         }

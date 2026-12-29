@@ -2,6 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useAppLanguage, useT } from "@/i18n";
 import { discoveryExportCopy } from "@/i18n/discovery-export";
 import { useAuth } from "@/lib/auth";
+import { downloadSessionGuard } from "@/lib/producer-session";
 import { getActiveProjectRevision, getState, getWorkspaceSaveContext, useStore } from "@/lib/store";
 import {
   discoveryCoverage,
@@ -36,7 +37,7 @@ function inWorkspace(scope: Scope, epoch: number, revision: number) {
 // No download starts from cached data. The original snapshot is only the
 // version and count preview against which a fresh owner read is compared.
 export function DiscoveryCoverageDownload({ snapshot, ...scope }: Props) {
-  const { user, session, loading } = useAuth();
+  const { user, session, loading, isCurrentSession } = useAuth();
   const epoch = useStore(() => getWorkspaceSaveContext().epoch);
   const revision = useStore(() => getActiveProjectRevision());
   const ready = useStore(
@@ -81,6 +82,7 @@ export function DiscoveryCoverageDownload({ snapshot, ...scope }: Props) {
       scope={scope}
       epoch={epoch}
       revision={revision}
+      isCurrentSession={isCurrentSession}
       expires={session.expires_at}
       preview={preview}
     />
@@ -88,12 +90,14 @@ export function DiscoveryCoverageDownload({ snapshot, ...scope }: Props) {
 }
 
 function BoundDownload({
+  isCurrentSession,
   scope,
   epoch,
   revision,
   expires,
   preview,
 }: {
+  isCurrentSession: () => boolean;
   scope: Scope;
   epoch: number;
   revision: number;
@@ -133,14 +137,15 @@ function BoundDownload({
     !document.hidden && expires * 1000 > Date.now() && inWorkspace(scope, epoch, revision);
   async function download() {
     if (running.current) return;
-    if (!valid()) {
+    const sessionActive = downloadSessionGuard(isCurrentSession);
+    if (!sessionActive() || !valid()) {
       setReview(null);
       setNotice("error");
       return;
     }
     const request = ++serial.current;
     const deadline = Date.now() + 12_000;
-    const validResponse = () => valid() && Date.now() < deadline;
+    const validResponse = () => sessionActive() && valid() && Date.now() < deadline;
     running.current = true;
     setNotice("busy");
     // Expired client-side reads are discarded even if the server later succeeds.

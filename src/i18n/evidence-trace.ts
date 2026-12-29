@@ -2,6 +2,10 @@
 import type { OnboardingLanguage } from "@/lib/types";
 export const evidenceTrace = {
   en: {
+    downloadBusy: "Checking the latest answers…",
+    downloadChanged:
+      "Your answers or project changed. Refresh and review the records before downloading.",
+    downloadError: "Milo couldn’t confirm the latest answers. Check your connection and try again.",
     mentioned: "Name found",
     unmentioned: "Name missing",
     unmeasured: "Mention unknown",
@@ -18,6 +22,11 @@ export const evidenceTrace = {
     showing: "Matching answers",
   },
   pl: {
+    downloadBusy: "Sprawdzanie najnowszych odpowiedzi…",
+    downloadChanged:
+      "Odpowiedzi lub projekt się zmieniły. Odśwież dane i sprawdź je przed pobraniem.",
+    downloadError:
+      "Nie udało się potwierdzić najnowszych odpowiedzi. Sprawdź połączenie i spróbuj ponownie.",
     mentioned: "Nazwa występuje",
     unmentioned: "Brak nazwy",
     unmeasured: "Wzmianka nieznana",
@@ -33,6 +42,11 @@ export const evidenceTrace = {
     showing: "Pasujące odpowiedzi",
   },
   sv: {
+    downloadBusy: "Kontrollerar de senaste svaren…",
+    downloadChanged:
+      "Svaren eller projektet har ändrats. Uppdatera och granska uppgifterna innan du hämtar filen.",
+    downloadError:
+      "Milo kunde inte bekräfta de senaste svaren. Kontrollera anslutningen och försök igen.",
     mentioned: "Namnet finns med",
     unmentioned: "Namnet saknas",
     unmeasured: "Okänt om namnet nämns",
@@ -49,6 +63,10 @@ export const evidenceTrace = {
     showing: "Matchande svar",
   },
   da: {
+    downloadBusy: "Tjekker de seneste svar…",
+    downloadChanged:
+      "Svarene eller projektet er ændret. Opdater og gennemgå oplysningerne, før du henter filen.",
+    downloadError: "Milo kunne ikke bekræfte de seneste svar. Tjek forbindelsen, og prøv igen.",
     mentioned: "Navnet er med",
     unmentioned: "Navnet mangler",
     unmeasured: "Uviss omtale",

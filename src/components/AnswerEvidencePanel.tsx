@@ -1,3 +1,4 @@
+import { AnswerEvidenceDownload } from "./AnswerEvidenceDownload";
 import { evidenceTrace } from "@/i18n/evidence-trace";
 import { localVisibilityLabels } from "@/i18n/local-visibility";
 import { hasVisibleAnswer } from "@/lib/evidence-eligibility";
@@ -89,8 +90,10 @@ function ProjectEvidence({
   const trace = evidenceTrace[locale];
   const shared = localVisibilityLabels(locale);
   const scope = { projectId, expectedOwnerId: ownerId };
-  const [busy, setBusy] = useState(false),
+  const [exporting, setExporting] = useState(false);
+  const [saving, setBusy] = useState(false),
     [error, setError] = useState(false);
+  const busy = saving || exporting;
   const [editing, setEditing] = useState<EvidencePrompt | null>(null);
   const [correction, setCorrection] = useState<EvidenceRow | null>(null);
   const [formVersion, setFormVersion] = useState(0);
@@ -286,23 +289,23 @@ function ProjectEvidence({
         >
           {label("refresh")}
         </Button>
-        <Button
+        <AnswerEvidenceDownload
+          ownerId={ownerId}
+          projectId={projectId}
           className={wrappingControl}
-          variant="outline"
-          data-answer-export
-          disabled={busy || !state || query.isError}
-          onClick={() =>
-            download(`milo-answer-evidence-${projectId}.json`, {
-              format: "milo-owner-answer-evidence-v1",
-              projectId,
-              verified: false,
-              exportedAt: new Date().toISOString(),
-              ...state,
-            })
+          label={label("export")}
+          snapshot={state}
+          onBusyChange={setExporting}
+          disabled={
+            saving ||
+            !state ||
+            query.status !== "success" ||
+            query.fetchStatus !== "idle" ||
+            query.isError ||
+            query.isFetching ||
+            query.isPaused
           }
-        >
-          {label("export")}
-        </Button>
+        />
       </div>
       {(error || query.isError) && <p role="alert">{label("error")}</p>}
       {query.isPending && <p role="status">{label("loading")}</p>}
