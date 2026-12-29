@@ -1,3 +1,4 @@
+import { compareFactTime, factCovers } from "./citation-fact-time";
 import { businessFactSchema, type BusinessFact } from "./citation-finding";
 import type { CitationBusinessFactSummary } from "./citation-business-fact";
 // Validity instants use the same explicit UTC control convention as source capture times (see utc-instant.ts):
@@ -88,8 +89,7 @@ export function factDraftToRecord(
     validUntil = normalizeInstant(draft.validUntil);
     if (!validUntil) issues.push(/\.\d{7,}/.test(draft.validUntil) ? "precision" : "validUntil");
   }
-  if (validFrom && validUntil && Date.parse(validUntil) <= Date.parse(validFrom))
-    issues.push("order");
+  if (validFrom && validUntil && compareFactTime(validUntil, validFrom) !== 1) issues.push("order");
   if (issues.length) return { ok: false, issues };
   const parsed = businessFactSchema.safeParse({
     factId: draft.factId,
@@ -125,10 +125,7 @@ export function factChains(rows: readonly CitationBusinessFactSummary[]): FactCh
 
 /** Whether a fact version's declared validity covers an instant (open-ended when `validUntil` is null). */
 export function validAt(fact: BusinessFact, instantIso: string): boolean {
-  const t = Date.parse(instantIso);
-  return (
-    Date.parse(fact.validFrom) <= t && (fact.validUntil === null || Date.parse(fact.validUntil) > t)
-  );
+  return factCovers(fact, instantIso);
 }
 
 /** Map a surfaced server code to an i18n key under `citationAuthoring.factError.*`. */

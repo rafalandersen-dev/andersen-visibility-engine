@@ -1,3 +1,4 @@
+import { factCovers } from "./citation-fact-time";
 import { z } from "zod";
 import { claimAtOrAfterSlot as verifiedAtOrAfterApproval } from "./schedule-instant";
 /**
@@ -156,15 +157,7 @@ export const businessFactSchema = z
 export type BusinessFact = z.infer<typeof businessFactSchema>;
 /** The owner-confirmed fact of a kind that was valid at a given instant, or null. */
 export function factAt(facts: BusinessFact[], kind: BusinessFact["kind"], at: string) {
-  const t = Date.parse(at);
-  return (
-    facts.find(
-      (f) =>
-        f.kind === kind &&
-        Date.parse(f.validFrom) <= t &&
-        (f.validUntil === null || Date.parse(f.validUntil) > t),
-    ) ?? null
-  );
+  return facts.find((f) => f.kind === kind && factCovers(f, at)) ?? null;
 }
 export const accuracySchema = z
   .object({

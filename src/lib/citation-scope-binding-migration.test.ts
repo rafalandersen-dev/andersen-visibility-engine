@@ -1,3 +1,4 @@
+import { inspectFact, resolveFactAttempt } from "./citation-fact-review";
 /**
  * Additive candidate 20260926190000 (owner authoring): server-authenticated panel binding for EVERY
  * finding/improvement insert, persisted provenance (`scope_enforced_at`) projected to owner AND reviewer reads,
@@ -525,6 +526,52 @@ describe("after the candidate: enforced writes, provenance, conflicts", () => {
       "550 SEK / 60 min",
     );
   });
+  it("exact historical match returns an older receipt while the correction stays current", async () => {
+    const a = await saveFact(fact("500 SEK / 60 min"), fresh);
+    const b = await saveFact(fact("550 SEK / 60 min"), at(a));
+    const replay = await saveFact(fact("500 SEK / 60 min"), at(b));
+    expect(replay.id).toBe(a.id);
+    expect(replay.version).toBe(1);
+    const reader = await readCitationBusinessFacts(scope, rpc);
+    const versions = reader.facts.slice().sort((x, y) => y.version - x.version);
+    expect(versions.map((x) => x.id)).toEqual([b.id, a.id]);
+    expect(versions[0].record.value).toBe("550 SEK / 60 min");
+    const proposal = {
+      fact: fact("500 SEK / 60 min", "2026-01-01T01:00:00+01:00"),
+      expectedVersion: b.version,
+      expectedHeadId: b.id,
+    };
+    expect(inspectFact(proposal, reader.facts).status).toBe("historical");
+    expect(resolveFactAttempt({ proposal, receipt: replay }, reader.facts)).toBe("historical");
+    expect(resolveFactAttempt({ proposal, receipt: null }, reader.facts)).toBe("historical");
+    expect(await rowCount("ai_citation_business_facts")).toBe(2);
+  });
+  it("a genuine new validity creates the next version and readback follows the same predecessor", async () => {
+    const a = await saveFact(fact("500 SEK / 60 min"), fresh);
+    const b = await saveFact(fact("550 SEK / 60 min"), at(a));
+    const proposal = {
+      fact: fact("500 SEK / 60 min", "2026-07-01T02:00:00.123456+02:00"),
+      expectedVersion: b.version,
+      expectedHeadId: b.id,
+    };
+    expect(inspectFact(proposal, (await readCitationBusinessFacts(scope, rpc)).facts).status).toBe(
+      "ready",
+    );
+    const receipt = await saveFact(proposal.fact, at(b));
+    expect(receipt.record.validFrom).toBe("2026-07-01T00:00:00.123456Z");
+    const rows = (await readCitationBusinessFacts(scope, rpc)).facts;
+    expect(resolveFactAttempt({ proposal, receipt }, rows)).toBe("saved");
+    expect(resolveFactAttempt({ proposal, receipt: null }, rows)).toBe("observed");
+    const newer = await saveFact(fact("560 SEK / 60 min", "2026-08-01T00:00:00Z"), at(receipt));
+    expect(newer.supersedesId).toBe(receipt.id);
+    expect(
+      resolveFactAttempt(
+        { proposal, receipt },
+        (await readCitationBusinessFacts(scope, rpc)).facts,
+      ),
+    ).toBe("historical");
+  });
+
   it("fact ABA: delete head, recreate the same number, stale row token conflicts; identical payload still idempotent", async () => {
     const x1 = await saveFact(fact("500 SEK / 60 min"), fresh);
     const x2 = await saveFact(fact("550 SEK / 60 min", "2026-06-01T00:00:00Z"), at(x1));
