@@ -766,12 +766,15 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     // owner-approved completed version through the finalization path above.
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
+    // UsageLimitError has a stable code even when the owner-facing copy has no
+    // quota keywords. This only labels the summary. Keep uncertain stages on hold.
+    const planExhausted = error instanceof Error && "code" in error && error.code === "usage_limit";
     action =
       error instanceof WeeklySourceReviewRequiredError
         ? "review-required"
         : /context_changed|owner_changed|owner_removed/.test(message)
           ? "context-changed"
-          : /budget|expense|quota|limit|capacity/i.test(message)
+          : planExhausted || /budget|expense|quota|limit|capacity/i.test(message)
             ? "capacity-required"
             : "recovery-required";
   } finally {

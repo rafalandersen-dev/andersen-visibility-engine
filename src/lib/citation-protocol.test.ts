@@ -257,6 +257,16 @@ describe("citation protocol pure contract", () => {
       "citation_capture_model_conflict",
     );
   });
+  it("refuses new invisible observations before reading or writing any study", async () => {
+    const rpc = vi.fn();
+    const hidden = answer({ rawAnswer: "\u200b\u2060\u034f\u2800" });
+    expect(() => parseManualCaptureInput(hidden)).toThrow();
+    await expect(
+      importManualCapture({ ownerId: owner, projectId: "demo" }, hidden, rpc),
+    ).rejects.toThrow();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(() => parseManualCaptureInput(answer({ rawAnswer: " \u200b否\u200d" }))).not.toThrow();
+  });
   it("resolves a clean discovery capture as a complete slot", () => {
     const [r] = resolveStoredCaptures(
       [
@@ -2111,6 +2121,65 @@ describe("citation protocol server, no provider or URL calls", () => {
       outcome: "complete",
     });
   });
+  it.each(["\u200b", "\u200d\u2066\u2069", "\u2800\ufe0f", "\u3164"])(
+    "preserves a historical invisible answer as one deviant observation %#",
+    async (rawAnswer) => {
+      const row = answerRow(uuid(500), { rawAnswer });
+      const before = structuredClone(row);
+      const result = await readResolvedCaptures(scope, snapshotRpc([row]));
+      expect(row).toEqual(before);
+      expect(result.captures).toHaveLength(1);
+      expect(result.captures[0]).toMatchObject({
+        slot: { questionId: "SY-D01", round: 1 },
+        outcome: "protocol_deviant",
+        deviations: ["answer_invisible"],
+      });
+      expect(result.captures[0]).not.toHaveProperty("answerInvisible");
+      expect(JSON.stringify(result)).not.toContain(rawAnswer);
+      expect(JSON.stringify(result.reports)).not.toContain(row.id);
+      expect(result.reports[0]).toMatchObject({
+        planned: 40,
+        observed: 1,
+        recorded: 1,
+        neverObserved: 39,
+        outcomes: { complete: 0, protocol_deviant: 1 },
+      });
+    },
+  );
+  it.each(["failed", "truncated"] as const)(
+    "keeps a blank %s attempt in its original category",
+    async (status) => {
+      const row = answerRow(uuid(500), { rawAnswer: "", status, failure: "Synthetic failure" });
+      const result = await readResolvedCaptures(scope, snapshotRpc([row]));
+      expect(result.captures[0]).toMatchObject({ outcome: status, deviations: [] });
+      expect(result.reports[0]).toMatchObject({
+        observed: 1,
+        neverObserved: 39,
+        outcomes: { [status]: 1, protocol_deviant: 0, complete: 0 },
+      });
+    },
+  );
+  it.each([
+    ["文字", "\u200b", "protocol_deviant"],
+    ["\u200b", "👩🏽‍🔬", "complete"],
+  ])("applies visibility to the current correction only %#", async (first, last, outcome) => {
+    const original = answerRow(uuid(500), { rawAnswer: first });
+    const correction = answerRow(uuid(501), { rawAnswer: last, supersedesId: original.id });
+    for (const order of [
+      [original, correction],
+      [correction, original],
+    ]) {
+      const result = await readResolvedCaptures(scope, snapshotRpc(order));
+      expect(result.captures).toHaveLength(1);
+      expect(result.captures[0]).toMatchObject({ answerId: correction.id, outcome });
+      expect(result.reports[0]).toMatchObject({
+        observed: 1,
+        neverObserved: 39,
+        outcomes: { [outcome]: 1 },
+      });
+    }
+  });
+
   it("reads an empty report from a single snapshot (one RPC)", async () => {
     const rpc = snapshotRpc([]);
     const result = await readResolvedCaptures(scope, rpc);

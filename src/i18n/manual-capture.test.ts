@@ -1,3 +1,4 @@
+import { evidenceDeviation } from "@/i18n/evidence-trace";
 import { describe, expect, it } from "vitest";
 import { manualCaptureCopy } from "./manual-capture";
 import { captureMarketDeviation, manualCaptureMarketCopy } from "./manual-capture-market";
@@ -79,7 +80,9 @@ describe("manualCapture copy", () => {
         ).toBeTruthy();
       for (const code of MANUAL_CAPTURE_DEVIATION_CODES) {
         const label =
-          captureMarketDeviation(locale, code) ?? copy[`manualCapture.deviation.${code}`];
+          evidenceDeviation(locale, code) ??
+          captureMarketDeviation(locale, code) ??
+          copy[`manualCapture.deviation.${code}`];
         expect(label, `${locale}:${code}`).toBeTruthy();
         expect(label).not.toContain(code); // a label, not the internal code
       }
@@ -127,7 +130,9 @@ describe("manualCapture copy", () => {
       expect(en[`manualCapture.deviation.${code}`], code).toMatch(/recorded details.*not recorded/);
     for (const code of MANUAL_CAPTURE_DEVIATION_CODES)
       expect(
-        captureMarketDeviation("en", code) ?? en[`manualCapture.deviation.${code}`],
+        evidenceDeviation("en", code) ??
+          captureMarketDeviation("en", code) ??
+          en[`manualCapture.deviation.${code}`],
         code,
       ).not.toMatch(/\bdiffered\b/);
     expect(en["manualCapture.noDeviations"]).toMatch(/found in the recorded details/);

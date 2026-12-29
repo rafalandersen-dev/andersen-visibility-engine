@@ -151,6 +151,29 @@ describe("temporary local review", () => {
     expect(duplicate).toContain(t.inconsistent);
     expect(duplicate).not.toContain(t.apply);
   });
+  it.each(["en", "pl", "sv", "da"])(
+    "marks a shared citation in %s without assigning it to the business",
+    (locale) => {
+      const labels = localVisibilityLabels(locale);
+      const link = "https://shop.example.com/another";
+      const r = row(43, text, { citations: [link, "https://example.com/work"] });
+      r.prompt = {
+        ...prompt,
+        data: { ...prompt.data, competitorUrls: ["https://shop.example.com"] },
+      };
+      r.analysis = analyzeAnswer(r.input, r.prompt);
+      const view = render([r], { labels });
+      expect(view.split(labels.sharedSource)).toHaveLength(2);
+      expect(view).toContain(link);
+      expect(view).not.toContain("data-shared-answers");
+      expect(view).not.toContain("href=");
+      expect(labels.sharedExplanation.length).toBeGreaterThan(50);
+      if (locale !== "en") {
+        expect(labels.sharedExplanation).not.toBe(t.sharedExplanation);
+        expect(labels.ambiguousCitations).not.toBe(t.ambiguousCitations);
+      }
+    },
+  );
   it("escapes answer text, renders inert URLs and accepts supplied copy", () => {
     const html = render(
       [
@@ -217,6 +240,13 @@ describe("explicit session decisions", () => {
       expect(checkedLocalReview(scope, first, { ...draft, ...patch }, at)).toBeNull();
     }
     expect(checkedLocalReview(scope, first, draft, "2026-07-12T10:00:00Z")).toBeNull();
+  });
+  it("rejects an invisible excerpt even when the original contains it", () => {
+    const invisible = "\u200b\u200d";
+    for (const raw of [invisible, text + invisible]) {
+      const r = row(26, raw);
+      expect(checkedLocalReview(scope, r, { ...draft, passage: invisible }, at)).toBeNull();
+    }
   });
   it("prevents a draft from attaching to an ineligible or mismatched answer", () => {
     for (const patch of [

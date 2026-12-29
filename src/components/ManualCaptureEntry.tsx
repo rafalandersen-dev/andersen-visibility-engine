@@ -1,3 +1,4 @@
+import { evidenceDeviation } from "@/i18n/evidence-trace";
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
@@ -540,6 +541,7 @@ function ManualCaptureDialog({
     return `${label} · #${collision ? id : suffix}`;
   };
   const deviation = (code: string) =>
+    evidenceDeviation(locale, code) ??
     captureMarketDeviation(locale, code) ??
     (MANUAL_CAPTURE_DEVIATION_CODES.has(code)
       ? t(`manualCapture.deviation.${code}`)

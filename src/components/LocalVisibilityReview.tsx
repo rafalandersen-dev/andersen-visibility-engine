@@ -1,4 +1,5 @@
 import { useId, useMemo, useState } from "react";
+import { sharedCitation } from "@/lib/answer-attribution";
 import type { EvidenceRow } from "@/lib/answer-evidence";
 import {
   LOCAL_VISIBILITY_OUTCOMES,
@@ -121,6 +122,17 @@ function Session({
             </div>
           ))}
         </dl>
+        {report.ambiguousCitations > 0 && (
+          <div
+            className="space-y-1 rounded-lg border p-3"
+            data-shared-answers={report.ambiguousCitations}
+          >
+            <p className="font-medium">
+              {t.ambiguousCitations} · {report.ambiguousCitations}
+            </p>
+            <p>{t.sharedExplanation}</p>
+          </div>
+        )}
         <p className="text-xs text-muted-foreground">{t.methodology}</p>
         {report.state === "not_measured" && <p>{t.not_measured}</p>}
       </div>
@@ -168,8 +180,11 @@ function Session({
                   </summary>
                   <ul>
                     {row.input.citations.map((url, i) => (
-                      <li className="break-all" key={i}>
-                        {url}
+                      <li key={i}>
+                        <span className="break-all">{url}</span>
+                        {sharedCitation(url, row.prompt) && (
+                          <span className="block font-medium">{t.sharedSource}</span>
+                        )}
                       </li>
                     ))}
                   </ul>

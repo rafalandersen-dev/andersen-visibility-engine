@@ -456,6 +456,10 @@ describe("R2: first-send capacity, status recovery, field limits and truthful la
   };
   const pick = { key: `${PANEL}:1`, questionId: "NO-D01", round: 2 };
 
+  it("catches a format-only answer at the answer step", () => {
+    expect(issuesOf({ rawAnswer: "\u200b\u2060" })).toEqual(["rawAnswer"]);
+    expect(issueStep("rawAnswer")).toBe(2);
+  });
   it("catches oversized UTF-8 and JSON-escaped answers at the answer step", () => {
     for (const rawAnswer of ["å".repeat(45000), '"'.repeat(45000), "界".repeat(30000)]) {
       const out = buildManualCapture({

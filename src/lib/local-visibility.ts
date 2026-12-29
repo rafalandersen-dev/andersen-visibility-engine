@@ -1,10 +1,7 @@
 import { z } from "zod";
-import {
-  analyzeAnswer,
-  evidenceCohorts,
-  evidenceProjectId,
-  type EvidenceRow,
-} from "./answer-evidence";
+import { evidenceCohorts, evidenceProjectId, type EvidenceRow } from "./answer-evidence";
+import { citationAttribution, competitorHosts, sharedCitation } from "./answer-attribution";
+import { hasVisibleAnswer } from "./evidence-eligibility";
 import { canonicalUuid } from "./pg-uuid";
 
 // A human decision for one local question. The business, service area, aliases, suitability
@@ -50,8 +47,8 @@ export const LOCAL_VISIBILITY_OUTCOMES = Object.keys(dispositions) as [
 const decision = z
   .object({
     outcome: z.enum(LOCAL_VISIBILITY_OUTCOMES),
-    reason: text(500),
-    passage: text(4000).nullable(),
+    reason: text(500).refine(hasVisibleAnswer),
+    passage: text(4000).refine(hasVisibleAnswer).nullable(),
   })
   .strict();
 function requirePassage(d: z.infer<typeof decision>, ctx: z.RefinementCtx) {
@@ -101,6 +98,7 @@ export type LocalVisibilityReport = {
   mentions: number;
   ownCitations: number;
   citationSamples: number;
+  ambiguousCitations: number;
   recommended: number;
   missed: number;
   excluded: number;
@@ -157,6 +155,8 @@ export function localVisibilityReport(input: {
   // Keep panel exclusions visible without letting their separate slots or snapshots change
   // the ordinary comparison. Conflicting ordinary snapshots still invalidate that comparison.
   const ordinary = groups.filter((g) => g.sample.input.captureContext === undefined);
+  const competitors =
+    ordinary.length === 1 ? JSON.stringify(competitorHosts(ordinary[0].sample.prompt)) : undefined;
   const comparable =
     ordinary.length === 1 &&
     [...rows.values()].every(
@@ -164,7 +164,8 @@ export function localVisibilityReport(input: {
         answer.captureContext !== undefined ||
         (prompt.data.brand === scope.business &&
           prompt.data.prompt === ordinary[0].sample.prompt.data.prompt &&
-          prompt.data.websiteUrl === ordinary[0].sample.prompt.data.websiteUrl),
+          prompt.data.websiteUrl === ordinary[0].sample.prompt.data.websiteUrl &&
+          JSON.stringify(competitorHosts(prompt)) === competitors),
     );
 
   const decisions = new Map<string, (LocalVisibilityReview | null)[]>();
@@ -199,7 +200,8 @@ export function localVisibilityReport(input: {
       !Number.isFinite(captured) ||
       canonicalUuid(answer.promptId) !== promptId ||
       answer.promptRevision !== scope.promptRevision ||
-      (answer.status === "complete" && (answer.failure !== null || !answer.rawAnswer.trim()))
+      (answer.status === "complete" &&
+        (answer.failure !== null || !hasVisibleAnswer(answer.rawAnswer)))
     ) {
       item("pending", "inconsistent");
       continue;
@@ -231,6 +233,7 @@ export function localVisibilityReport(input: {
   // A review can establish a relevant answer while its citation list remains incomplete.
   let mentions = 0,
     citationSamples = 0,
+    ambiguousCitations = 0,
     ownCitations = 0;
   for (const entry of items) {
     if (entry.status !== "recommended" && entry.status !== "missed") continue;
@@ -242,10 +245,12 @@ export function localVisibilityReport(input: {
       mentions++;
     const row = rows.get(canonicalUuid(entry.answerId))!;
     if (!row.input.citationsComplete) continue;
-    const { ownCitation } = analyzeAnswer(row.input, row.prompt);
+    const ownCitation = citationAttribution(row.input, row.prompt);
     if (ownCitation !== null) {
       citationSamples++;
       if (ownCitation) ownCitations++;
+    } else if (row.input.citations.some((url) => sharedCitation(url, row.prompt))) {
+      ambiguousCitations++;
     }
   }
   const recommended = count("recommended");
@@ -256,6 +261,7 @@ export function localVisibilityReport(input: {
     mentions,
     ownCitations,
     citationSamples,
+    ambiguousCitations,
     recommended,
     missed,
     excluded: count("excluded"),

@@ -19,6 +19,10 @@ export const localVisibilityEnglish = {
   eligible: "Eligible after review",
   mentions: "Business mentioned",
   ownCitations: "Website cited",
+  sharedSource: "Shared domain",
+  ambiguousCitations: "Answers with unclear website attribution",
+  sharedExplanation:
+    "The cited domain matches both your website and a competitor’s. We exclude the answer from the website count unless another citation matches your website alone.",
   methodology:
     "Insufficient evidence to assess sentiment. Website counts use only complete citation lists.",
   recommended: "Recommended",
@@ -84,6 +88,10 @@ const pl: LocalVisibilityLabels = {
   eligible: "Uwzględnione po ocenie",
   mentions: "Wzmianka o firmie",
   ownCitations: "Cytowana witryna",
+  sharedSource: "Wspólna domena",
+  ambiguousCitations: "Odpowiedzi z niejednoznacznym źródłem",
+  sharedExplanation:
+    "Cytowana domena pasuje zarówno do Twojej witryny, jak i do witryny konkurenta. Pomijamy tę odpowiedź w statystykach cytowań witryny, chyba że inne źródło wskazuje wyłącznie na Twoją witrynę.",
   methodology:
     "Za mało danych do oceny wydźwięku. Liczymy cytowania witryny tylko dla pełnych list źródeł.",
   recommended: "Firma polecana",
@@ -150,6 +158,10 @@ const sv: LocalVisibilityLabels = {
   eligible: "Räknas efter granskning",
   mentions: "Företaget omnämns",
   ownCitations: "Webbplatsen citeras",
+  sharedSource: "Delad domän",
+  ambiguousCitations: "Svar med otydlig källhänvisning",
+  sharedExplanation:
+    "Den citerade domänen matchar både din och en konkurrents webbplats. Svaret räknas bara med i webbplatsens statistik om en annan källa pekar på enbart din webbplats.",
   methodology:
     "Underlaget räcker inte för att bedöma tonen. Endast fullständiga källistor ingår i måttet för webbplatsen.",
   recommended: "Företaget rekommenderas",
@@ -216,6 +228,10 @@ const da: LocalVisibilityLabels = {
   eligible: "Tæller med efter gennemgang",
   mentions: "Virksomheden nævnes",
   ownCitations: "Webstedet citeres",
+  sharedSource: "Delt domæne",
+  ambiguousCitations: "Svar med uklar kildehenvisning",
+  sharedExplanation:
+    "Det citerede domæne matcher både dit og en konkurrents websted. Svaret tæller kun med i statistikken for dit websted, hvis en anden kilde udelukkende peger på dit websted.",
   methodology:
     "Der er for få oplysninger til at vurdere tonen. Kun komplette kildelister tæller med i målingen for webstedet.",
   recommended: "Virksomheden anbefales",

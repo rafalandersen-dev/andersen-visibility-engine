@@ -1,3 +1,4 @@
+import { citationAttribution, competitorHosts, sharedCitation } from "./answer-attribution";
 import { describe, expect, it } from "vitest";
 import { analyzeAnswer, evidenceCohorts, type EvidenceRow } from "./answer-evidence";
 import {
@@ -463,5 +464,160 @@ describe("scope, correction and integrity", () => {
       expect(report([{ ...client, input: { ...client.input, ...change } }], [valid])).toMatchObject(
         { eligible: 0 },
       );
+  });
+});
+
+describe("website attribution in local reviews", () => {
+  const directory = "https://directory.example";
+  const business = directory + "/garden-one";
+  const rivalPage = directory + "/garden-two";
+  const nested = "https://shop.directory.example";
+  const independent = "https://news.directory.example/article";
+  const outside = "https://unrelated.example/directory.example";
+
+  function capture(
+    n: number,
+    websiteUrl: string,
+    competitorUrls: string[],
+    citations: string[],
+    changes: Partial<EvidenceRow["input"]> = {},
+  ): EvidenceRow {
+    const answer = row(n, "Try Garden Two for plants in Malmö.", { citations, ...changes });
+    const snapshot = { ...prompt, data: { ...prompt.data, websiteUrl, competitorUrls } };
+    return { ...answer, prompt: snapshot, analysis: analyzeAnswer(answer.input, snapshot) };
+  }
+
+  it.each([
+    [business, rivalPage, rivalPage],
+    [business, "https://www.directory.example/other", rivalPage],
+    [business, nested, nested + "/listing"],
+    [nested, business, nested + "/listing"],
+    [business, nested, "https://locations.shop.directory.example/11"],
+  ])("withholds the shared citation %s, %s, %s while retaining the review", (site, rival, link) => {
+    const r = capture(140, site, [rival], [link, link, outside]);
+    const original = structuredClone(r);
+    expect(sharedCitation(link, r.prompt)).toBe(true);
+    expect(citationAttribution(r.input, r.prompt)).toBeNull();
+    expect(report([r], [review(r, "rival_only")])).toMatchObject({
+      eligible: 1,
+      missed: 1,
+      mentions: 0,
+      recommended: 0,
+      citationSamples: 0,
+      ambiguousCitations: 1,
+      ownCitations: 0,
+    });
+    const [group] = evidenceCohorts([r], start, end);
+    expect(group.domains[0].presentAnswerIds).toEqual([r.id]);
+    expect(r).toEqual(original);
+  });
+
+  it.each([
+    [nested, independent, nested],
+    [independent, nested, independent],
+    [business, independent, outside],
+  ])("accepts an unambiguous owner citation in any position", (...links) => {
+    const r = capture(141, business, [nested], links);
+    expect(sharedCitation(independent, r.prompt)).toBe(false);
+    expect(citationAttribution(r.input, r.prompt)).toBe(true);
+    expect(report([r], [review(r, "not_present")])).toMatchObject({
+      citationSamples: 1,
+      ambiguousCitations: 0,
+      ownCitations: 1,
+      mentions: 0,
+    });
+  });
+
+  it.each([
+    { links: [] },
+    { links: [outside] },
+    { links: ["https://notdirectory.example"] },
+    { links: ["https://directory.example.another.example"] },
+  ])("counts a complete list with no owner domain as a measured zero", ({ links }) => {
+    const r = capture(142, business, [rivalPage], links);
+    expect(citationAttribution(r.input, r.prompt)).toBe(false);
+    expect(report([r], [review(r, "rival_only")])).toMatchObject({
+      citationSamples: 1,
+      ambiguousCitations: 0,
+      ownCitations: 0,
+    });
+  });
+
+  it.each<Partial<EvidenceRow["input"]>>([
+    { citationsComplete: false },
+    { status: "failed", failure: "lost" },
+    { status: "truncated", failure: "cut short" },
+    { failure: "inconsistent" },
+    { rawAnswer: "\u200b\u200d" },
+    { citations: ["not a URL"] },
+  ])("refuses attribution when evidence is incomplete or invalid", (change) => {
+    const r = capture(143, business, [nested], [independent]);
+    expect(citationAttribution({ ...r.input, ...change }, r.prompt)).toBeNull();
+  });
+
+  it("separates shared-only matches from missing, incomplete and excluded reviews", () => {
+    const rows = [
+      capture(150, business, [nested], [nested]),
+      capture(151, business, [nested], [nested], { citationsComplete: false }),
+      capture(152, business, [nested], [nested]),
+      capture(153, business, [nested], [nested]),
+      capture(154, business, [nested], [independent]),
+      capture(155, business, [nested], []),
+    ];
+    const result = report(rows, [
+      review(rows[0], "rival_only"),
+      review(rows[1], "rival_only"),
+      review(rows[2], "wrong_business"),
+      review(rows[4], "not_present"),
+      review(rows[5], "not_present"),
+    ]);
+    expect(result).toMatchObject({
+      eligible: 4,
+      pending: 1,
+      excluded: 1,
+      missed: 4,
+      mentions: 0,
+      recommended: 0,
+      citationSamples: 2,
+      ambiguousCitations: 1,
+      ownCitations: 1,
+    });
+  });
+
+  it("compares distinct normalized competitor hosts regardless of URL spelling or order", () => {
+    const a = capture(160, business, [outside, nested], [nested]);
+    const b = capture(
+      161,
+      business,
+      [nested + "/plants", nested, "https://www.unrelated.example"],
+      [nested],
+    );
+    expect(competitorHosts(a.prompt)).toEqual(competitorHosts(b.prompt));
+    expect(report([a, b], [review(a, "rival_only"), review(b, "rival_only")])).toMatchObject({
+      eligible: 2,
+      ambiguousCitations: 2,
+      citationSamples: 0,
+    });
+    const c = capture(162, business, [outside], [nested]);
+    for (const rows of [
+      [a, c],
+      [c, a],
+    ]) {
+      expect(report(rows, [review(a, "rival_only"), review(c, "rival_only")])).toMatchObject({
+        eligible: 0,
+        pending: 2,
+        citationSamples: 0,
+        ambiguousCitations: 0,
+      });
+    }
+  });
+
+  it("requires visible text in a local decision and a quoted excerpt", () => {
+    const decision = review(client, "recommended");
+    for (const field of ["reason", "passage"]) {
+      expect(
+        localVisibilityReviewSchema.safeParse({ ...decision, [field]: "\u200b\u200d" }).success,
+      ).toBe(false);
+    }
   });
 });

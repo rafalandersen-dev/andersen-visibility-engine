@@ -8,6 +8,9 @@ import {
   evidenceCohorts,
   evidenceFocusIds,
   evidenceQuality,
+  evidenceRowSchema,
+  evidenceMeasurements,
+  type EvidenceFocus,
   evidenceUrl,
   isUnknownModelVersion,
   type AnswerEvidence,
@@ -446,6 +449,7 @@ describe("domain coverage of saved answers (CG-03A)", () => {
       incompleteCitations: [id(4)],
       failed: [id(5)],
       truncated: [id(6)],
+      unreadable: [],
     });
     expect(g.domains.map((d) => [d.host, d.presentAnswerIds])).toEqual([
       ["example.com", [id(1)]],
@@ -602,4 +606,147 @@ describe("domain coverage of saved answers (CG-03A)", () => {
     const later = evidenceCohorts(mixed(), "2027-01-01T00:00:00Z", "2027-02-01T00:00:00Z");
     expect(evidenceFocusIds(later, { key, kind: "eligible" })).toBeNull();
   });
+});
+
+describe("traceability of owner-supplied answers", () => {
+  const period = ["2026-08-01", "2026-09-01"] as const;
+  const all = (rows: EvidenceRow[]) => evidenceCohorts(rows, ...period);
+  const targets = (
+    group: ReturnType<typeof all>[number],
+    selection:
+      | Omit<Extract<EvidenceFocus, { host: string }>, "key">
+      | { kind: Exclude<EvidenceFocus["kind"], "present" | "absent"> },
+  ) => evidenceFocusIds([group], { key: group.key, ...selection });
+  it("separates literal mentions from citation eligibility and exact domain omissions", () => {
+    const negative = row(2, { rawAnswer: "Other venue", citations: [] });
+    const nameOnly = row(3, { citationsComplete: false });
+    const failed = row(4, { status: "failed", failure: "Unavailable", rawAnswer: "" });
+    const unreadable = row(5, { rawAnswer: "\u200B\u2060" });
+    const unknown = row(6, { citations: ["https://competitor.com"] });
+    unknown.analysis.mention = null;
+    const yes = row(1);
+    const inputs = [yes, negative, nameOnly, failed, unreadable, unknown];
+    const [g] = all(inputs);
+    expect(g).toMatchObject({
+      total: 6,
+      mentionSamples: 3,
+      mentions: 2,
+      citationSamples: 3,
+      ownCitations: 1,
+    });
+    expect(targets(g, { kind: "group" })).toEqual(inputs.map((x) => x.id));
+    expect(targets(g, { kind: "mentioned" })).toEqual([yes.id, nameOnly.id]);
+    expect(targets(g, { kind: "unmentioned" })).toEqual([negative.id]);
+    expect(targets(g, { kind: "unmeasured" })).toEqual([failed.id, unreadable.id, unknown.id]);
+    expect(targets(g, { kind: "unreadable" })).toEqual([unreadable.id]);
+    expect(targets(g, { kind: "absent", host: "example.com" })).toEqual([negative.id, unknown.id]);
+    expect(targets(g, { kind: "absent", host: "competitor.com" })).toEqual([yes.id, negative.id]);
+    expect(targets(g, { kind: "absent", host: "missing.com" })).toBeNull();
+    expect(Object.values(g.literal).flat().sort()).toEqual([...g.answerIds].sort());
+    for (const { host } of g.domains) {
+      const present = targets(g, { kind: "present", host })!;
+      const missing = targets(g, { kind: "absent", host })!;
+      expect([...present, ...missing].sort()).toEqual([...g.eligibleAnswerIds].sort());
+    }
+  });
+  it("does not convert an incomplete or failed listing into a negative", () => {
+    const [g] = all([
+      row(1, { citationsComplete: false }),
+      row(2, { status: "truncated", failure: "Partial" }),
+    ]);
+    expect(targets(g, { kind: "absent", host: "example.com" })).toEqual([]);
+    expect(g.citationSamples).toBe(0);
+  });
+  it("keeps an invisible legacy observation inspectable and rejects a new one before storage", async () => {
+    const r = row(1, { rawAnswer: "\u200b\u2060" });
+    const rpc = vi.fn();
+    expect(evidenceRowSchema.safeParse(r).success).toBe(true);
+    expect(answerEvidenceSchema.safeParse(r.input).success).toBe(false);
+    await expect(
+      importAnswerEvidence({ ownerId: prompt.id, projectId: "p" }, r.input, rpc),
+    ).rejects.toThrow();
+    expect(rpc).not.toHaveBeenCalled();
+    expect(all([r])[0]).toMatchObject({
+      total: 1,
+      mentionSamples: 0,
+      citationSamples: 0,
+      eligibleAnswerIds: [],
+      quality: { unreadable: [r.id] },
+    });
+  });
+  it("distinguishes a declaration of the same directory from evidence about its owner", () => {
+    const p = {
+      ...prompt,
+      data: {
+        ...prompt.data,
+        websiteUrl: "https://directory.example/our-venue",
+        competitorUrls: ["https://directory.example/rival"],
+      },
+    };
+    const shared = row(1, { citations: ["https://directory.example/rival"] }, p);
+    const empty = row(2, { citations: [] }, p);
+    const [g] = all([shared, empty]);
+    expect(g.domains).toMatchObject([
+      { host: "directory.example", alsoCompetitor: true, presentAnswerIds: [shared.id] },
+    ]);
+    expect(g.ownCitations).toBe(0);
+    expect(g.citationSamples).toBe(1);
+    expect(evidenceMeasurements(shared).ownCitation).toBeNull();
+    expect(evidenceMeasurements(empty).ownCitation).toBe(false);
+    expect(shared.analysis.ownCitation).toBe(true); // original capture unchanged
+  });
+  it("flags equivalent instants without erasing independent attempts", () => {
+    const first = row(1, { capturedAt: "2026-08-20T07:15:00.1234Z" });
+    const second = row(2, { capturedAt: "2026-08-20T09:15:00.123400+02:00" });
+    expect(all([first, second])[0]).toMatchObject({ total: 2, possibleRepeat: true });
+    const third = row(3, { capturedAt: "2026-08-20T07:15:00.1235Z" });
+    expect(all([first, third])[0].possibleRepeat).toBe(false);
+    const correction = row(4, { capturedAt: first.input.capturedAt, supersedesId: first.id });
+    expect(all([first, correction])[0]).toMatchObject({ total: 1, possibleRepeat: false });
+  });
+  it.each([
+    { prompt: "Edited question" },
+    { brand: "Edited name" },
+    { websiteUrl: "https://another.org" },
+    { competitorUrls: ["https://extra.example.com"] },
+  ])("splits competing question definitions %#", (change) => {
+    const first = row(1);
+    const conflict = row(2, {}, { ...prompt, data: { ...prompt.data, ...change } });
+    const groups = all([first, conflict]);
+    expect(groups).toHaveLength(2);
+    expect(groups.map((g) => g.conflictingSnapshot)).toEqual([true, true]);
+    expect(groups[0].key).not.toBe(groups[1].key);
+    expect(
+      all([conflict, first])
+        .map((g) => g.key)
+        .reverse(),
+    ).toEqual(groups.map((g) => g.key));
+  });
+  it("canonicalizes competitor order and duplicate hosts", () => {
+    const another = row(
+      2,
+      {},
+      {
+        ...prompt,
+        data: {
+          ...prompt.data,
+          competitorUrls: ["https://www.competitor.com/list", "https://competitor.com/home"],
+        },
+      },
+    );
+    expect(all([row(1), another])).toHaveLength(1);
+  });
+  it.each(["2026-02-30", "2026-13-01", "2026-02-30T14:00:00Z", "2026-08-10 15:00"])(
+    "refuses a normalized or ambiguous window boundary %s",
+    (bad) => {
+      expect(() => evidenceCohorts([], bad, "2027-01-01")).toThrow("invalid_evidence_window");
+      expect(() => evidenceCohorts([], "2025-01-01", bad)).toThrow("invalid_evidence_window");
+    },
+  );
+  it.each(["Auto", "not shown", "latest", "Domyślny", "Standard", "Okänd", "Automatisk"])(
+    "shows separate evidence for an unconfirmed model %s",
+    (modelVersion) => {
+      expect(all([row(1, { modelVersion }), row(2, { modelVersion })])).toHaveLength(2);
+    },
+  );
 });

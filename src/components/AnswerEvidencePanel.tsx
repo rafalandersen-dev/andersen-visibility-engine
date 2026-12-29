@@ -1,3 +1,7 @@
+import { evidenceTrace } from "@/i18n/evidence-trace";
+import { localVisibilityLabels } from "@/i18n/local-visibility";
+import { hasVisibleAnswer } from "@/lib/evidence-eligibility";
+import { sharedCitation } from "@/lib/answer-attribution";
 import { useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/lib/auth";
@@ -18,6 +22,7 @@ import { answerScopeCopy } from "@/i18n/answer-scope";
 import { captureContextSchema } from "@/lib/citation-panel";
 import {
   EVIDENCE_QUALITIES,
+  LITERAL_FOCUS,
   answerEvidenceSchema,
   evidenceCohorts,
   evidenceFocusIds,
@@ -39,7 +44,7 @@ import {
   removeAnswerEvidenceFn,
 } from "@/lib/answer-evidence.functions";
 
-const fieldClass = "mt-1 block w-full rounded border bg-background p-2 text-sm";
+const fieldClass = "mt-1 block w-full min-w-0 max-w-full rounded border bg-background p-2 text-sm";
 function download(name: string, value: unknown) {
   const url = URL.createObjectURL(
     new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }),
@@ -81,6 +86,8 @@ function ProjectEvidence({
   const t = useT();
   const locale = useAppLanguage();
   const copy = answerScopeCopy(locale);
+  const trace = evidenceTrace[locale];
+  const shared = localVisibilityLabels(locale);
   const scope = { projectId, expectedOwnerId: ownerId };
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(false);
@@ -151,7 +158,7 @@ function ProjectEvidence({
               input.status === "complete" &&
               input.failure === null &&
               input.captureContext === undefined &&
-              input.rawAnswer.trim(),
+              hasVisibleAnswer(input.rawAnswer),
           )
           .map(({ id }) => canonicalUuid(id)),
       ),
@@ -190,17 +197,44 @@ function ProjectEvidence({
   }
   const label = (key: string) => t("answer." + key);
   const result = (v: boolean | null) => label(v === null ? "unknown" : v ? "yes" : "no");
+  function focusLabel(f: EvidenceFocus) {
+    if ("host" in f)
+      return f.kind === "present"
+        ? t("answerCoverage.focus.present", { host: f.host })
+        : trace.absent + " " + f.host;
+    if (
+      f.kind === "mentioned" ||
+      f.kind === "unmentioned" ||
+      f.kind === "unmeasured" ||
+      f.kind === "group" ||
+      f.kind === "unreadable"
+    )
+      return trace[f.kind];
+    return t("answerCoverage.focus." + f.kind);
+  }
   function renderMeasurements(row: EvidenceRow) {
-    const { mention, ownCitation } = evidenceMeasurements(row);
+    const { mention, ownCitation, quality } = evidenceMeasurements(row);
     return (
-      <p>
-        {label("mentions")}: {result(mention)} · {label("ownCitations")}: {result(ownCitation)}
-      </p>
+      <>
+        <p>
+          {label("mentions")}: {result(mention)} · {label("ownCitations")}: {result(ownCitation)}
+        </p>
+        {quality === "unreadable" && (
+          <p className="font-medium" data-no-answer>
+            {trace.unreadableHelp}
+          </p>
+        )}
+        {row.input.citations.some((url) => sharedCitation(url, row.prompt)) && (
+          <p data-ambiguous-citation className="text-sm">
+            {shared.sharedExplanation}
+          </p>
+        )}
+      </>
     );
   }
   return (
     <section
-      className="rounded-xl border p-5 mb-6 space-y-5"
+      className="min-w-0 rounded-xl border p-4 sm:p-5 mb-6 space-y-5 [overflow-wrap:anywhere]"
       aria-labelledby="answer-evidence-title"
     >
       <h2 id="answer-evidence-title" className="font-display text-xl">
@@ -244,6 +278,7 @@ function ProjectEvidence({
       <p className="text-xs text-muted-foreground">{label("capacity")}</p>
       <div className="flex flex-wrap gap-2">
         <Button
+          className={wrappingControl}
           variant="outline"
           data-answer-refresh
           disabled={busy || query.isFetching}
@@ -252,6 +287,7 @@ function ProjectEvidence({
           {label("refresh")}
         </Button>
         <Button
+          className={wrappingControl}
           variant="outline"
           data-answer-export
           disabled={busy || !state || query.isError}
@@ -288,6 +324,7 @@ function ProjectEvidence({
                       {label("active")}: {result(p.data.active)}
                     </p>
                     <Button
+                      className={wrappingControl}
                       size="sm"
                       variant="outline"
                       disabled={busy}
@@ -296,6 +333,7 @@ function ProjectEvidence({
                       {label("edit")}
                     </Button>{" "}
                     <Button
+                      className={wrappingControl}
                       size="sm"
                       variant="outline"
                       disabled={busy}
@@ -307,6 +345,7 @@ function ProjectEvidence({
                 ))}
             </ul>
             <Button
+              className={wrappingControl}
               variant="outline"
               disabled={busy || query.isError}
               onClick={() => {
@@ -318,7 +357,7 @@ function ProjectEvidence({
             </Button>
             <form
               key={`${editing?.id ?? "new"}:${editing?.revision ?? 0}:${formVersion}`}
-              className="mt-4 grid gap-3 md:grid-cols-2"
+              className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2"
               onSubmit={async (e) => {
                 e.preventDefault();
                 const f = new FormData(e.currentTarget);
@@ -417,7 +456,9 @@ function ProjectEvidence({
                   />{" "}
                   {label("active")}
                 </label>
-                <Button type="submit">{label("save")}</Button>
+                <Button className={wrappingControl} type="submit">
+                  {label("save")}
+                </Button>
               </fieldset>
             </form>
           </details>
@@ -428,6 +469,7 @@ function ProjectEvidence({
                 <p className="my-3 text-sm">
                   {label("correction")}{" "}
                   <Button
+                    className={wrappingControl}
                     data-answer-cancel
                     variant="outline"
                     onClick={() => changeAnswer(() => setCorrection(null))}
@@ -496,6 +538,7 @@ function ProjectEvidence({
             <div className="rounded border border-destructive p-4 space-y-3" role="alert">
               <p>{label("confirmRemove")}</p>
               <Button
+                className={wrappingControl}
                 disabled={busy}
                 variant="destructive"
                 onClick={async () => {
@@ -511,13 +554,18 @@ function ProjectEvidence({
               >
                 {label("remove")}
               </Button>{" "}
-              <Button disabled={busy} variant="outline" onClick={() => setRemoval(null)}>
+              <Button
+                className={wrappingControl}
+                disabled={busy}
+                variant="outline"
+                onClick={() => setRemoval(null)}
+              >
                 {label("cancel")}
               </Button>
             </div>
           )}
           <h3 className="font-display text-lg">{label("window")}</h3>
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             {[
               ["start", start, setStart],
               ["end", end, setEnd],
@@ -544,7 +592,10 @@ function ProjectEvidence({
             </p>
           )}
           {ordinary?.map((g) => (
-            <article key={g.key} className="rounded border p-3 text-sm space-y-2">
+            <article
+              key={g.key}
+              className="min-w-0 rounded border p-3 text-sm space-y-2 [overflow-wrap:anywhere]"
+            >
               <p className="whitespace-pre-wrap break-words">
                 {g.sample.prompt.data.prompt} · {label("revision")} {g.sample.prompt.revision}
               </p>
@@ -563,6 +614,34 @@ function ProjectEvidence({
               <p>
                 {t("answer.samples", { count: g.total })} {label("unverified")}
               </p>
+              {(g.possibleRepeat || g.conflictingSnapshot) && (
+                <div
+                  role="note"
+                  className="rounded-md border border-amber-500/40 bg-amber-500/5 p-3 space-y-1"
+                >
+                  {g.possibleRepeat && <p data-check-repeat>{trace.same}</p>}
+                  {g.conflictingSnapshot && <p data-check-question>{trace.conflict}</p>}
+                </div>
+              )}
+              <p className="text-xs text-muted-foreground">{trace.literal}</p>
+              <div className="flex flex-wrap gap-2">
+                {(["group", ...LITERAL_FOCUS] as const).map((kind) => {
+                  const count = kind === "group" ? g.total : g.literal[kind].length;
+                  return count > 0 ? (
+                    <Button
+                      key={kind}
+                      variant="outline"
+                      size="sm"
+                      className={wrappingControl}
+                      data-inspect={kind}
+                      aria-pressed={focus?.key === g.key && focus.kind === kind}
+                      onClick={() => inspect({ key: g.key, kind })}
+                    >
+                      {trace[kind]} · {count}
+                    </Button>
+                  ) : null;
+                })}
+              </div>
               <DomainCoverageView cohort={g} focus={focus} onInspect={inspect} />
               {g.answerIds.some((id) => reviewable.has(canonicalUuid(id))) && (
                 <LocalVisibilitySetup
@@ -582,7 +661,7 @@ function ProjectEvidence({
           )}
           <p className="text-xs text-muted-foreground">{label("limits")}</p>
           <h3 ref={recordsHeading} tabIndex={-1} className="font-display text-lg">
-            {label("answers")} · {state.answers.length}
+            {focusSet ? trace.showing : label("answers")} · {shownAnswers.length}
           </h3>
           {focus && focusIds && (
             <div
@@ -593,10 +672,7 @@ function ProjectEvidence({
               <span className="min-w-0 [overflow-wrap:anywhere]">
                 {t("answerCoverage.showing", {
                   count: shownAnswers.length,
-                  label:
-                    focus.kind === "present"
-                      ? t("answerCoverage.focus.present", { host: focus.host })
-                      : t(`answerCoverage.focus.${focus.kind}`),
+                  label: focusLabel(focus),
                 })}
               </span>
               <Button
@@ -614,12 +690,14 @@ function ProjectEvidence({
             <details
               key={row.id}
               data-panel-record={row.input.captureContext !== undefined || undefined}
-              className="rounded border p-4"
+              className="min-w-0 rounded border p-4 [overflow-wrap:anywhere]"
             >
               <summary className="cursor-pointer break-words">
                 {row.input.captureContext !== undefined && <strong>{copy.study} · </strong>}
                 {row.input.surface} · {label(row.input.mode)} · {row.input.capturedAt} ·{" "}
-                {label(row.input.status)}
+                {row.input.status === "complete" && !hasVisibleAnswer(row.input.rawAnswer)
+                  ? trace.unreadable
+                  : label(row.input.status)}
                 {isSuperseded(row.id) ? ` · ${label("superseded")}` : ""}
               </summary>
               <div className="mt-3 space-y-3 text-sm">
@@ -667,7 +745,8 @@ function ProjectEvidence({
                 <ul>
                   {row.analysis.citations.map((c) => (
                     <li key={c.url} className="break-all">
-                      {label(c.kind)}: {c.url}
+                      {sharedCitation(c.url, row.prompt) ? shared.sharedSource : label(c.kind)}:{" "}
+                      {c.url}
                     </li>
                   ))}
                 </ul>
@@ -675,6 +754,7 @@ function ProjectEvidence({
                   {label("citationsComplete")}: {result(row.input.citationsComplete)}
                 </p>
                 <Button
+                  className={wrappingControl}
                   size="sm"
                   variant="outline"
                   data-answer-correct
@@ -689,6 +769,7 @@ function ProjectEvidence({
                   {label("correct")}
                 </Button>{" "}
                 <Button
+                  className={wrappingControl}
                   size="sm"
                   variant="outline"
                   disabled={busy}
@@ -722,12 +803,13 @@ function DomainCoverageView({
   onInspect: (focus: EvidenceFocus) => void;
 }) {
   const t = useT();
+  const trace = evidenceTrace[useAppLanguage()];
   const n = cohort.eligibleAnswerIds.length;
   const pressed = (f: EvidenceFocus) =>
     !!focus &&
     focus.key === f.key &&
     focus.kind === f.kind &&
-    (f.kind !== "present" || (focus.kind === "present" && focus.host === f.host));
+    (!("host" in f) || ("host" in focus && focus.host === f.host));
   return (
     <div className="space-y-2 border-t pt-2" data-domain-coverage={n}>
       <p className="font-medium">{t("answerCoverage.title")}</p>
@@ -738,6 +820,7 @@ function DomainCoverageView({
         <ul className="space-y-2">
           {cohort.domains.map((d) => {
             const f: EvidenceFocus = { key: cohort.key, kind: "present", host: d.host };
+            const absent: EvidenceFocus = { key: cohort.key, kind: "absent", host: d.host };
             const x = d.presentAnswerIds.length;
             return (
               <li key={d.host} className="min-w-0 space-y-1" data-domain={d.host} data-present={x}>
@@ -754,6 +837,18 @@ function DomainCoverageView({
                       onClick={() => onInspect(f)}
                     >
                       {t("answerCoverage.showPresent", { host: d.host })}
+                    </Button>
+                  )}
+                  {x < n && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className={wrappingControl}
+                      data-inspect="absent"
+                      aria-pressed={pressed(absent)}
+                      onClick={() => onInspect(absent)}
+                    >
+                      {trace.absent} {d.host} · {n - x}
                     </Button>
                   )}
                 </div>
@@ -777,7 +872,11 @@ function DomainCoverageView({
         {EVIDENCE_QUALITIES.map((kind) => {
           const count = cohort.quality[kind].length;
           const f: EvidenceFocus = { key: cohort.key, kind };
-          const text = t(`answerCoverage.quality.${kind}`, { count });
+          if (kind === "unreadable" && !count) return null;
+          const text =
+            kind === "unreadable"
+              ? trace.unreadable + " · " + count
+              : t(`answerCoverage.quality.${kind}`, { count });
           return count > 0 ? (
             <Button
               key={kind}
@@ -869,7 +968,7 @@ function AnswerForm({
   return (
     <form
       data-answer-entry
-      className="mt-4 grid gap-3 md:grid-cols-2"
+      className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2"
       onSubmit={async (e) => {
         e.preventDefault();
         if (!available || busy) return;
@@ -1004,8 +1103,11 @@ function AnswerForm({
           />{" "}
           {label("citationsComplete")}
         </label>
-        <Button type="submit">{label("submit")}</Button>
+        <Button className={wrappingControl} type="submit">
+          {label("submit")}
+        </Button>
         <Button
+          className={wrappingControl}
           type="button"
           variant="outline"
           onClick={() => {

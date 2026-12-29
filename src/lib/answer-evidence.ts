@@ -1,27 +1,12 @@
+import { declaredHost, evidenceUrl } from "./evidence-url";
+import { hasVisibleAnswer, isUnknownModelVersion } from "./evidence-eligibility";
+import { citationAttribution, competitorHosts } from "./answer-attribution";
+export { declaredHost, evidenceUrl, isUnknownModelVersion };
 import { z } from "zod";
 import { canonicalUuid } from "./pg-uuid";
 
 export const evidenceProjectId = z.string().regex(/^[A-Za-z0-9_-]{1,64}$/);
 const text = (max: number) => z.string().trim().min(1).max(max);
-// No network resolution or fetching. Public-looking DNS names only, never IPs or credentials.
-export function evidenceUrl(value: string): string | null {
-  try {
-    const u = new URL(value);
-    const h = u.hostname.toLowerCase();
-    if (
-      !["https:", "http:"].includes(u.protocol) ||
-      u.username ||
-      u.password ||
-      u.port ||
-      !/^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z]{2,63}$/.test(h) ||
-      /(?:^|\.)(?:localhost|local|internal|test|invalid|onion|home|lan)$/.test(h)
-    )
-      return null;
-    return u.href;
-  } catch {
-    return null;
-  }
-}
 const url = z
   .string()
   .max(2048)
@@ -64,7 +49,7 @@ const captureContextValue = z.record(
   z.union([captureContextLeaf, z.array(captureContextLeaf).max(256), z.record(captureContextLeaf)]),
 );
 const captureTimestamp = z.string().datetime({ offset: true });
-export const answerEvidenceSchema = z
+const storedAnswerSchema = z
   .object({
     promptId: z.string().uuid(),
     promptRevision: z.number().int().min(1).max(1000),
@@ -125,6 +110,12 @@ export const answerEvidenceSchema = z
         message: "Complete answers must have null failure",
       });
   });
+// Historical rows can contain format-only text. Keep them readable for correction
+// while rejecting new attempts to submit invisible evidence as a completed answer.
+export const answerEvidenceSchema = storedAnswerSchema.refine(
+  (value) => value.status !== "complete" || hasVisibleAnswer(value.rawAnswer),
+  { path: ["rawAnswer"], message: "Include the visible answer or record a failed capture." },
+);
 export type AnswerEvidence = z.infer<typeof answerEvidenceSchema>;
 function belongs(host: string, domain: string) {
   return host === domain || host.endsWith("." + domain);
@@ -192,40 +183,50 @@ export const evidenceRowSchema = z
     id: z.string().uuid(),
     createdAt: z.string(),
     hash: z.string(),
-    input: answerEvidenceSchema,
+    input: storedAnswerSchema,
     prompt: evidencePromptRowSchema,
     analysis: evidenceAnalysisSchema,
   })
   .strict();
 export type EvidenceRow = z.infer<typeof evidenceRowSchema>;
-/** A declared domain as compared everywhere in this module: lowercase hostname without one leading `www.`. */
-export function declaredHost(url: string): string {
-  return new URL(url).hostname.toLowerCase().replace(/^www\./, "");
-}
 /**
  * Mutually exclusive quality of one saved answer for citation coverage. Only a complete answer whose supplied
  * citation list is declared complete is eligible (an empty complete list is a measured zero). The others stay
  * visible as exclusions, never as zeros.
  */
-export type EvidenceQuality = "eligible" | "incompleteCitations" | "failed" | "truncated";
+export type EvidenceQuality =
+  "unreadable" | "eligible" | "incompleteCitations" | "failed" | "truncated";
 export const EVIDENCE_QUALITIES: readonly EvidenceQuality[] = [
   "eligible",
   "incompleteCitations",
   "failed",
   "truncated",
+  "unreadable",
 ];
 export function evidenceQuality(input: AnswerEvidence): EvidenceQuality {
   if (input.status === "failed") return "failed";
   if (input.status === "truncated") return "truncated";
+  if (input.failure !== null || !hasVisibleAnswer(input.rawAnswer)) return "unreadable";
   return input.citationsComplete ? "eligible" : "incompleteCitations";
 }
 /** Saved booleans cannot override capture quality. Preserve unknowns and the original evidence. */
-export function evidenceMeasurements({ input, analysis }: Pick<EvidenceRow, "input" | "analysis">) {
+export function evidenceMeasurements({
+  input,
+  analysis,
+  prompt,
+}: Pick<EvidenceRow, "input" | "analysis" | "prompt">) {
   const quality = evidenceQuality(input);
   return {
     quality,
-    mention: input.status === "complete" ? analysis.mention : null,
-    ownCitation: quality === "eligible" ? analysis.ownCitation : null,
+    mention: quality === "eligible" || quality === "incompleteCitations" ? analysis.mention : null,
+    // Preserve a missing measurement. Do not turn a shared link or
+    // conflicting classification into a positive or a measured zero.
+    ownCitation:
+      quality === "eligible" &&
+      analysis.ownCitation !== null &&
+      citationAttribution(input, prompt) === analysis.ownCitation
+        ? analysis.ownCitation
+        : null,
   };
 }
 /** One declared domain of a cohort. `presentAnswerIds` ⊆ the cohort's `eligibleAnswerIds` (its x of n). */
@@ -274,6 +275,9 @@ export type EvidenceCohort = {
   key: string;
   sample: EvidenceRow;
   total: number;
+  literal: Record<LiteralFocus, string[]>;
+  possibleRepeat: boolean;
+  conflictingSnapshot: boolean;
   mentionSamples: number;
   mentions: number;
   citationSamples: number;
@@ -286,41 +290,12 @@ export type EvidenceCohort = {
   eligibleAnswerIds: string[];
   domains: DomainCoverage[];
 };
-// Legacy manual entry can contain a literal placeholder, including the localized UI label.
-// Match whole values only and leave the stored text (and real version identifiers) untouched.
-const unknownModelLabels = new Set([
-  "",
-  "?",
-  "-",
-  "—",
-  "n/a",
-  "none",
-  "null",
-  "unknown",
-  "not known",
-  "unspecified",
-  "not specified",
-  "not provided",
-  "unavailable",
-  "nieznany",
-  "nieznana",
-  "nieznane",
-  "nie podano",
-  "brak",
-  "brak danych",
-  "okänd",
-  "okänt",
-  "ej angiven",
-  "ej angivet",
-  "ukendt",
-  "ukendte",
-  "ikke angivet",
-  "uoplyst",
-]);
-export function isUnknownModelVersion(value: string | null | undefined): boolean {
-  return value == null || unknownModelLabels.has(value.normalize("NFKC").trim().toLowerCase());
-}
 export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string): EvidenceCohort[] {
+  // Only complete ISO dates and instants are accepted. Date.parse otherwise
+  // normalizes a non-existent date into the following month.
+  const boundary = z.union([z.string().date(), captureTimestamp]);
+  if (![start, end].every((v) => boundary.safeParse(v).success))
+    throw Error("invalid_evidence_window");
   const after = Date.parse(start),
     before = Date.parse(end);
   if (!Number.isFinite(after) || !Number.isFinite(before) || after >= before)
@@ -330,6 +305,39 @@ export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string)
   const superseded = supersededAnswerIds(rows);
   const groups = new Map<string, EvidenceCohort>();
   const seen = new Set<string>();
+  const snapshots = new Map<string, Set<string>>();
+  const repeated = new Map<string, Set<string>>();
+  const snapshotOf = (r: EvidenceRow) =>
+    JSON.stringify([
+      r.prompt.data.prompt,
+      r.prompt.data.brand,
+      r.prompt.data.websiteUrl,
+      competitorHosts(r.prompt),
+    ]);
+  const revisionOf = (r: EvidenceRow) =>
+    JSON.stringify([
+      canonicalUuid(r.prompt.id),
+      r.prompt.revision,
+      r.prompt.data.market,
+      r.prompt.data.language,
+    ]);
+  // Ordinary rows with incompatible immutable prompt text or targets cannot share a
+  // denominator. Keep each snapshot identifiable and inspectable in its own group.
+  for (const r of rows) {
+    if (r.input.captureContext !== undefined || superseded.has(canonicalUuid(r.id))) continue;
+    const at = Date.parse(r.input.capturedAt);
+    if (
+      !captureTimestamp.safeParse(r.input.capturedAt).success ||
+      !Number.isFinite(at) ||
+      at < after ||
+      at >= before
+    )
+      continue;
+    const rev = revisionOf(r),
+      keys = snapshots.get(rev) ?? new Set<string>();
+    keys.add(snapshotOf(r));
+    snapshots.set(rev, keys);
+  }
   for (const r of rows) {
     const id = canonicalUuid(r.id);
     if (superseded.has(id) || seen.has(id)) continue;
@@ -351,27 +359,61 @@ export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string)
     ]);
     // Only the protocol layer can establish comparable panel slots, locations and sessions.
     // Keep each such answer inspectable on its own, even when every ordinary label matches.
+    const conflict =
+      r.input.captureContext === undefined && (snapshots.get(revisionOf(r))?.size ?? 0) > 1;
     const key =
       r.input.captureContext !== undefined
         ? JSON.stringify(["protocol", id])
         : isUnknownModelVersion(r.input.modelVersion)
           ? JSON.stringify([cohort, id])
-          : cohort;
-    const g = groups.get(key) ?? {
+          : conflict
+            ? JSON.stringify([cohort, snapshotOf(r)])
+            : cohort;
+    const g: EvidenceCohort = groups.get(key) ?? {
       key,
       sample: r,
       total: 0,
+      literal: { mentioned: [], unmentioned: [], unmeasured: [] },
+      possibleRepeat: false,
+      conflictingSnapshot: conflict,
       mentionSamples: 0,
       mentions: 0,
       citationSamples: 0,
       ownCitations: 0,
       answerIds: [],
-      quality: { eligible: [], incompleteCitations: [], failed: [], truncated: [] },
+      quality: { eligible: [], incompleteCitations: [], failed: [], truncated: [], unreadable: [] },
       eligibleAnswerIds: [],
       domains: declaredDomains(r.prompt).map((d) => ({ ...d, presentAnswerIds: [] })),
     };
+    // A repeated manual import can differ in UUID case or timestamp spelling.
+    // Identical evidence may also come from separate attempts. Warn without
+    // coalescing, rewriting or erasing any records. This key stays in memory.
+    if (
+      r.input.captureContext === undefined &&
+      r.input.status === "complete" &&
+      hasVisibleAnswer(r.input.rawAnswer)
+    ) {
+      const fraction =
+        r.input.capturedAt
+          .match(/\.(\d+)(?:Z|[+-])/)?.[1]
+          ?.slice(3)
+          .replace(/0+$/, "") ?? "";
+      const signature = JSON.stringify([
+        at,
+        fraction,
+        r.input.rawAnswer,
+        r.input.sourceUrl,
+        r.input.citationsComplete,
+        [...new Set(r.input.citations)].sort(),
+      ]);
+      const prior = repeated.get(key) ?? new Set<string>();
+      if (prior.has(signature)) g.possibleRepeat = true;
+      prior.add(signature);
+      repeated.set(key, prior);
+    }
     g.total++;
     const { quality, mention, ownCitation } = evidenceMeasurements(r);
+    g.literal[mention === null ? "unmeasured" : mention ? "mentioned" : "unmentioned"].push(r.id);
     if (mention !== null) {
       g.mentionSamples++;
       if (mention) g.mentions++;
@@ -393,9 +435,12 @@ export function evidenceCohorts(rows: EvidenceRow[], start: string, end: string)
   }
   return [...groups.values()];
 }
-/** A drill-down selection: one domain's citing answers, or one quality list, of one cohort. */
+export const LITERAL_FOCUS = ["mentioned", "unmentioned", "unmeasured"] as const;
+export type LiteralFocus = (typeof LITERAL_FOCUS)[number];
+/** Literal mentions and supplied citations have different denominators. */
 export type EvidenceFocus =
-  { key: string; kind: "present"; host: string } | { key: string; kind: EvidenceQuality };
+  | { key: string; kind: "present" | "absent"; host: string }
+  | { key: string; kind: EvidenceQuality | LiteralFocus | "group" };
 /**
  * The exact answer ids behind a selection, recomputed from the CURRENT cohorts. A selection whose cohort or
  * domain is no longer in the result (another window, another scope) resolves to null, never to stale ids.
@@ -406,6 +451,15 @@ export function evidenceFocusIds(
 ): string[] | null {
   const g = cohorts.find((c) => c.key === focus.key);
   if (!g) return null;
-  if (focus.kind !== "present") return g.quality[focus.kind];
-  return g.domains.find((d) => d.host === focus.host)?.presentAnswerIds ?? null;
+  if ("host" in focus) {
+    const d = g.domains.find((domain) => domain.host === focus.host);
+    if (!d) return null;
+    if (focus.kind === "present") return d.presentAnswerIds;
+    const present = new Set(d.presentAnswerIds.map(canonicalUuid));
+    return g.eligibleAnswerIds.filter((id) => !present.has(canonicalUuid(id)));
+  }
+  if (focus.kind === "group") return g.answerIds;
+  if (focus.kind === "mentioned" || focus.kind === "unmentioned" || focus.kind === "unmeasured")
+    return g.literal[focus.kind];
+  return g.quality[focus.kind];
 }
