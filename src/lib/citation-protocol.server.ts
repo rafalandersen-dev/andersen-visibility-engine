@@ -2,6 +2,7 @@ import { marketBinding } from "./panel-market";
 import { panelBindingIssue } from "./panel-language";
 import { z } from "zod";
 import { evidenceProjectId } from "./answer-evidence";
+import { hasVisibleAnswer } from "./evidence-eligibility";
 import { readAnswerEvidence } from "./answer-evidence.server";
 import {
   brandRunApprovalSchema,
@@ -308,6 +309,9 @@ export async function readResolvedCaptures(raw: z.infer<typeof scope>, rpc?: Kno
     survivingAnswers.map((a) => ({
       id: a.id,
       status: a.input.status,
+      // A legacy capture may be blank after removing invisible characters.
+      // Derive this from the same stored row. Never project its text.
+      answerInvisible: !hasVisibleAnswer(a.input.rawAnswer),
       promptId: a.input.promptId,
       promptRevision: a.input.promptRevision,
       // Read the embedded snapshot, never today's mutable project settings.

@@ -566,6 +566,43 @@ describe("weekly executor integrated orchestration without live providers", () =
     expect(h.image).toHaveBeenCalledTimes(1);
     expect(h.generate).toHaveBeenCalledTimes(1);
   });
+  it.each([
+    ["exhausted plan", "capacity-required"],
+    ["alternate wording", "capacity-required"],
+    ["unverified usage", "recovery-required"],
+    ["provider timeout", "recovery-required"],
+  ] as const)("reports a weekly content stop for %s without replay", async (reason, action) => {
+    const { UsageLimitError, UsageUnavailableError } =
+      await vi.importActual<typeof import("./ai-usage.server")>("./ai-usage.server");
+    const { AiExpenseUnavailableError } = await import("./ai-expense.server");
+    const failure = {
+      "exhausted plan": new UsageLimitError(
+        "contentGeneration",
+        3,
+        3,
+        "You have used all 3 content generations on your plan this month. They reset on the 1st — or upgrade for more.",
+      ),
+      "alternate wording": Object.assign(new Error("No drafts left."), { code: "usage_limit" }),
+      "unverified usage": new UsageUnavailableError("contentGeneration"),
+      "provider timeout": new AiExpenseUnavailableError("provider_timeout"),
+    }[reason];
+    await runWeeklyProject(scope, now);
+    h.generate.mockRejectedValueOnce(failure);
+    expect(await runWeeklyProject(scope, now)).toMatchObject({ action, drafted: 0, queued: 0 });
+    expect(h.rpc).toHaveBeenCalledWith(
+      "save_weekly_preparation_summary",
+      expect.objectContaining({ p_summary: expect.objectContaining({ action }) }),
+    );
+    expect(stages.find((stage) => stage.stage === "content")).toMatchObject({
+      state: "unknown",
+      result: null,
+    });
+    await runWeeklyProject(scope, now);
+    expect(h.generate).toHaveBeenCalledTimes(1);
+    expect(h.image).not.toHaveBeenCalled();
+    expect(h.arm).not.toHaveBeenCalled();
+    expect(workspace.content).toHaveLength(0);
+  });
   it("retains article when visual budget fails and never replays the uncertain visual", async () => {
     await runWeeklyProject(scope, now);
     await runWeeklyProject(scope, now);

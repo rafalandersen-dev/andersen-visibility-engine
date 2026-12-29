@@ -1,3 +1,4 @@
+import { hasVisibleAnswer } from "./evidence-eligibility";
 import type { EvidenceRow, EvidencePrompt } from "./answer-evidence";
 import {
   localVisibilityScopeSchema,
@@ -62,7 +63,8 @@ export function checkedLocalReview(
     row.input.status !== "complete" ||
     row.input.failure !== null ||
     row.input.captureContext !== undefined ||
-    !passage.trim() ||
+    !hasVisibleAnswer(row.input.rawAnswer) ||
+    !hasVisibleAnswer(passage) ||
     !row.input.rawAnswer.includes(passage.trim()) ||
     !(Date.parse(reviewedAt) >= Date.parse(row.input.capturedAt))
   )

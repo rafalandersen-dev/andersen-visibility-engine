@@ -504,4 +504,65 @@ describe("domain coverage and exact drill-down (CG-03A)", () => {
     render({ key: key(), kind: "eligible" });
     for (const fn of Object.values(fns)) expect(fn).not.toHaveBeenCalled();
   });
+  it.each(["en", "pl", "sv", "da"])(
+    "links counts to exact answers in %s without crossing correction history",
+    (locale) => {
+      h.locale = locale;
+      const absent = render({ key: key(), kind: "absent", host: "jasny-dom.example.com" });
+      expect(absent).toContain('data-evidence-focus="absent"');
+      for (const id of [ids.rival, ids.empty]) expect(absent).toContain(id);
+      for (const id of [ids.old, ids.failed, ids.own]) expect(absent).not.toContain(id);
+      const literal = render({ key: key(), kind: "mentioned" });
+      for (const id of [ids.own, ids.rival, ids.empty]) expect(literal).toContain(id);
+      expect(literal).not.toContain(ids.failed);
+      const unknown = render({ key: key(), kind: "unmeasured" });
+      expect(unknown).toContain(ids.failed);
+      expect(unknown).not.toContain(ids.empty);
+      const group = render({ key: key(), kind: "group" });
+      expect(group).not.toContain(ids.old);
+      expect(group).toContain(ids.failed);
+      expect(group).toContain(ids.rival);
+      expect(group).not.toContain("answerCoverage.focus.group");
+    },
+  );
+  it.each(["en", "pl", "sv", "da"])(
+    "identifies an unreadable history record without offering it for local review in %s",
+    (locale) => {
+      h.locale = locale;
+      h.state.answers = [answer(ids.empty, { rawAnswer: "\u200b\u2060" })];
+      const html = render();
+      expect(html).toContain("data-no-answer");
+      expect(html).toContain('data-quality="unreadable"');
+      expect(html).toContain('data-domain-coverage="0"');
+      expect(html).not.toContain('data-inspect="absent"');
+      expect(html).not.toContain('data-inspect="unmentioned"');
+      expect(html).not.toContain('data-inspect="mentioned"');
+      expect(html).not.toContain("answerCoverage.quality.unreadable");
+      expect(html).not.toContain("Review local recommendations");
+      expect(html).toContain('data-inspect="unmeasured"');
+    },
+  );
+  it("makes overlapping domains visible without attributing a shared citation to a business", () => {
+    const saved = answer(ids.own, { citations: ["https://jasny-dom.example.com/rival"] });
+    saved.prompt = {
+      ...prompt,
+      data: { ...prompt.data, competitorUrls: ["https://jasny-dom.example.com/rival"] },
+    };
+    h.state.answers = [saved];
+    const html = render();
+    expect(html).toContain("data-ambiguous-citation");
+    expect(html).toContain("answer.ownCitations: answer.unknown");
+    expect(html).not.toContain("answer.own: https://jasny-dom.example.com/rival");
+    expect(html).toContain('data-present="1"');
+  });
+  it("flags possible repeats without dropping raw answers", () => {
+    h.state.answers = [
+      answer(ids.own, {}),
+      answer(ids.rival, { capturedAt: "2026-08-10T14:00:00+02:00" }),
+    ];
+    const html = render();
+    expect(html).toContain("data-check-repeat");
+    expect(html).toContain(ids.own);
+    expect(html).toContain(ids.rival);
+  });
 });

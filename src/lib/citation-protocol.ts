@@ -353,6 +353,8 @@ export function manualCaptureDocument(input: AnswerEvidence, prompt: EvidencePro
  * leaves — the raw superseded records stay in storage but are not re-counted. */
 export interface StoredCaptureAnswer {
   id: string;
+  /** Read-side quality flag only. Never accept this from a capture payload. */
+  answerInvisible?: boolean;
   status: AnswerEvidence["status"];
   promptId: string;
   promptRevision: number;
@@ -634,7 +636,7 @@ export function resolveStoredCaptures(
     // question-binding and run/panel identity by uuid VALUE (a mixed-case promptId no longer mis-reads as
     // prompt_mismatch). questionId/text remain exact, and the stored answer is not mutated.
     const deviations = protocolDeviations(panel, context, normRuns);
-    const outcome = slotOutcome(
+    let outcome = slotOutcome(
       panel,
       {
         status: answer.status,
@@ -644,6 +646,12 @@ export function resolveStoredCaptures(
       context,
       normRuns,
     );
+    // Keep blank historical completions in their original slots, including
+    // corrections. Genuine failures and truncations retain their own status.
+    if (answer.status === "complete" && answer.answerInvisible) {
+      deviations.push("answer_invisible");
+      outcome = "protocol_deviant";
+    }
     // Prospective panel approval (spec Appendix A: owner review BEFORE USE). A locked panel version
     // is a usable baseline only from its DB-minted approval instant onward, so a capture whose
     // instant predates that approval — or a missing/unparseable approval instant — was not collected

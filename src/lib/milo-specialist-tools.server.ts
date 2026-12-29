@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { canonicalUuid } from "./pg-uuid";
+import { hasVisibleAnswer } from "./evidence-eligibility";
 import { projectTeamRpc } from "./project-team-membership.server";
 import { readTeamProject, type TeamReadRpc } from "./project-team-read.server";
 import { TeamAdmissionBusyError } from "./project-team-admission";
@@ -119,6 +121,12 @@ const production: SpecialistToolDeps = {
     (await import("./technical-crawl.server")).stepTechnicalRun(user, raw),
   generate: async (...args) => (await import("./ai.functions")).generateContentCore(...args),
 };
+// Compare UUID values before clipping the history. Preserve each stored ID in the output.
+function correctedIds(rows: readonly { input: { supersedesId: string | null } }[]) {
+  return new Set(
+    rows.flatMap(({ input }) => (input.supersedesId ? [canonicalUuid(input.supersedesId)] : [])),
+  );
+}
 const newestFirst = <T extends { createdAt: string }>(rows: T[]) =>
   [...rows].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 /** Sums a daily provider count only when every day reported it; a missing day
@@ -559,29 +567,34 @@ DATA: ${serializeSpecialistContext({ locale: context.proposal.locale, userTask: 
       context.signal.throwIfAborted();
       const logs = await deps.logs(scope);
       context.signal.throwIfAborted();
-      const superseded = new Set(answers.answers.map((row) => row.input.supersedesId));
-      const replacedLogs = new Set(logs.map((row) => row.input.supersedesId));
+      const superseded = correctedIds(answers.answers);
+      const replacedLogs = correctedIds(logs);
       return result(
         {
           source: "owner_reported_evidence",
+          limitations:
+            "Unverified owner reports. Totals include historical and corrected records. Exclude superseded entries and unreadable answers from conclusions. These samples omit raw text and log rows and cannot establish representative rates. Empty logs cannot rule out traffic. Requests alone cannot prove AI answers, citations, referrals or conversions.",
           verified: false,
           startedNewCollection: false,
           prompts: answers.prompts.length,
           answerSamples: answers.answers.length,
           recentAnswers: newestFirst(answers.answers)
             .slice(0, 10)
-            .map((row) => ({
-              id: row.id,
-              promptId: row.input.promptId,
-              promptRevision: row.input.promptRevision,
-              surface: row.input.surface,
-              mode: row.input.mode,
-              capturedAt: row.input.capturedAt,
-              status: row.input.status,
-              citations: row.input.citations.length,
-              citationsComplete: row.input.citationsComplete,
-              superseded: superseded.has(row.id),
-            })),
+            .map(({ id, input }) => {
+              const unreadable = input.status === "complete" && !hasVisibleAnswer(input.rawAnswer);
+              return {
+                id,
+                promptId: input.promptId,
+                promptRevision: input.promptRevision,
+                surface: input.surface,
+                mode: input.mode,
+                capturedAt: input.capturedAt,
+                status: unreadable ? "unreadable" : input.status,
+                citations: unreadable ? null : input.citations.length,
+                citationsComplete: !unreadable && input.citationsComplete,
+                superseded: superseded.has(canonicalUuid(id)),
+              };
+            }),
           logImports: logs.length,
           recentLogImports: newestFirst(logs)
             .slice(0, 10)
@@ -594,10 +607,8 @@ DATA: ${serializeSpecialistContext({ locale: context.proposal.locale, userTask: 
               completeness: row.input.completeness,
               uniqueRows: row.input.rows.length,
               duplicateRows: row.duplicateRows,
-              superseded: replacedLogs.has(row.id),
+              superseded: replacedLogs.has(canonicalUuid(row.id)),
             })),
-          limitations:
-            "Owner-reported, unverified samples; not a representative survey. Raw answers and log rows are not included. Zero log rows do not prove zero crawler traffic; requests do not establish AI answers, citations, referrals or conversions.",
         },
         { kind: "visibility", id: target.projectId },
       );

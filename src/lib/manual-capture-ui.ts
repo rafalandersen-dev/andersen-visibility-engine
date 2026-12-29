@@ -1,3 +1,4 @@
+import { hasVisibleAnswer } from "./evidence-eligibility";
 import { sameQuestionLanguage } from "./panel-language";
 import { marketBinding } from "./panel-market";
 import { z } from "zod";
@@ -68,6 +69,7 @@ export const MANUAL_CAPTURE_DEVIATION_CODES: ReadonlySet<string> = new Set([
   "unknown_slot",
   "panel_approved_after_capture",
   "non_consumer_surface",
+  "answer_invisible",
   "prompt_market_conflict",
   "prompt_market_unverified",
   "panel_grid_invalid",
@@ -536,7 +538,7 @@ export function buildManualCapture(input: {
   if (form.status !== "" && form.status !== "complete" && blank(form.failure))
     issues.push("failureRequired");
   if (form.status === "complete" && !blank(form.failure)) issues.push("failureNotAllowed");
-  if (form.status === "complete" && blank(form.rawAnswer)) issues.push("rawAnswer");
+  if (form.status === "complete" && !hasVisibleAnswer(form.rawAnswer)) issues.push("rawAnswer");
   const capturedAt = capturedAtFromForm(form);
   if (!capturedAt) issues.push("capturedAt");
   else {

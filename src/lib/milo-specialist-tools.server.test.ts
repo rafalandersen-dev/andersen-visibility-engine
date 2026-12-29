@@ -513,6 +513,137 @@ describe("specialist tools reuse authoritative project operations", () => {
     expect(answers).toHaveBeenCalledOnce();
     expect(backlinks).toHaveBeenCalledOnce();
   });
+  it("marks corrected answer and log UUIDs across spellings while preserving the stored IDs and scopes", async () => {
+    const h = setup(owner);
+    h.context.role = "ai";
+    const first = "abcdef01-0000-4000-8000-00000000abcd";
+    const replacement = "cafebabe-0000-4000-8000-00000000ffff";
+    const at = "2026-09-01T00:00:00Z";
+    const answer = (
+      id: string,
+      supersedesId: string | null,
+      rawAnswer: string,
+      status = "complete",
+    ) => ({
+      id,
+      createdAt: at,
+      input: {
+        promptId: jobId,
+        promptRevision: 1,
+        surface: "Assistant",
+        mode: "consumer-web",
+        capturedAt: at,
+        status,
+        rawAnswer,
+        citations: ["https://example.com/fixture-private"],
+        citationsComplete: true,
+        supersedesId,
+      },
+    });
+    const log = (id: string, supersedesId: string | null) => ({
+      id,
+      createdAt: at,
+      duplicateRows: 0,
+      input: {
+        hostname: "example.com",
+        layer: "edge",
+        rows: [{ page: "/fixture-private" }],
+        supersedesId,
+      },
+    });
+    const answers = [
+      answer(first, null, "fixture-private answer"),
+      answer(replacement, first.toUpperCase(), "New fixture-private"),
+      answer(jobId, null, "\u200b\u2800\n"),
+      answer(receiptId, null, " \u200c\u2060"),
+      answer(actor, null, "", "failed"),
+      answer(owner, null, "fixture-private", "truncated"),
+    ];
+    const logs = [
+      log(first.toUpperCase(), null),
+      log(replacement.toUpperCase(), first),
+      log(jobId, null),
+      log(receiptId, jobId.toUpperCase()),
+    ];
+    const before = JSON.stringify([answers, logs]);
+    Object.assign(h.deps, {
+      answers: async () => ({ prompts: [], answers }),
+      logs: async () => logs,
+    });
+    const visibility = await runSpecialistTool({ name: "visibility_evidence" }, h.context, h.deps);
+    expect(visibility.state).toBe("completed");
+    expect(visibility.evidence).not.toContain("fixture-private");
+    expect(visibility.evidence).not.toContain("rawAnswer");
+    const { content, partial } = JSON.parse(visibility.evidence);
+    expect(partial).toBe(false);
+    expect(JSON.parse(content)).toMatchObject({
+      verified: false,
+      startedNewCollection: false,
+      answerSamples: 6,
+      logImports: 4,
+      recentAnswers: [
+        { id: first, superseded: true },
+        {
+          id: replacement,
+          superseded: false,
+          status: "complete",
+          citations: 1,
+          citationsComplete: true,
+        },
+        {
+          id: jobId,
+          superseded: false,
+          status: "unreadable",
+          citations: null,
+          citationsComplete: false,
+        },
+        {
+          id: receiptId,
+          superseded: false,
+          status: "unreadable",
+          citations: null,
+          citationsComplete: false,
+        },
+        { id: actor, status: "failed" },
+        { id: owner, status: "truncated" },
+      ],
+      recentLogImports: [
+        { id: first.toUpperCase(), superseded: true },
+        { id: replacement.toUpperCase(), superseded: false },
+        { id: jobId, superseded: true },
+        { id: receiptId, superseded: false },
+      ],
+    });
+    expect(JSON.stringify([answers, logs])).toBe(before);
+    expect(h.generate).not.toHaveBeenCalled();
+  });
+  it("checks supersession across the full read before limiting visible history to ten entries", async () => {
+    const h = setup(owner);
+    h.context.role = "ai";
+    const first = "12345678-0000-4000-abcd-fedcbaabcdef";
+    const rows = Array.from({ length: 11 }, (_, i) => ({
+      id: i === 0 ? first : "00000000-0000-4000-ba98-" + String(i).padStart(12, "0"),
+      createdAt: "2026-09-01T00:00:00Z",
+      input: {
+        rawAnswer: "fixture-private",
+        status: "complete",
+        citations: [],
+        citationsComplete: true,
+        supersedesId: i === 10 ? first.toUpperCase() : null,
+      },
+    }));
+    Object.assign(h.deps, {
+      answers: async () => ({ prompts: [], answers: rows }),
+      logs: async () => [],
+    });
+    const r = await runSpecialistTool({ name: "visibility_evidence" }, h.context, h.deps);
+    const data = JSON.parse(JSON.parse(r.evidence).content);
+    expect(data.answerSamples).toBe(11);
+    expect(data.recentAnswers).toHaveLength(10);
+    expect(data.recentAnswers[0]).toMatchObject({ id: first, superseded: true });
+    expect(r.evidence).not.toContain("fixture-private");
+    expect(r.evidence).not.toContain(rows[10].id);
+  });
   it("lets a current collaborator read owner-scoped evidence only after fresh team admission", async () => {
     const h = setup();
     h.context.role = "seo";
