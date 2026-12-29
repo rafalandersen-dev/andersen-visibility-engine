@@ -5,6 +5,7 @@ const row = {
   day: "2026-03-01",
   provider: "openai",
   model: "model-a",
+  settled: 0,
   requests: 2,
   matched: 2,
   succeeded: 2,
@@ -14,7 +15,15 @@ const row = {
   reserved: 1000000,
   spent: 0,
 };
-const coverage = { days: [row], balanced: true, unknown: 2, requests: 2, succeeded: 2, matched: 2 };
+const coverage = {
+  settled: 0,
+  days: [row],
+  balanced: true,
+  unknown: 2,
+  requests: 2,
+  succeeded: 2,
+  matched: 2,
+};
 const group = { day: row.day, model: row.model, calls: 2, input: 234, output: 24, cents: 3 };
 const report = { currency: "USD", asOf: "2026-03-04T12:15Z", calls: 2, cents: 3, groups: [group] };
 const now = new Date("2026-03-04T12:30Z");
