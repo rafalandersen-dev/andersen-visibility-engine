@@ -1,9 +1,17 @@
-// The central i18n hooks read the active project's interface language from the store. This fixture
-// only answers that read; no workspace exists here.
+// Account and selection are synthetic. No persistent workspace is connected.
 import { fixture } from "./fixture.js";
-let snapshot = null;
+export const getState = () => ({
+  hydrated: true,
+  userId: fixture.actorId,
+  activeProjectId: fixture.projectId,
+  projects: [{ id: fixture.projectId, appLanguage: fixture.locale }],
+});
+export const getWorkspaceSaveContext = () => ({
+  hydrated: true,
+  userId: fixture.actorId,
+  epoch: 1,
+});
+export const getActiveProjectRevision = () => fixture.selectionRevision;
 export function useStore(selector) {
-  if (!snapshot || snapshot.projects[0].appLanguage !== fixture.locale)
-    snapshot = { projects: [{ id: "p", appLanguage: fixture.locale }], activeProjectId: "p" };
-  return selector(snapshot);
+  return selector(getState());
 }

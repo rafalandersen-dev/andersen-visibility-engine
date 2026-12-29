@@ -178,6 +178,9 @@ const client = new QueryClient({ defaultOptions: { queries: { retry: false } } }
 function App() {
   const [projectId, setProjectId] = useState("p");
   const [actorId, setActorId] = useState(fixture.actorId);
+  if (fixture.actorId !== actorId || fixture.projectId !== projectId)
+    fixture.selectionRevision = (fixture.selectionRevision ?? 0) + 1;
+  fixture.projectId = projectId;
   fixture.actorId = actorId;
   return (
     <main className="milo-app mx-auto max-w-5xl p-4">
@@ -309,7 +312,71 @@ async function runCheck() {
   const A = () => group(SURFACE_A, "synthetic-model-1")[0];
   const ALL = Object.values(ID).filter((id) => id !== ID.q1);
 
-  if (draft) {
+  if (params.get("exportCheck") === "1" && !draft && variant === "ready") {
+    await step(
+      "refuse a stale owner export and require manual review of the fresh rows",
+      async () => {
+        const exportButton = () => panel()?.querySelector("[data-answer-export]");
+        const refresh = () => panel()?.querySelector("[data-answer-refresh]");
+        await waitFor(() => exportButton() && !exportButton().disabled, "initial owner read");
+        const saved = fixture.datasets.p;
+        const shortened = { ...saved, answers: saved.answers.slice(1) };
+        const downloads = [];
+        const original = HTMLAnchorElement.prototype.click;
+        const make = URL.createObjectURL;
+        const issued = new Map();
+        const reads = fixture.invoked.length;
+        try {
+          // All rows are synthetic. Record Blob contents in this page only.
+          URL.createObjectURL = function (blob) {
+            const url = make.call(URL, blob);
+            issued.set(url, blob);
+            return url;
+          };
+          HTMLAnchorElement.prototype.click = function () {
+            downloads.push({ name: this.download, blob: issued.get(this.href) });
+          };
+          fixture.datasets.p = shortened;
+          exportButton().click();
+          await waitFor(
+            () => panel().querySelector('[role="alert"]') && !exportButton().disabled,
+            "changed evidence message",
+          );
+          assert(downloads.length === 0 && issued.size === 0, "no stale copy");
+          eq(fixture.invoked.length, reads + 1, "one fresh click read");
+          refresh().click();
+          await waitFor(
+            () =>
+              fixture.invoked.length === reads + 2 &&
+              !exportButton().disabled &&
+              !panel().querySelector('[role="alert"]'),
+            "manual refresh",
+          );
+          assert(downloads.length === 0, "no automatic download on refresh");
+          exportButton().click();
+          await waitFor(
+            () => downloads.length === 1 && !exportButton().disabled,
+            "confirmed owner export",
+          );
+          eq(fixture.invoked.length, reads + 3, "one read for each action");
+          eq(downloads[0].name, "milo-answer-evidence-p.json", "same filename");
+          const output = JSON.parse(await downloads[0].blob.text());
+          eq(output.format, "milo-owner-answer-evidence-v1", "same format");
+          eq(output.verified, false, "no verification claim");
+          eq(
+            output.answers.map((a) => a.id),
+            shortened.answers.map((a) => a.id),
+            "only current records",
+          );
+          assert(output.prompts.length === saved.prompts.length, "prompt history retained");
+        } finally {
+          fixture.datasets.p = saved;
+          URL.createObjectURL = make;
+          HTMLAnchorElement.prototype.click = original;
+        }
+      },
+    );
+  } else if (draft) {
     await checkDraft({ panel, step, waitFor, assert, eq, tick }, fixture.datasets.p);
   } else if (variant === "error") {
     await step("a failed read shows an error and no coverage", async () => {
