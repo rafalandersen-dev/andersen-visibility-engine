@@ -137,9 +137,9 @@ export async function readWeeklyPreparation(
     const projects = Array.isArray(workspace?.projects)
       ? (workspace.projects as import("./types").Project[])
       : [];
-    const found = projects.find((p) => p.id === scope.projectId);
-    if (!found) throw new SchedulerControlUnavailableError();
-    project = found;
+    const matches = projects.filter((p) => p.id === scope.projectId);
+    if (matches.length !== 1) throw new SchedulerControlUnavailableError();
+    project = matches[0];
     assets = (
       Array.isArray(workspace?.content)
         ? (workspace.content as import("./types").ContentAsset[])

@@ -78,7 +78,10 @@ function TeamProject({
   const [memoryOpen, setMemoryOpen] = useState(showKnowledge);
   const reportQuery = useQuery({
     queryKey: ["specialist-week", ownerId, project.id, week],
-    queryFn: () => readWeeklyPreparationFn({ data: { projectId: project.id, weekStart: week } }),
+    queryFn: () =>
+      readWeeklyPreparationFn({
+        data: { expectedOwnerId: ownerId, projectId: project.id, weekStart: week },
+      }),
     staleTime: 0,
     refetchInterval: 30000,
   });
@@ -88,7 +91,13 @@ function TeamProject({
     staleTime: 0,
   });
   // A failed refresh never keeps showing a stale Running/Retained badge.
-  const report = reportQuery.isError ? undefined : reportQuery.data;
+  const report =
+    reportQuery.isSuccess &&
+    reportQuery.fetchStatus === "idle" &&
+    !reportQuery.isPlaceholderData &&
+    reportQuery.data?.weekStart === week
+      ? reportQuery.data
+      : undefined;
   const knowledge = knowledgeQuery.isError ? undefined : knowledgeQuery.data;
   const date = (value: string) =>
     Number.isFinite(Date.parse(value))
