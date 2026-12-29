@@ -210,6 +210,42 @@ describe("read-only monthly schedule forecast", () => {
     });
   });
 
+  it.each([
+    {
+      week: "2026-12-28",
+      planned: "2026-12-31T22:00:00-10:00",
+      weekday: 5,
+      timeZone: "Europe/Stockholm",
+      publishTime: "09:00",
+    },
+    {
+      week: "2027-01-25",
+      planned: "2027-02-01T21:00:00+14:00",
+      weekday: 7,
+      timeZone: "America/Los_Angeles",
+      publishTime: "23:00",
+    },
+  ])(
+    "counts an unqueued weekly draft saved outside January as a January slot in $timeZone",
+    async ({ week, planned, weekday, timeZone, publishTime }) => {
+      sources.content = rows({
+        ...emptyAsset,
+        autoScheduledFor: "week:" + week,
+        autoSchedulerPlannedAt: planned,
+      });
+      expect(await read({ ...input, weekdays: [weekday], timeZone, publishTime })).toEqual({
+        ...demand,
+        projectMissing: 4,
+        totalMissing: 4,
+        balance: { status: "verified", remaining: 6, after: 2, shortfall: 0 },
+      });
+      const content = reads.find((r) => r.filters.collection === "content");
+      expect(content?.projection).toContain(
+        "and(data->>autoSchedulerPlannedAt.gte.2026-12-29,data->>autoSchedulerPlannedAt.lt.2027-02-04)",
+      );
+    },
+  );
+
   it("previews creation alongside saved projects and measures only the remaining balance", async () => {
     sources.ai_usage = rows({ used: planCap - 20 });
     expect(await read({ ...input, projectId: null })).toEqual({
@@ -222,6 +258,45 @@ describe("read-only monthly schedule forecast", () => {
   it.each(["weekly", "paused"])("respects the selected %s engine", async (engine) => {
     sources.controls = rows({ projectId: "selected", engine });
     expect(await read()).toEqual({ status: engine });
+    expect(admin.from.mock.calls).toEqual([["workspace_entities"]]);
+  });
+
+  it.each([
+    { weekdays: [] },
+    { weekdays: [1, 1] },
+    { weekdays: [1, 8] },
+    { weekdays: "bad" },
+    { publishTime: "25:00" },
+    { publishTime: "bad" },
+    { timeZone: "" },
+    { timeZone: "+02:00" },
+    { mode: "automatic" },
+  ])("refuses a monthly account projection based on malformed defaults %j", async (invalid) => {
+    sources.projects = rows(project("selected"), { ...project("sibling"), ...invalid });
+    expect(await read()).toEqual(unavailable);
+    expect(admin.from.mock.calls).toEqual([["workspace_entities"]]);
+  });
+
+  it("previews a valid repair while ignoring invalid disabled and nonmonthly schedules", async () => {
+    const bad = { weekdays: [], publishTime: "invalid", timeZone: "not/a-zone" };
+    sources.projects = rows(
+      { ...project("selected"), ...bad },
+      { ...project("paused"), ...bad },
+      { ...project("weekly"), ...bad },
+      { ...project("off", false), ...bad },
+      project("sibling"),
+    );
+    sources.controls = rows(
+      { projectId: "paused", engine: "paused" },
+      { projectId: "weekly", engine: "weekly" },
+    );
+    expect(await read()).toMatchObject({ ...demand, totalMissing: 12 });
+  });
+
+  it("distinguishes a missing projection column from a legacy null", async () => {
+    const { weekdays: _missing, ...partial } = project("sibling");
+    sources.projects = rows(project("selected"), partial);
+    expect(await read()).toEqual(unavailable);
     expect(admin.from.mock.calls).toEqual([["workspace_entities"]]);
   });
 
@@ -332,7 +407,7 @@ describe("read-only monthly schedule forecast", () => {
 it("scopes projected data to the planned month with offset padding and aborts all reads", async () => {
   expect(await read()).toMatchObject(demand);
   expect(reads.find((r) => r.filters.collection === "content")?.projection).toBe(
-    "data->>autoScheduledFor.eq.2027-01,and(data->>scheduledPublishAt.gte.2026-12-29,data->>scheduledPublishAt.lt.2027-02-04)",
+    "data->>autoScheduledFor.eq.2027-01,and(data->>autoSchedulerPlannedAt.gte.2026-12-29,data->>autoSchedulerPlannedAt.lt.2027-02-04),and(data->>scheduledPublishAt.gte.2026-12-29,data->>scheduledPublishAt.lt.2027-02-04)",
   );
   expect(reads.find((r) => r.table === "scheduled_publishes")?.projection).toBe(
     "and(publish_at.gte.2026-12-29,publish_at.lt.2027-02-04)",

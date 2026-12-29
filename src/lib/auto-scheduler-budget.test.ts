@@ -13,6 +13,7 @@ const mocks = vi.hoisted(() => ({
   remaining: vi.fn(),
   generate: vi.fn(),
   discover: vi.fn(),
+  sitemap: vi.fn(),
   read: vi.fn(),
   mutate: vi.fn(),
   heartbeat: vi.fn(),
@@ -26,7 +27,16 @@ const mocks = vi.hoisted(() => ({
 }));
 vi.mock("./weekly-preparation.server", () => ({ readSchedulerControl: mocks.control }));
 vi.mock("./scheduler-approval.server", () => ({
-  armSchedulerPublication: async () => {
+  armSchedulerPublication: async (
+    _user: string,
+    _asset: ContentAsset,
+    _project: unknown,
+    _corpus: unknown,
+    _lease: string,
+    _publishAt: string,
+    topicGuard?: (data: WorkspaceData) => boolean,
+  ) => {
+    if (topicGuard && !topicGuard(workspace)) throw new Error("scheduler_context_changed");
     const result = await mocks.insert();
     if (result.error) throw new Error("queue_failed");
   },
@@ -41,6 +51,7 @@ vi.mock("./ai-usage.server", async (original) => ({
   ...(await original<typeof import("./ai-usage.server")>()),
   remainingAiUsage: mocks.remaining,
 }));
+vi.mock("./sitemap.functions", () => ({ fetchSitemapInventoryCore: mocks.sitemap }));
 vi.mock("./ai.functions", () => ({
   generateContentCore: mocks.generate,
   generateOpportunitiesCore: mocks.discover,
@@ -93,6 +104,7 @@ beforeEach(() => {
   mocks.insert.mockResolvedValue({ data: null, error: null });
   mocks.heartbeat.mockResolvedValue({ data: null, error: null });
   mocks.discover.mockResolvedValue({ opportunities: [] });
+  mocks.sitemap.mockResolvedValue(null);
   workspace = {
     // An intentionally forged blob is irrelevant to the server quota read.
     subscription: { planId: "agency", status: "active" },
@@ -215,6 +227,42 @@ describe("autopilot budget failures", () => {
     expect(mocks.releaseLease).toHaveBeenCalledOnce();
     expect(mocks.remaining).not.toHaveBeenCalled();
     expect(mocks.generate).not.toHaveBeenCalled();
+  });
+  it("does not prepare January 1 twice after a switch from weekly to monthly", async () => {
+    workspace.projects = [
+      {
+        id: "p1",
+        name: "Sample",
+        websiteUrl: "https://synthetic.example.invalid/",
+        autoScheduler: {
+          enabled: true,
+          mode: "approve_first",
+          weekdays: [5],
+          timeZone: "Europe/Stockholm",
+          publishTime: "09:00",
+        },
+      },
+    ];
+    workspace.content = [
+      {
+        id: "weekly",
+        projectId: "p1",
+        status: "Draft",
+        autoScheduledFor: "week:2026-12-28",
+        autoSchedulerPlannedAt: "2027-01-01T08:00:00Z",
+      },
+    ];
+    const booked = ["08", "15", "22", "29"].map((day) => ({
+      publish_at: "2027-01-" + day + "T08:00:00Z",
+    }));
+    mocks.queue.mockReturnValue({ data: booked, count: booked.length, error: null });
+    const result = await runMonthlyAutoScheduler(new Date("2026-12-28T06:00:00Z"));
+    expect(result.projects[0]).toMatchObject({ slots: 0, target: 0, generated: 0, armed: 0 });
+    expect(mocks.sitemap).not.toHaveBeenCalled();
+    expect(mocks.discover).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.mutate).not.toHaveBeenCalled();
+    expect(mocks.insert).not.toHaveBeenCalled();
   });
   it("resumes with the remaining quota without subtracting prior usage again", async () => {
     workspace.content = [{ id: "old", projectId: "p1", autoScheduledFor: "2026-10" }];
@@ -448,7 +496,10 @@ describe("autopilot budget failures", () => {
       workspace.opportunities = [];
       mocks.discover.mockRejectedValue(failure);
       const summary = await runMonthlyAutoScheduler(now);
-      expect(mocks.discover.mock.calls[0][2]).toEqual({ enforceLimit: true });
+      expect(mocks.discover.mock.calls[0][2]).toEqual({
+        enforceLimit: true,
+        beforeDispatch: expect.any(Function),
+      });
       expect(summary.projects[0]).toMatchObject({
         slots: 9,
         remainingQuota: 3,
@@ -459,6 +510,144 @@ describe("autopilot budget failures", () => {
       });
       expect(summary.projects[0].error).toContain("AI work is paused");
       expect(mocks.generate).not.toHaveBeenCalled();
+    },
+  );
+});
+
+describe("monthly topic ownership", () => {
+  const project = () => (workspace.projects as Array<Record<string, unknown>>)[0];
+  const topic = () => (workspace.opportunities as Array<Record<string, unknown>>)[0];
+  const draft = {
+    resultId: "receipt-id",
+    markdown: "A relaxing article body about sessions in our studio.",
+    hookProposals: [{ text: "Need a calmer studio session?", type: "question" }],
+  };
+  beforeEach(() => {
+    project().primaryContentLanguage = "sv";
+    project().autoScheduler = { enabled: true, mode: "auto_publish" };
+    project().publishMode = "manualLive";
+    topic().language = "pl";
+    mocks.remaining.mockResolvedValue(1);
+    mocks.generate.mockResolvedValue(draft);
+  });
+
+  it.each(["explicit", "inherited", "unsupported", "other project"])(
+    "refuses %s topic changes at the expense dispatch boundary",
+    async (edit) => {
+      if (edit === "inherited") topic().language = "";
+      const provider = vi.fn();
+      mocks.generate.mockImplementationOnce(async (_owner, _input, options) => {
+        if (edit === "inherited") project().primaryContentLanguage = "da";
+        else if (edit === "other project") topic().projectId = "p2";
+        else topic().language = edit === "unsupported" ? "unknown" : "da";
+        await options.beforeDispatch();
+        provider();
+        return draft;
+      });
+      const result = await runMonthlyAutoScheduler(now);
+      expect(provider).not.toHaveBeenCalled();
+      expect(result.projects[0]).toMatchObject({
+        error: "scheduler_context_changed",
+        generated: 0,
+        armed: 0,
+        flaggedEmpty: 1,
+      });
+      expect(mocks.mutate).not.toHaveBeenCalled();
+      expect(mocks.insert).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["explicit", "inherited"])("permits equivalent %s language aliases", async (mode) => {
+    if (mode === "inherited") topic().language = " ";
+    mocks.generate.mockImplementationOnce(async (_owner, _input, options) => {
+      topic().language = mode === "inherited" ? "" : "Polski";
+      project().primaryContentLanguage = "sv-SE";
+      await options.beforeDispatch();
+      return draft;
+    });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(result.projects[0]).toMatchObject({ generated: 1, armed: 1 });
+    expect(workspace.content).toMatchObject([
+      { id: "receipt-id", language: mode === "inherited" ? "Swedish" : "Polish" },
+    ]);
+    expect(mocks.insert).toHaveBeenCalledOnce();
+  });
+
+  it.each(["removed", "replaced", "language", "other project", "new draft"])(
+    "does not bind the retained result to a %s topic on a workspace retry",
+    async (edit) => {
+      mocks.remaining.mockResolvedValue(3);
+      mocks.mutate.mockImplementationOnce(async (_owner, apply) => {
+        apply(workspace); // Another revision wins. Only the retried mutation can persist.
+        if (edit === "removed") workspace.opportunities = [];
+        else if (edit === "replaced") topic().title = "Different owner topic";
+        else if (edit === "language") topic().language = "da";
+        else if (edit === "other project") topic().projectId = "p2";
+        else topic().currentContentAssetId = "owner-draft";
+        const next = apply(workspace);
+        workspace = next.data;
+        return { result: next.result, rev: 4 };
+      });
+      const result = await runMonthlyAutoScheduler(now);
+      expect(workspace.content).toEqual([]);
+      if (edit === "removed") expect(workspace.opportunities).toEqual([]);
+      else {
+        expect(topic().status).toBe("captured");
+        expect(topic().currentContentAssetId).toBe(
+          edit === "new draft" ? "owner-draft" : undefined,
+        );
+      }
+      expect(mocks.generate).toHaveBeenCalledOnce();
+      expect(mocks.insert).not.toHaveBeenCalled();
+      expect(result.projects[0]).toMatchObject({ error: "scheduler_context_changed", armed: 0 });
+    },
+  );
+
+  it("checks the saved topic again after attachment and before arming", async () => {
+    mocks.mutate.mockImplementationOnce(async (_owner, apply) => {
+      const next = apply(workspace);
+      workspace = next.data;
+      topic().language = "da";
+      return { result: next.result, rev: 2 };
+    });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(mocks.insert).not.toHaveBeenCalled();
+    expect(result.projects[0]).toMatchObject({
+      error: "scheduler_context_changed",
+      generated: 1,
+      held: 1,
+      armed: 0,
+    });
+    expect(workspace.content).toMatchObject([{ language: "Polish" }]);
+    expect((workspace.content as ContentAsset[])[0].scheduledPublishAt).toBeUndefined();
+  });
+
+  it.each(["unchanged", "inherited change"])(
+    "checks generated topics with no prior board row (%s)",
+    async (edit) => {
+      workspace.opportunities = [];
+      mocks.discover.mockResolvedValueOnce({
+        opportunities: [{ title: "Fresh idea", language: "" }],
+      });
+      mocks.generate.mockImplementationOnce(async (_owner, _input, options) => {
+        await options.beforeDispatch();
+        if (edit === "inherited change") project().primaryContentLanguage = "da";
+        return draft;
+      });
+      const result = await runMonthlyAutoScheduler(now);
+      expect(mocks.generate).toHaveBeenCalledOnce();
+      if (edit === "unchanged") {
+        expect(result.projects[0]).toMatchObject({ generated: 1, armed: 1 });
+        expect(topic()).toMatchObject({ title: "Fresh idea", currentContentAssetId: "receipt-id" });
+        expect(workspace.content).toMatchObject([
+          { language: "Swedish", opportunityId: topic().id },
+        ]);
+      } else {
+        expect(workspace.opportunities).toEqual([]);
+        expect(workspace.content).toEqual([]);
+        expect(mocks.insert).not.toHaveBeenCalled();
+        expect(result.projects[0]).toMatchObject({ error: "scheduler_context_changed", armed: 0 });
+      }
     },
   );
 });
@@ -619,6 +808,146 @@ describe("monthly automation authorization and summaries", () => {
       expect(mocks.releaseLease).toHaveBeenCalledOnce();
       expect(mocks.remaining).not.toHaveBeenCalled();
       expect(mocks.generate).not.toHaveBeenCalled();
+      expect(mocks.insert).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not start a sitemap refresh when the owner disabled preparation during the quota read", async () => {
+    project().websiteUrl = "https://synthetic.example.invalid/";
+    mocks.remaining.mockImplementationOnce(async () => {
+      workspace.projects = [{ ...project(), autoScheduler: { ...config, enabled: false } }];
+      return 1;
+    });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(mocks.sitemap).not.toHaveBeenCalled();
+    expect(mocks.generate).not.toHaveBeenCalled();
+    expect(mocks.discover).not.toHaveBeenCalled();
+    expect(result.projects[0]).toMatchObject({ error: "scheduler_context_changed", generated: 0 });
+    expect(mocks.releaseLease).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it("allows both admitted model operations under unchanged authority", async () => {
+    workspace.opportunities = [];
+    const dispatched: string[] = [];
+    mocks.remaining.mockResolvedValue(1);
+    mocks.discover.mockImplementationOnce(async (_user, _request, options) => {
+      await options.beforeDispatch();
+      dispatched.push("discovery");
+      return { opportunities: [{ title: "Local sessions", language: "English" }] };
+    });
+    mocks.generate.mockImplementationOnce(async (_user, _request, options) => {
+      await options.beforeDispatch();
+      dispatched.push("generation");
+      return draft;
+    });
+    const result = await runMonthlyAutoScheduler(now);
+    expect(dispatched).toEqual(["discovery", "generation"]);
+    expect(result.projects[0]).toMatchObject({ generated: 1, held: 1, armed: 0 });
+    expect(mocks.insert).not.toHaveBeenCalled();
+  });
+
+  it.each(["discovery", "generation"])(
+    "rechecks permission at dispatch after %s expense admission",
+    async (stage) => {
+      if (stage === "discovery") workspace.opportunities = [];
+      const invoke = stage === "discovery" ? mocks.discover : mocks.generate;
+      const provider = vi.fn();
+      invoke.mockImplementationOnce(async (_user, _request, options) => {
+        // The real gateway can change the error type after the expense reservation.
+        expect(options.enforceLimit).toBe(true);
+        mocks.control.mockResolvedValue({ engine: "paused", revision: 2 });
+        try {
+          await options.beforeDispatch?.();
+        } catch {
+          throw new Error("gateway_error");
+        }
+        provider();
+      });
+      const result = await runMonthlyAutoScheduler(now);
+      expect(invoke).toHaveBeenCalledTimes(1);
+      expect(provider).not.toHaveBeenCalled();
+      expect(mocks.mutate).not.toHaveBeenCalled();
+      expect(mocks.insert).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+      expect(result.projects[0]).toMatchObject({
+        error: "scheduler_context_changed",
+        generated: 0,
+        armed: 0,
+        flaggedEmpty: 3,
+      });
+    },
+  );
+
+  it.each([
+    "disabled",
+    "review",
+    "paused",
+    "new time",
+    "invalid time",
+    "live withdrawn",
+    "changed destination",
+    "retry",
+  ] as const)(
+    "retains a completed automatic article as a draft on %s, without approval, booking or further work",
+    async (change) => {
+      const initial = { ...config, mode: "auto_publish" };
+      project().autoScheduler = initial;
+      project().publishMode = "manualLive";
+      const alter = () => {
+        if (change === "paused") mocks.control.mockResolvedValue({ engine: "paused", revision: 2 });
+        else if (change === "live withdrawn")
+          workspace.projects = [{ ...project(), publishMode: "draftOnly" }];
+        else if (change === "changed destination")
+          workspace.projects = [
+            { ...project(), livePublishEndpoint: "https://changed.example.invalid/" },
+          ];
+        else {
+          const patch =
+            change === "review"
+              ? { mode: "approve_first" }
+              : change === "new time"
+                ? { publishTime: "15:42" }
+                : change === "invalid time"
+                  ? { publishTime: "25:12" }
+                  : { enabled: false };
+          workspace.projects = [{ ...project(), autoScheduler: { ...initial, ...patch } }];
+        }
+      };
+      if (change === "retry") {
+        mocks.mutate.mockImplementationOnce(async (_owner, apply) => {
+          apply(workspace); // the first revision lost a race, so only the rerun persists
+          alter();
+          const result = apply(workspace);
+          workspace = result.data;
+          return { result: result.result, rev: 3 };
+        });
+      }
+      mocks.generate.mockImplementationOnce(async () => {
+        if (change !== "retry") alter();
+        return {
+          markdown: "A relaxing article body about sessions in our studio.",
+          hookProposals: [{ text: "Need a calmer studio session?", type: "question" }],
+        };
+      });
+      const result = await runMonthlyAutoScheduler(now);
+      expect(workspace.content).toMatchObject([
+        { status: "Draft", markdown: "A relaxing article body about sessions in our studio." },
+      ]);
+      const article = (workspace.content as ContentAsset[])[0];
+      expect(article.hook).toBeUndefined();
+      expect(article.hookProposals).toHaveLength(1);
+      expect(article.scheduledPublishAt).toBeUndefined();
+      expect(article.scheduledPublishStatus).toBeUndefined();
+      expect(result.projects[0]).toMatchObject({
+        generated: 1,
+        armed: 0,
+        held: 1,
+        flaggedEmpty: 2,
+        error: "scheduler_context_changed",
+      });
+      expect(mocks.generate).toHaveBeenCalledOnce();
       expect(mocks.insert).not.toHaveBeenCalled();
       expect(send).not.toHaveBeenCalled();
     },

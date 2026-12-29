@@ -17,7 +17,7 @@
  *   publish gate still re-checks at fire time).
  */
 import type { ContentAsset, DiscoverySuggestion, Opportunity } from "./types";
-import { opportunityLifecycleStatus } from "./opportunities";
+import { opportunityDeduplicationKey, opportunityLifecycleStatus } from "./opportunities";
 import {
   classifyInternalLinks,
   linkPathToTextAt,
@@ -208,6 +208,24 @@ function candidateRank(o: Opportunity): number {
   return impact * 10 + priority;
 }
 
+function openPlanSlot(row: Opportunity) {
+  const stage = opportunityLifecycleStatus(row);
+  return (stage === "prioritized" || stage === "captured") && !row.currentContentAssetId;
+}
+
+function usableTopic(row: Opportunity | DiscoverySuggestion) {
+  return (
+    row &&
+    !row.deletedAt &&
+    typeof row.title === "string" &&
+    !!row.title.trim() &&
+    typeof row.id === "string" &&
+    !!row.id.trim() &&
+    typeof row.projectId === "string" &&
+    !!row.projectId.trim()
+  );
+}
+
 /**
  * Pick up to `target` opportunities to draft, in the owner's order: the
  * prioritized column first, then captured, each ranked by business impact then
@@ -217,31 +235,107 @@ function candidateRank(o: Opportunity): number {
  * regenerating would overwrite human work).
  */
 export function selectCandidates(opportunities: Opportunity[], target: number): Opportunity[] {
-  const eligible = opportunities.filter((o) => {
-    const stage = opportunityLifecycleStatus(o);
-    return (stage === "prioritized" || stage === "captured") && !o.currentContentAssetId;
-  });
+  const eligible = opportunities.filter(openPlanSlot);
   const stageRank = (o: Opportunity) => (opportunityLifecycleStatus(o) === "prioritized" ? 0 : 1);
   return eligible
     .sort((a, b) => stageRank(a) - stageRank(b) || candidateRank(a) - candidateRank(b))
     .slice(0, Math.max(0, target));
 }
 
-/**
- * Fresh Discover suggestions usable as refill when the board runs short:
- * still "suggested", not yet accepted or dismissed, deduped by key.
- */
+/** Preserve every explicit owner choice, even with equal titles. Apply the
+ * monthly eligibility filter here rather than changing weekly research's
+ * separate paid fallback when its board selection is empty. */
+export function selectMonthlyPlanTopics(opportunities: Opportunity[], target: number) {
+  return selectCandidates(
+    opportunities.filter((o) => usableTopic(o) && !o.archivedAt),
+    target,
+  );
+}
+
+/** Never add a paid Discover call solely because a duplicate or unusable
+ * entry was filtered out. Count the slots already supplied to the scheduler
+ * before applying the stricter automatic refill checks. */
+export function needsPaidDiscovery(
+  opportunities: Opportunity[],
+  suggestions: DiscoverySuggestion[],
+  target: number,
+) {
+  const supplied = new Set(
+    suggestions.filter((s) => s.status === "suggested").map((s) => s.deduplicationKey || s.title),
+  );
+  return opportunities.filter(openPlanSlot).length + supplied.size < target;
+}
+
+/** Match Plan acceptance by normalized project/source/title. Recompute the
+ * key even for old suggestions carrying a stale or opaque discovery key.
+ * Retain that key as an alias, restricted to this project and source. */
+export function automaticTopicKeys(row: Opportunity | DiscoverySuggestion): string[] {
+  if (!usableTopic(row)) return [];
+  const topic = { ...row, status: "captured" as const };
+  const key = opportunityDeduplicationKey(topic);
+  const stored = "deduplicationKey" in row ? row.deduplicationKey : undefined;
+  if (typeof stored !== "string" || !stored.trim() || stored === key) return [key];
+  const scope = opportunityDeduplicationKey({ ...topic, title: "" });
+  return [key, stored.startsWith(scope) ? stored : JSON.stringify([scope, stored])];
+}
+
+/** AI normalization substitutes this numbered title when no usable topic was
+ * returned. It may be shown for review but must never trigger automatic work. */
+export function usableRefillTitle(title: unknown): title is string {
+  return (
+    typeof title === "string" && !!title.trim() && !/^SEO\s+opportunity\s+\d+$/i.test(title.trim())
+  );
+}
+
+/** Dismissals are owner decisions. An accepted suggestion also owns its old
+ * discovery key as long as its Plan row is still active, even after a rename.
+ * When checking a saved draft, ignore only its own row and acceptance. */
+export function blockedRefillKeys(
+  opportunities: Opportunity[],
+  suggestions: DiscoverySuggestion[],
+  options: { ownId?: string; includePending?: boolean } = {},
+) {
+  const keys = new Set<string>();
+  const active = new Set<string>();
+  for (const row of opportunities) {
+    if (!row || row.deletedAt) continue;
+    active.add(JSON.stringify([row.projectId, row.id]));
+    if (row.id !== options.ownId) automaticTopicKeys(row).forEach((key) => keys.add(key));
+  }
+  for (const s of suggestions) {
+    if (!s || s.deletedAt || s.id === options.ownId) continue;
+    const linked =
+      s.acceptedOpportunityId && active.has(JSON.stringify([s.projectId, s.acceptedOpportunityId]));
+    if (s.status === "dismissed" || linked || (options.includePending && s.status === "suggested"))
+      automaticTopicKeys(s).forEach((key) => keys.add(key));
+  }
+  return keys;
+}
+
+/** Select pending suggestions in stored order before spending any draft
+ * quota. Active Plan rows block refills even if already in progress. */
 export function refillableSuggestions(
   suggestions: DiscoverySuggestion[],
   needed: number,
+  opportunities: Opportunity[] = [],
 ): DiscoverySuggestion[] {
-  const seen = new Set<string>();
+  if (!Number.isSafeInteger(needed) || needed <= 0) return [];
+  const seen = blockedRefillKeys(opportunities, suggestions);
   const out: DiscoverySuggestion[] = [];
   for (const s of suggestions) {
-    if (s.status !== "suggested") continue;
-    const key = s.deduplicationKey || s.title;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    if (
+      s?.status !== "suggested" ||
+      !usableRefillTitle(s.title) ||
+      s.acceptedOpportunityId ||
+      s.currentContentAssetId ||
+      s.archivedAt ||
+      s.publishedAt ||
+      s.canonicalUrl
+    )
+      continue;
+    const keys = automaticTopicKeys(s);
+    if (!keys.length || keys.some((key) => seen.has(key))) continue;
+    keys.forEach((key) => seen.add(key));
     out.push(s);
     if (out.length >= needed) break;
   }

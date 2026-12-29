@@ -1,8 +1,8 @@
-import { readWorkspaceRow } from "./workspace.server";
+import { readWorkspaceRow, type WorkspaceData } from "./workspace.server";
 import { publicationVersion, samePublicationVersion } from "./publication-version";
 import { buildActiveInternalPaths } from "./publish-targets";
 import { publishBlockers } from "./checklist";
-import { normalizeAutoSchedulerConfig } from "./auto-scheduler";
+import { enabledSchedulerConfig } from "./saved-scheduler-config";
 import type { ContentAsset, Project } from "./types";
 import { assertLivePublicationAllowed } from "./publication-authority";
 /** Caller supplies its immutable prepared snapshot. Current authority and the
@@ -14,7 +14,10 @@ export async function armSchedulerPublication(
   corpus: ContentAsset[],
   lease: string,
   publishAt: string,
+  topicGuard?: (data: WorkspaceData) => boolean,
 ) {
+  const prepared = enabledSchedulerConfig(project.autoScheduler);
+  if (prepared?.mode !== "auto_publish") throw new Error("scheduler_authority_changed");
   const expected = await publicationVersion(
     asset,
     project,
@@ -24,18 +27,18 @@ export async function armSchedulerPublication(
     ),
   );
   const row = await readWorkspaceRow(userId);
+  if (topicGuard && (!row || topicGuard(row.data) !== true))
+    throw new Error("scheduler_context_changed");
   const currentProject = (row?.data.projects as Project[] | undefined)?.find(
     (p) => p.id === project.id,
   );
   const content = (row?.data.content as ContentAsset[] | undefined) ?? [];
   const currentAsset = content.find((a) => a.id === asset.id && a.projectId === project.id);
   if (!row || !currentProject || !currentAsset) throw new Error("scheduler_publication_changed");
-  const cfg = normalizeAutoSchedulerConfig(currentProject.autoScheduler);
-  if (
-    !cfg.enabled ||
-    cfg.mode !== "auto_publish" ||
-    JSON.stringify(cfg) !== JSON.stringify(normalizeAutoSchedulerConfig(project.autoScheduler))
-  )
+  // A malformed edit can normalize to the exact original dates. The queue
+  // grant requires two valid schedules, even when their defaults would match.
+  const cfg = enabledSchedulerConfig(currentProject.autoScheduler);
+  if (cfg?.mode !== "auto_publish" || JSON.stringify(cfg) !== JSON.stringify(prepared))
     throw new Error("scheduler_authority_changed");
   const paths = buildActiveInternalPaths(
     currentProject,

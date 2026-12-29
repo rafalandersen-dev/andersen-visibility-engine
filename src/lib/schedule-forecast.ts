@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { nextMonthOf, type AutoSchedulerConfig } from "./auto-scheduler";
 import { schedulerDemand } from "./scheduler-capacity";
+import { validScheduleZone } from "./schedule-forecast.contract";
 import { schedulerPeriodSchema } from "./weekly-preparation";
 import type { ContentAsset, Project, ScheduledPublish } from "./types";
 
@@ -40,7 +41,7 @@ const cadence = z.object({
     .max(7)
     .refine((days) => new Set(days).size === days.length),
   publishTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
-  timeZone: z.string().trim().min(1),
+  timeZone: z.string().refine(validScheduleZone),
   mode: z.enum(["approve_first", "auto_publish"]),
 });
 const instant = z

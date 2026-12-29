@@ -21,7 +21,7 @@ const project = {
   connectorType: "wordpress",
   publishMode: "manualLive",
 } as Project;
-const arm = () =>
+const arm = (topicGuard?: Parameters<typeof armSchedulerPublication>[6]) =>
   armSchedulerPublication(
     owner,
     asset,
@@ -29,6 +29,7 @@ const arm = () =>
     [asset],
     "00000000-0000-4000-8000-000000000010",
     asset.autoSchedulerPlannedAt!,
+    topicGuard,
   );
 beforeEach(() => {
   vi.resetAllMocks();
@@ -54,9 +55,52 @@ describe("scheduler exact approval and atomic queue boundary", () => {
       }),
     );
   });
+  it("binds the topic check and publication grant to the very same workspace revision", async () => {
+    const data = { projects: [project], content: [asset], opportunities: [{ id: "topic" }] };
+    h.read.mockResolvedValueOnce({ rev: 11, data });
+    const check = vi.fn(() => true);
+    await arm(check);
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledExactlyOnceWith(data);
+    expect(h.rpc).toHaveBeenCalledExactlyOnceWith(
+      "arm_scheduler_publication",
+      expect.objectContaining({ p_expected: 11 }),
+    );
+  });
+  it("blocks an unchanged approved asset if its topic changed", async () => {
+    const check = vi.fn(() => false);
+    await expect(arm(check)).rejects.toThrow("scheduler_context_changed");
+    expect(check).toHaveBeenCalledOnce();
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+  it("requires a workspace before checking a monthly source", async () => {
+    h.read.mockResolvedValueOnce(null);
+    const check = vi.fn(() => true);
+    await expect(arm(check)).rejects.toThrow("scheduler_context_changed");
+    expect(check).not.toHaveBeenCalled();
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+  it("never treats a pending check as permission to queue", async () => {
+    const check = vi.fn().mockResolvedValue(false);
+    await expect(arm(check)).rejects.toThrow("scheduler_context_changed");
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+  it("does not rearm on a new revision after a guarded commit loses a race", async () => {
+    h.rpc.mockResolvedValueOnce({ data: false, error: null });
+    const check = vi.fn(() => true);
+    await expect(arm(check)).rejects.toThrow("scheduler_publication_needs_review");
+    expect(h.read).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledOnce();
+    expect(h.rpc).toHaveBeenCalledOnce();
+  });
   it.each([
     { enabled: false, mode: "auto_publish" },
     { enabled: true, mode: "approve_first" },
+    { enabled: true, mode: "auto_publish", weekdays: [] },
+    { enabled: true, mode: "auto_publish", weekdays: [2, 2, 4] },
+    { enabled: true, mode: "auto_publish", publishTime: "invalid" },
+    { enabled: true, mode: "auto_publish", timeZone: "" },
+    { enabled: true, mode: "auto_publish", publishTime: "11:00" },
   ])("refuses changed explicit authority: %s", async (autoScheduler) => {
     h.read.mockResolvedValue({
       rev: 5,
@@ -64,6 +108,38 @@ describe("scheduler exact approval and atomic queue boundary", () => {
     });
     await expect(arm()).rejects.toThrow("scheduler_authority_changed");
     expect(h.rpc).not.toHaveBeenCalled();
+  });
+  it("does not arm a malformed prepared schedule against valid saved defaults", async () => {
+    const prepared = {
+      ...project,
+      autoScheduler: { ...project.autoScheduler!, weekdays: [] },
+    };
+    await expect(
+      armSchedulerPublication(
+        owner,
+        asset,
+        prepared,
+        [asset],
+        "lease",
+        asset.autoSchedulerPlannedAt!,
+      ),
+    ).rejects.toThrow("scheduler_authority_changed");
+    expect(h.read).not.toHaveBeenCalled();
+    expect(h.rpc).not.toHaveBeenCalled();
+  });
+  it("allows an explicitly saved cadence matching a legacy partial schedule", async () => {
+    const saved = {
+      ...project,
+      autoScheduler: {
+        ...project.autoScheduler!,
+        weekdays: [4, 2],
+        publishTime: "09:00",
+        timeZone: "Europe/Stockholm",
+      },
+    };
+    h.read.mockResolvedValue({ rev: 5, data: { projects: [saved], content: [asset] } });
+    await arm();
+    expect(h.rpc).toHaveBeenCalledOnce();
   });
   it("never converts a draft-only project into a live queue entry in automatic mode", async () => {
     const saved = { ...project, publishMode: "draftOnly" as const };

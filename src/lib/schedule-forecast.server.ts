@@ -1,4 +1,5 @@
-import { nextMonthOf, normalizeAutoSchedulerConfig } from "./auto-scheduler";
+import { nextMonthOf } from "./auto-scheduler";
+import { enabledSchedulerConfig } from "./saved-scheduler-config";
 import { z } from "zod";
 import { forecastDemand, forecastBalance, type ForecastInput } from "./schedule-forecast";
 import {
@@ -29,15 +30,18 @@ const id = z
   .min(1)
   .max(200)
   .refine((s) => s === s.trim());
+// Require every projected column. Validate the actual cadence only for enabled
+// monthly siblings, since the selected project's proposed values replace it.
+const field = z.unknown().refine((value) => value !== undefined);
 const project = z
   .object({
     entity_id: id,
     id,
     enabled: z.boolean().nullable(),
-    weekdays: z.array(z.number()).max(7).nullable(),
-    timeZone: z.string().max(96).nullable(),
-    publishTime: z.string().max(5).nullable(),
-    mode: z.enum(["approve_first", "auto_publish"]).nullable(),
+    weekdays: field,
+    timeZone: field,
+    publishTime: field,
+    mode: field,
   })
   .strict()
   .refine((p) => p.entity_id === p.id);
@@ -110,22 +114,26 @@ async function projected(
     const engine = controls.find((c) => c.projectId === projectId)?.engine;
     if (engine === "weekly" || engine === "paused") return { status: engine };
   }
-  const projects: ForecastInput["projects"] = rows.map((p) => ({
-    id: p.id,
-    autoScheduler:
-      p.enabled === true
-        ? normalizeAutoSchedulerConfig({
-            enabled: true,
-            weekdays: p.weekdays ?? undefined,
-            publishTime: p.publishTime ?? undefined,
-            timeZone: p.timeZone ?? undefined,
-            mode: p.mode ?? undefined,
-          })
-        : undefined,
-  }));
-  if (input.projectId === null) projects.push({ id: projectId });
+  const projects: ForecastInput["projects"] = [{ id: projectId }];
+  for (const row of rows) {
+    if (row.id === projectId || row.enabled !== true) continue;
+    const engine = controls.find((c) => c.projectId === row.id)?.engine;
+    if (engine === "weekly" || engine === "paused") continue;
+    // Missing JSON paths are returned as null for legacy partial schedules.
+    // Malformed supplied values make the account total unverifiable.
+    const autoScheduler = enabledSchedulerConfig({
+      enabled: true,
+      weekdays: row.weekdays ?? undefined,
+      publishTime: row.publishTime ?? undefined,
+      timeZone: row.timeZone ?? undefined,
+      mode: row.mode ?? undefined,
+    });
+    if (!autoScheduler) return unavailable;
+    projects.push({ id: row.id, autoScheduler });
+  }
   // Use only server-derived dates in PostgREST expressions. A three-day
   // buffer covers wall-clock offsets on both the slot and the stored mirror.
+  // A weekly draft held for review has a planned instant but no queue mirror.
   // Month-only held drafts count independently of their publication date.
   const { year, month } = nextMonthOf(now);
   const day = (monthIndex: number, date: number) =>
@@ -143,7 +151,7 @@ async function projected(
       .eq("user_id", userId)
       .eq("collection", "content")
       .or(
-        `data->>autoScheduledFor.eq.${planned},and(data->>scheduledPublishAt.gte.${from},data->>scheduledPublishAt.lt.${until})`,
+        `data->>autoScheduledFor.eq.${planned},and(data->>autoSchedulerPlannedAt.gte.${from},data->>autoSchedulerPlannedAt.lt.${until}),and(data->>scheduledPublishAt.gte.${from},data->>scheduledPublishAt.lt.${until})`,
       )
       .limit(1001)
       .abortSignal(signal)

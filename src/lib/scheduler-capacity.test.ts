@@ -38,6 +38,24 @@ describe("shared preparation-capacity alerts", () => {
       }),
     ).toEqual([]);
   });
+  it.each([
+    { weekdays: [] },
+    { weekdays: [2, 2, 4] },
+    { publishTime: "25:00" },
+    { timeZone: "not/a-zone" },
+    { summaryEmail: "bad-address" },
+  ])("excludes malformed projects without erasing other alerts %j", (invalid) => {
+    const damaged = {
+      ...project,
+      id: "invalid",
+      autoScheduler: { ...project.autoScheduler!, ...invalid },
+    };
+    const demand = scan({ projects: [damaged, project] });
+    expect(demand).toEqual(scan());
+    const alerts = schedulerCapacityNotifications(demand, verified(0));
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0]).toMatchObject({ projectId: "p", detail: { total: slots.length } });
+  });
   it("counts saved held drafts, queue entries and legacy drafts without double counting", () => {
     const scheduled = [
       { projectId: "p", status: "pending", publishAt: slots[0].publishAt },
