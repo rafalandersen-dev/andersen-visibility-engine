@@ -63,7 +63,7 @@ vi.mock("./knowledge-output-review-actions.server", () => ({
   withdrawKnowledgeOutputReview: h.outputWithdraw,
 }));
 const id = "00000000-0000-4000-8000-000000000001";
-const scope = { ownerId: "authenticated-owner", projectId: "p" };
+const scope = { ownerId: "00000000-0000-4000-8000-000000000002", projectId: "p" };
 const fields = {
   key: "voice.guidance",
   category: "voice",
@@ -138,8 +138,36 @@ describe("authenticated project knowledge endpoints", () => {
       id,
       expectedRevision: 2,
       restoreRevision: 1,
+      expectedOwnerId: scope.ownerId,
+      expectedReviewHash: "a".repeat(64),
     });
-    expect(h.revert).toHaveBeenCalledExactlyOnceWith(scope, id, 2, 1);
+    expect(h.revert).toHaveBeenCalledExactlyOnceWith(scope, id, 2, 1, "a".repeat(64));
+  });
+  it("checks the expected restore owner against authentication before reading any rows", async () => {
+    const data = {
+      projectId: "p",
+      id,
+      expectedRevision: 2,
+      restoreRevision: 1,
+      expectedOwnerId: id,
+      expectedReviewHash: "a".repeat(64),
+    };
+    await expect(call(endpoints.revertProjectKnowledgeFn, data)).rejects.toThrow("unavailable");
+    for (const patch of [
+      { expectedOwnerId: undefined },
+      { expectedReviewHash: undefined },
+      { expectedReviewHash: "a" },
+      { ownerId: id },
+      { value: "unreviewed" },
+    ])
+      expect(() =>
+        call(endpoints.revertProjectKnowledgeFn, {
+          ...data,
+          expectedOwnerId: scope.ownerId,
+          ...patch,
+        }),
+      ).toThrow();
+    expect(h.revert).not.toHaveBeenCalled();
   });
   it("never lets the caller forge ownership or mark an imported record accepted", async () => {
     expect(() =>
@@ -315,4 +343,16 @@ it("accepts current coverage and an explicitly reviewed future expiry renewal", 
     }),
     1,
   );
+});
+
+it("rejects a stale account on history and state reads before requesting rows", async () => {
+  const expectedOwnerId = "00000000-0000-4000-8000-00000000abcd";
+  await expect(
+    call(endpoints.readProjectKnowledgeFn, { projectId: "p", expectedOwnerId }),
+  ).rejects.toThrow("knowledge_owner_changed");
+  await expect(
+    call(endpoints.knowledgeHistoryFn, { projectId: "p", id, kind: "record", expectedOwnerId }),
+  ).rejects.toThrow("knowledge_owner_changed");
+  expect(h.history).not.toHaveBeenCalled();
+  expect(h.read).not.toHaveBeenCalled();
 });

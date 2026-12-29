@@ -1,4 +1,9 @@
 import {
+  checkKnowledgeRestore,
+  knowledgeRestoreHash,
+  matchesKnowledgeRestoreReadback,
+} from "./knowledge-restore";
+import {
   filterBrandKnowledge,
   mappedBrandField,
   resolveKnowledgeBrand,
@@ -313,25 +318,31 @@ export async function revertProjectKnowledgeRecord(
   id: string,
   expectedRevision: number,
   restoreRevision: number,
+  expectedReviewHash: string,
   rpc?: KnowledgeRpc,
 ) {
   z.number().int().min(1).max(9999).parse(restoreRevision);
-  if (restoreRevision >= expectedRevision) throw new KnowledgeUnavailableError();
+  z.number().int().min(1).max(9999).parse(expectedRevision);
+  if (restoreRevision >= expectedRevision || !/^[0-9a-f]{64}$/.test(expectedReviewHash))
+    throw new KnowledgeUnavailableError();
+  // Fetch immutable history first, so the latest source and conflicting
+  // records are the last database read before the existing guarded append.
+  const history = await readProjectKnowledgeHistory(target, "record", id, restoreRevision + 1, rpc);
   const state = await readProjectKnowledge(target, rpc);
   const current = state.records.find((r) => r.id === id && r.revision === expectedRevision);
-  const history = await readProjectKnowledgeHistory(target, "record", id, restoreRevision + 1, rpc);
   const old = history.find((r) => r.revision === restoreRevision) as KnowledgeRecord | undefined;
-  if (
-    !current ||
-    !old ||
-    current.sourceId !== old.sourceId ||
-    !state.sources.some(
-      (s) => s.id === old.sourceId && s.revision === old.sourceRevision && s.status === "active",
-    )
-  )
+  const source = state.sources.find((s) => s.id === old?.sourceId);
+  if (!current || !old || !source) throw new KnowledgeUnavailableError();
+  const selection = { current, target: old, source };
+  if ((await knowledgeRestoreHash(selection)) !== expectedReviewHash)
     throw new KnowledgeUnavailableError();
   const now = new Date().toISOString();
-  return writeProjectKnowledge(
+  try {
+    checkKnowledgeRestore(target, selection, state, history, now);
+  } catch {
+    throw new KnowledgeUnavailableError();
+  }
+  const receipt = await writeProjectKnowledge(
     target,
     "record",
     {
@@ -343,6 +354,12 @@ export async function revertProjectKnowledgeRecord(
     expectedRevision,
     rpc,
   );
+  // Another source can change between the preflight and append. A failed
+  // post-check is an uncertain outcome. Do not retry or undo the append.
+  const latest = await readProjectKnowledge(target, rpc);
+  if (!matchesKnowledgeRestoreReadback(selection, receipt, latest))
+    throw new KnowledgeUnavailableError();
+  return receipt;
 }
 export async function readProjectKnowledgeBrand(
   target: KnowledgeScope,

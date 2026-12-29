@@ -1,0 +1,133 @@
+import type { OnboardingLanguage } from "@/lib/types";
+
+const en = {
+  preview: "Preview restore",
+  title: "Review the changes",
+  from: "Restore from version",
+  before: "Current",
+  after: "After restore",
+  changed: "Changed",
+  version: "Version",
+  key: "Key",
+  value: "Value",
+  source: "Source",
+  sourceRevision: "Source version",
+  locator: "Location in source",
+  excerpt: "Source excerpt",
+  validUntil: "Valid until",
+  status: "Review status",
+  updatedAt: "Last update",
+  reviewedAt: "Last review",
+  none: "Not set",
+  savedAt: "Time of restore",
+  effect:
+    "Restoring saves a new version and keeps the history. Existing drafts may need review. Nothing is published.",
+  accept: "Confirming also accepts this version for the uses shown and records a new review time.",
+  confirmAccepted: "Restore and accept",
+  confirm: "Restore as a new version",
+  cancel: "Keep current version",
+  stale:
+    "The versions or source changed, conflict or could not be verified. Nothing was restored. Refresh and review again.",
+  unconfirmed:
+    "The restore could not be confirmed. Refresh and check the saved version before taking any further action.",
+};
+
+export const knowledgeRestoreCopy: Record<OnboardingLanguage, typeof en> = {
+  en,
+  pl: {
+    preview: "Podgląd przywracania",
+    title: "Sprawdź zmiany",
+    from: "Przywróć z wersji",
+    before: "Obecnie",
+    after: "Po przywróceniu",
+    changed: "Zmiana",
+    version: "Wersja",
+    key: "Klucz",
+    value: "Wartość",
+    source: "Źródło",
+    sourceRevision: "Wersja źródła",
+    locator: "Miejsce w źródle",
+    excerpt: "Fragment źródła",
+    validUntil: "Ważne do",
+    status: "Status weryfikacji",
+    updatedAt: "Ostatnia zmiana",
+    reviewedAt: "Ostatnia weryfikacja",
+    none: "Nie podano",
+    savedAt: "Czas przywrócenia",
+    effect:
+      "Przywrócenie zapisze nową wersję i zachowa historię. Istniejące szkice mogą wymagać sprawdzenia. Nic nie zostanie opublikowane.",
+    accept:
+      "Potwierdzając, akceptujesz tę wersję do wskazanych zastosowań. Milo zapisze nowy czas weryfikacji.",
+    confirmAccepted: "Przywróć i zaakceptuj",
+    confirm: "Przywróć jako nową wersję",
+    cancel: "Zachowaj obecną wersję",
+    stale:
+      "Wersje lub źródło zmieniły się, są sprzeczne albo nie udało się ich sprawdzić. Nic nie przywrócono. Odśwież i sprawdź ponownie.",
+    unconfirmed:
+      "Nie udało się potwierdzić przywrócenia. Zanim wykonasz kolejną czynność, odśwież widok i sprawdź zapisaną wersję.",
+  },
+  sv: {
+    preview: "Förhandsgranska återställning",
+    title: "Granska ändringarna",
+    from: "Återställ från version",
+    before: "Nuvarande",
+    after: "Efter återställning",
+    changed: "Ändrat",
+    version: "Version",
+    key: "Nyckel",
+    value: "Värde",
+    source: "Källa",
+    sourceRevision: "Källversion",
+    locator: "Plats i källan",
+    excerpt: "Utdrag ur källan",
+    validUntil: "Giltig till",
+    status: "Granskningsstatus",
+    updatedAt: "Senast uppdaterad",
+    reviewedAt: "Senast granskad",
+    none: "Ej angivet",
+    savedAt: "Tidpunkt för återställning",
+    effect:
+      "Återställningen sparar en ny version och behåller historiken. Befintliga utkast kan behöva granskas. Inget publiceras.",
+    accept:
+      "När du bekräftar godkänner du även versionen för de angivna användningsområdena. Milo sparar en ny granskningstid.",
+    confirmAccepted: "Återställ och godkänn",
+    confirm: "Återställ som ny version",
+    cancel: "Behåll nuvarande version",
+    stale:
+      "Versionerna eller källan har ändrats, är motstridiga eller kunde inte kontrolleras. Inget återställdes. Uppdatera och granska igen.",
+    unconfirmed:
+      "Återställningen kunde inte bekräftas. Uppdatera och kontrollera den sparade versionen innan du går vidare.",
+  },
+  da: {
+    preview: "Vis ændringer før gendannelse",
+    title: "Gennemgå ændringerne",
+    from: "Gendan fra version",
+    before: "Nuværende",
+    after: "Efter gendannelse",
+    changed: "Ændret",
+    version: "Version",
+    key: "Nøgle",
+    value: "Værdi",
+    source: "Kilde",
+    sourceRevision: "Kildeversion",
+    locator: "Placering i kilden",
+    excerpt: "Uddrag fra kilden",
+    validUntil: "Gyldig indtil",
+    status: "Gennemgangsstatus",
+    updatedAt: "Senest opdateret",
+    reviewedAt: "Senest gennemgået",
+    none: "Ikke angivet",
+    savedAt: "Tidspunkt for gendannelse",
+    effect:
+      "Gendannelsen gemmer en ny version og bevarer historikken. Eksisterende kladder kan kræve gennemgang. Intet bliver udgivet.",
+    accept:
+      "Når du bekræfter, godkender du også versionen til de viste formål. Milo gemmer et nyt tidspunkt for gennemgangen.",
+    confirmAccepted: "Gendan og godkend",
+    confirm: "Gendan som ny version",
+    cancel: "Behold nuværende version",
+    stale:
+      "Versionerne eller kilden er ændret, er modstridende eller kunne ikke kontrolleres. Intet blev gendannet. Opdater og gennemgå igen.",
+    unconfirmed:
+      "Gendannelsen kunne ikke bekræftes. Opdater og kontrollér den gemte version, før du går videre.",
+  },
+};

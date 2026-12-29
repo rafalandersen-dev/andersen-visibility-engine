@@ -1,11 +1,27 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useAuth } from "@/lib/auth";
+import { useMemo, useReducer, useCallback, useEffect, useRef, useState } from "react";
 import { createClientOnlyFn } from "@tanstack/react-start";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "sonner";
 import { useAppLanguage, useT } from "@/i18n";
-import { useStore, saveWorkspaceNow } from "@/lib/store";
+import {
+  getActiveProjectRevision,
+  useStore,
+  saveWorkspaceNow,
+  getState,
+  getWorkspaceSaveContext,
+} from "@/lib/store";
+import { knowledgeRestoreCopy } from "@/i18n/knowledge-restore";
+import {
+  checkKnowledgeRestore,
+  confirmedKnowledgeRestore,
+  knowledgeRestoreHash,
+  matchesKnowledgeRestoreReadback,
+  type KnowledgeRestore,
+} from "@/lib/knowledge-restore";
+import { KnowledgeRestorePreview } from "./KnowledgeRestorePreview";
 import { SourceRefreshPanel } from "./SourceRefreshPanel";
 import { KnowledgeOutputInspection } from "./KnowledgeOutputInspection";
 import {
@@ -60,19 +76,103 @@ const parseDocument = createClientOnlyFn(async (file: File) => {
 
 /** Mounted with an account/project key. Document bytes and extracted text live
  * only in this panel's memory; they never enter the persisted setup draft. */
-export function ProjectKnowledgePanel({
-  projectId,
-  ownerId,
-  initialWebsiteUrl = "",
-  onBusyChange,
-  onKnowledgeChange,
-}: {
+type KnowledgePanelProps = {
   projectId: string;
   ownerId: string;
   initialWebsiteUrl?: string;
   onBusyChange?: (busy: boolean) => void;
   onKnowledgeChange?: () => void;
-}) {
+};
+type Gate = {
+  ownerId: string;
+  projectId: string;
+  epoch: number;
+  selection: number;
+  expires: number;
+  current: () => boolean;
+};
+function sameScope(gate: Gate) {
+  const snapshot = getWorkspaceSaveContext(),
+    state = getState();
+  return (
+    gate.current() &&
+    gate.expires * 1000 > Date.now() &&
+    snapshot.epoch === gate.epoch &&
+    snapshot.hydrated &&
+    snapshot.userId === gate.ownerId &&
+    state.userId === gate.ownerId &&
+    !state.hydrationFailed &&
+    getActiveProjectRevision() === gate.selection &&
+    state.projects.filter((p) => p.id === gate.projectId).length === 1
+  );
+}
+export function ProjectKnowledgePanel(props: KnowledgePanelProps) {
+  const { loading, user, session, isCurrentSession } = useAuth();
+  const expires = session?.expires_at ?? 0;
+  const epoch = useStore(() => getWorkspaceSaveContext().epoch);
+  const selection = useStore(() => getActiveProjectRevision());
+  const unique = useStore(
+    (s) =>
+      s.hydrated &&
+      !s.hydrationFailed &&
+      s.userId === props.ownerId &&
+      s.projects.filter((p) => p.id === props.projectId).length === 1,
+  );
+  const [, recheck] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!Number.isSafeInteger(expires) || expires * 1000 <= Date.now()) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function arm() {
+      const remaining = expires * 1000 - Date.now();
+      if (remaining <= 0) recheck();
+      else timer = setTimeout(arm, Math.min(remaining, 2147483647));
+    }
+    arm();
+    return () => clearTimeout(timer);
+  }, [expires]);
+  // Saved onboarding may point to a different project. Keep its explicit
+  // ID, but do not offer a restore outside the current project.
+  const gate = useMemo(
+    () => ({
+      ownerId: props.ownerId,
+      projectId: props.projectId,
+      epoch,
+      selection,
+      expires,
+      current: isCurrentSession,
+    }),
+    [props.ownerId, props.projectId, epoch, selection, expires, isCurrentSession],
+  );
+  if (
+    !unique ||
+    loading ||
+    !user ||
+    user.id !== props.ownerId ||
+    user.is_anonymous ||
+    session?.user.id !== user.id ||
+    session.user.is_anonymous ||
+    !Number.isSafeInteger(expires) ||
+    !sameScope(gate)
+  )
+    return null;
+  return (
+    <ScopedKnowledge
+      key={JSON.stringify([props.ownerId, props.projectId, epoch, selection])}
+      {...props}
+      gate={gate}
+    />
+  );
+}
+function ScopedKnowledge({
+  projectId,
+  ownerId,
+  initialWebsiteUrl = "",
+  onBusyChange,
+  onKnowledgeChange,
+  gate,
+}: KnowledgePanelProps & { gate: Gate }) {
+  const [stamp, setStamp] = useReducer((_: Gate, incoming: Gate) => incoming, gate);
+  const changed = !stamp.current() || stamp.expires !== gate.expires;
   const locale = useAppLanguage();
   const t = useT();
   const profile = useStore((store) => store.projects.find((project) => project.id === projectId));
@@ -99,7 +199,14 @@ export function ProjectKnowledgePanel({
   const [history, setHistory] = useState<{
     record: KnowledgeRecord;
     versions: KnowledgeRecord[];
+    epoch: number;
+    requestId: number;
   } | null>(null);
+  const restoreCopy = knowledgeRestoreCopy[locale];
+  const [restore, setRestore] = useState<KnowledgeRestore | null>(null);
+  const [restoreError, setRestoreError] = useState<"stale" | "unconfirmed" | null>(null);
+  // One-use confirmation. Consume synchronously, before any asynchronous checks.
+  const pendingRestore = useRef<KnowledgeRestore | null>(null);
   const [sourceHistory, setSourceHistory] = useState<{
     source: KnowledgeSource;
     versions: KnowledgeSource[];
@@ -111,36 +218,70 @@ export function ProjectKnowledgePanel({
   const alive = useRef(true),
     working = useRef(false),
     request = useRef(0);
-  const load = useCallback(async () => {
-    const current = ++request.current;
-    setLoading(true);
-    try {
-      const next = await api.readProjectKnowledgeFn({ data: { projectId } });
-      const observations = await readSourceRefreshFn({ data: { projectId } });
-      const impact = await readSourceImpactFn({ data: { projectId } });
-      if (alive.current && current === request.current) {
-        setRefreshState(observations);
-        setSourceImpact(impact);
-        setState(next);
-        setDocument((current) =>
-          current &&
-          next.sources.some(
-            (source) =>
-              source.id === current.source.id &&
-              source.revision === current.source.revision &&
-              source.status === "active",
+  const load = useCallback(
+    async (verifyRestore?: (next: State) => boolean) => {
+      const current = ++request.current;
+      pendingRestore.current = null;
+      setRestore(null);
+      setRestoreError(null);
+      setHistory(null);
+      setLoading(true);
+      try {
+        if (!sameScope(stamp)) return false;
+        const next = await api.readProjectKnowledgeFn({
+          data: { projectId, expectedOwnerId: ownerId },
+        });
+        if (!alive.current || current !== request.current || !sameScope(stamp)) return false;
+        if (
+          [...next.sources, ...next.records].some(
+            (row) => row.ownerId !== ownerId || row.projectId !== projectId,
           )
-            ? current
-            : null,
-        );
-        setFailed(false);
+        )
+          throw Error("knowledge_scope_changed");
+        const observations = await readSourceRefreshFn({ data: { projectId } });
+        if (!alive.current || current !== request.current || !sameScope(stamp)) return false;
+        const impact = await readSourceImpactFn({ data: { projectId } });
+        if (alive.current && current === request.current && sameScope(stamp)) {
+          if (verifyRestore && !verifyRestore(next)) throw Error("knowledge_restore_unconfirmed");
+          setRefreshState(observations);
+          setSourceImpact(impact);
+          setState(next);
+          setDocument((current) =>
+            current &&
+            next.sources.some(
+              (source) =>
+                source.id === current.source.id &&
+                source.revision === current.source.revision &&
+                source.status === "active",
+            )
+              ? current
+              : null,
+          );
+          setFailed(false);
+          return true;
+        }
+      } catch {
+        if (alive.current && current === request.current) setFailed(true);
+      } finally {
+        if (alive.current && current === request.current) setLoading(false);
       }
-    } catch {
-      if (alive.current && current === request.current) setFailed(true);
-    } finally {
-      if (alive.current && current === request.current) setLoading(false);
+      return false;
+    },
+    [projectId, ownerId, stamp],
+  );
+  useEffect(() => {
+    if (changed) {
+      // A routine session renewal retires only confirmations, not the owner's draft.
+      pendingRestore.current = null;
+      setRestore(null);
+      setHistory(null);
+      setSourceHistory(null);
+      setRemove(null);
+      setDocument(null);
+      setStamp(gate);
+      return;
     }
-  }, [projectId]);
+  }, [changed, gate]);
   useEffect(() => {
     const counter = request;
     alive.current = true;
@@ -151,12 +292,12 @@ export function ProjectKnowledgePanel({
     };
   }, [load]);
   async function change(action: () => Promise<unknown>) {
-    if (working.current || failed || loading) return;
+    if (working.current || failed || loading || pendingRestore.current || !sameScope(stamp)) return;
     working.current = true;
     setBusy(true);
     try {
       await action();
-      if (alive.current) {
+      if (alive.current && sameScope(stamp)) {
         setEditing(null);
         setDraft(blank());
         setHistory(null);
@@ -165,7 +306,7 @@ export function ProjectKnowledgePanel({
         await load();
       }
     } catch (error) {
-      if (alive.current) {
+      if (alive.current && sameScope(stamp)) {
         // A known refusal wrote nothing and needs no refresh; anything else is an unconfirmed save.
         const failure = knowledgeChangeFailure(error);
         if (failure.kind === "known") {
@@ -186,7 +327,7 @@ export function ProjectKnowledgePanel({
   async function upload(file: File, replacement?: KnowledgeSource) {
     await change(async () => {
       const text = await parseDocument(file);
-      if (!alive.current) return;
+      if (!alive.current || !sameScope(stamp)) return;
       const existing = state.sources.find(
         (s) => s.kind === "document" && s.status === "active" && s.fingerprint === text.fingerprint,
       );
@@ -195,8 +336,9 @@ export function ProjectKnowledgePanel({
         return;
       }
       await saveWorkspaceNow();
-      if (!alive.current) return;
+      if (!alive.current || !sameScope(stamp)) return;
       const bytes = new Uint8Array(await file.arrayBuffer());
+      if (!alive.current || !sameScope(stamp)) return;
       let binary = "";
       for (let i = 0; i < bytes.length; i += 8192)
         binary += String.fromCharCode(...bytes.subarray(i, i + 8192));
@@ -209,42 +351,160 @@ export function ProjectKnowledgePanel({
           base64: btoa(binary),
         },
       });
-      if (alive.current) setDocument({ source, text });
+      if (alive.current && sameScope(stamp)) setDocument({ source, text });
     });
   }
   async function showSourceHistory(source: KnowledgeSource, before?: number) {
-    if (working.current) return;
+    if (working.current || pendingRestore.current || !sameScope(stamp)) return;
+    const requestId = request.current;
     working.current = true;
     setBusy(true);
     try {
       const versions = await api.knowledgeHistoryFn({
-        data: { projectId, id: source.id, kind: "source", before },
+        data: { projectId, expectedOwnerId: ownerId, id: source.id, kind: "source", before },
       });
-      if (alive.current) setSourceHistory({ source, versions: versions as KnowledgeSource[] });
+      if (alive.current && request.current === requestId && sameScope(stamp)) {
+        if (
+          versions.some(
+            (row) => row.id !== source.id || row.ownerId !== ownerId || row.projectId !== projectId,
+          )
+        )
+          throw Error("knowledge_history_changed");
+        setSourceHistory({ source, versions: versions as KnowledgeSource[] });
+      }
     } catch {
-      if (alive.current) setFailed(true);
+      if (alive.current && request.current === requestId && sameScope(stamp)) setFailed(true);
     } finally {
       working.current = false;
       if (alive.current) setBusy(false);
     }
   }
   async function showRecordHistory(record: KnowledgeRecord, before?: number) {
-    if (working.current) return;
+    if (working.current || pendingRestore.current || !sameScope(stamp)) return;
+    const epoch = getWorkspaceSaveContext().epoch;
+    const requestId = request.current;
     working.current = true;
     setBusy(true);
     try {
       const versions = await api.knowledgeHistoryFn({
-        data: { projectId, id: record.id, kind: "record", before },
+        data: { projectId, expectedOwnerId: ownerId, id: record.id, kind: "record", before },
       });
-      if (alive.current) setHistory({ record, versions: versions as KnowledgeRecord[] });
+      if (alive.current && request.current === requestId && sameScope(stamp)) {
+        if (
+          versions.some(
+            (row) => row.id !== record.id || row.ownerId !== ownerId || row.projectId !== projectId,
+          )
+        )
+          throw Error("knowledge_history_changed");
+        setHistory({ record, versions: versions as KnowledgeRecord[], epoch, requestId });
+      }
     } catch {
-      if (alive.current) setFailed(true);
+      if (alive.current && request.current === requestId && sameScope(stamp)) setFailed(true);
     } finally {
       working.current = false;
       if (alive.current) setBusy(false);
     }
   }
-  const disabled = busy || loading || failed;
+  function sameRestoreSession(epoch: number) {
+    if (!alive.current || !sameScope(stamp)) return false;
+    const session = getWorkspaceSaveContext();
+    const workspace = getState();
+    return (
+      session.epoch === epoch &&
+      session.userId === ownerId &&
+      session.hydrated &&
+      !workspace.hydrationFailed &&
+      workspace.activeProjectId === projectId &&
+      workspace.projects.filter((row) => row.id === projectId).length === 1
+    );
+  }
+
+  async function reviewRestore(target: KnowledgeRecord, confirmed?: KnowledgeRestore) {
+    if (
+      !history ||
+      editing ||
+      remove ||
+      working.current ||
+      failed ||
+      loading ||
+      pendingRestore.current !== (confirmed ?? null)
+    )
+      return;
+    working.current = true;
+    pendingRestore.current = null;
+    setBusy(true);
+    let sent = false;
+    const { record: current, epoch, requestId } = history;
+    const stillCurrent = () => request.current === requestId && sameRestoreSession(epoch);
+    try {
+      const source = state.sources.find((row) => row.id === current.sourceId);
+      if (!source || !stillCurrent()) throw Error("knowledge_context_changed");
+      const [fresh, versions] = await Promise.all([
+        api.readProjectKnowledgeFn({ data: { projectId, expectedOwnerId: ownerId } }),
+        api.knowledgeHistoryFn({
+          data: {
+            projectId,
+            expectedOwnerId: ownerId,
+            id: current.id,
+            kind: "record",
+            before: target.revision + 1,
+          },
+        }),
+      ]);
+      const checked = checkKnowledgeRestore(
+        { ownerId, projectId },
+        confirmed ?? { current, target, source },
+        fresh,
+        versions,
+        new Date().toISOString(),
+      );
+      if (!stillCurrent()) throw Error("knowledge_context_changed");
+      if (!confirmed) {
+        pendingRestore.current = checked;
+        setRestore(checked);
+        return;
+      }
+      const expectedReviewHash = await knowledgeRestoreHash(confirmed);
+      if (!stillCurrent()) throw Error("knowledge_context_changed");
+      sent = true;
+      const receipt = await api.revertProjectKnowledgeFn({
+        data: {
+          projectId,
+          expectedOwnerId: ownerId,
+          expectedReviewHash,
+          id: checked.current.id,
+          expectedRevision: checked.current.revision,
+          restoreRevision: checked.target.revision,
+        },
+      });
+      if (!stillCurrent() || !confirmedKnowledgeRestore(checked, receipt))
+        throw Error("knowledge_restore_unconfirmed");
+      const verified = await load(
+        (next) =>
+          sameRestoreSession(epoch) && matchesKnowledgeRestoreReadback(checked, receipt, next),
+      );
+      if (!verified) throw Error("knowledge_restore_unconfirmed");
+    } catch {
+      if (
+        alive.current &&
+        stamp.current() &&
+        (request.current === requestId || (sent && request.current === requestId + 1))
+      ) {
+        setRestore(null);
+        setHistory(null);
+        setFailed(true);
+        setRestoreError(sent ? "unconfirmed" : "stale");
+      }
+    } finally {
+      working.current = false;
+      if (alive.current) {
+        setBusy(false);
+        if (sent && sameRestoreSession(epoch)) onKnowledgeChange?.();
+      }
+    }
+  }
+  if (changed) return null;
+  const disabled = busy || loading || failed || !!restore;
   const conflicts = new Set(
     ["text", "visual"].flatMap(
       (output) =>
@@ -294,11 +554,17 @@ export function ProjectKnowledgePanel({
       </div>
       <p className="text-sm text-muted-foreground"> {t("knowledge.ui.intro")} </p>
       {loading && <p role="status"> {t("knowledge.ui.loading")} </p>}
-      {failed && (
-        <p role="alert" className="text-sm text-destructive">
-          {" "}
-          {t("knowledge.ui.failed")}{" "}
+      {restoreError ? (
+        <p role="alert" data-knowledge-error={restoreError} className="text-sm text-destructive">
+          {restoreCopy[restoreError]}
         </p>
+      ) : (
+        failed && (
+          <p role="alert" className="text-sm text-destructive">
+            {" "}
+            {t("knowledge.ui.failed")}{" "}
+          </p>
+        )
       )}
       {!loading && !failed && state.records.length === 0 && (
         <p className="text-sm text-muted-foreground"> {t("knowledge.ui.empty")} </p>
@@ -323,7 +589,10 @@ export function ProjectKnowledgePanel({
         const inactive =
           !source || source.status !== "active" || source.revision !== record.sourceRevision;
         return (
-          <article key={record.id} className="rounded-md border border-border p-3 space-y-2">
+          <article
+            key={record.id}
+            className="min-w-0 rounded-md border border-border p-3 space-y-2 [overflow-wrap:anywhere]"
+          >
             <p className="text-xs text-muted-foreground">
               {t(`knowledge.category.${record.category}`)} ·{" "}
               {inactive
@@ -369,6 +638,7 @@ export function ProjectKnowledgePanel({
                 size="sm"
                 variant="ghost"
                 disabled={disabled}
+                data-knowledge-history
                 onClick={() => void showRecordHistory(record)}
               >
                 {" "}
@@ -388,78 +658,83 @@ export function ProjectKnowledgePanel({
           </article>
         );
       })}
-      {history && (
-        <div className="rounded-md border p-3 space-y-2">
-          <h4 className="font-medium"> {t("knowledge.ui.savedVersions")} </h4>
-          {history.versions.map((version) => (
-            <div key={version.revision} className="space-y-1">
-              <p className="text-sm">
-                {" "}
-                {t("knowledge.ui.version")} {version.revision} ·{" "}
-                {t(`knowledge.status.${version.status}`)}: {version.value}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {" "}
-                {t("knowledge.ui.savedDate")} {new Date(version.updatedAt).toLocaleString(locale)}
-                {version.reviewedAt
-                  ? ` · ${t("knowledge.ui.reviewedDate", { date: new Date(version.reviewedAt).toLocaleString(locale) })}`
-                  : ""}
-              </p>
-              {version.revision < history.record.revision && (
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  disabled={disabled}
-                  onClick={() =>
-                    void change(() =>
-                      api.revertProjectKnowledgeFn({
-                        data: {
-                          projectId,
-                          id: history.record.id,
-                          expectedRevision: history.record.revision,
-                          restoreRevision: version.revision,
-                        },
-                      }),
-                    )
-                  }
-                >
+      {restore ? (
+        <KnowledgeRestorePreview
+          review={restore}
+          busy={busy || loading || failed}
+          onCancel={() => {
+            if (working.current || pendingRestore.current !== restore) return;
+            pendingRestore.current = null;
+            setRestore(null);
+          }}
+          onConfirm={() => void reviewRestore(restore.target, restore)}
+        />
+      ) : (
+        history && (
+          <div className="min-w-0 rounded-md border p-3 space-y-2 [overflow-wrap:anywhere]">
+            <h4 className="font-medium"> {t("knowledge.ui.savedVersions")} </h4>
+            {history.versions.map((version) => (
+              <div key={version.revision} className="space-y-1">
+                <p className="text-sm">
                   {" "}
-                  {t("knowledge.ui.restore")}{" "}
-                </Button>
-              )}
-            </div>
-          ))}
-          {history.versions.length === 0 && (
-            <p className="text-sm text-muted-foreground">{t("knowledge.history.empty")}</p>
-          )}
-          {history.versions.length === 20 && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={() =>
-                void showRecordHistory(history.record, history.versions.at(-1)!.revision)
-              }
-            >
-              {t("knowledge.history.older")}
+                  {t("knowledge.ui.version")} {version.revision} ·{" "}
+                  {t(`knowledge.status.${version.status}`)}: {version.value}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {" "}
+                  {t("knowledge.ui.savedDate")} {new Date(version.updatedAt).toLocaleString(locale)}
+                  {version.reviewedAt
+                    ? ` · ${t("knowledge.ui.reviewedDate", { date: new Date(version.reviewedAt).toLocaleString(locale) })}`
+                    : ""}
+                </p>
+                {version.revision < history.record.revision && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-auto whitespace-normal"
+                    data-knowledge-restore-preview={version.revision}
+                    disabled={
+                      disabled || !!editing || !!remove || getState().activeProjectId !== projectId
+                    }
+                    onClick={() => void reviewRestore(version)}
+                  >
+                    {restoreCopy.preview}
+                  </Button>
+                )}
+              </div>
+            ))}
+            {history.versions.length === 0 && (
+              <p className="text-sm text-muted-foreground">{t("knowledge.history.empty")}</p>
+            )}
+            {history.versions.length === 20 && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled}
+                onClick={() =>
+                  void showRecordHistory(history.record, history.versions.at(-1)!.revision)
+                }
+              >
+                {t("knowledge.history.older")}
+              </Button>
+            )}
+            {history.versions[0]?.revision !== history.record.revision && (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={disabled}
+                onClick={() => void showRecordHistory(history.record)}
+              >
+                {t("knowledge.history.latest")}
+              </Button>
+            )}
+            <Button type="button" variant="ghost" disabled={busy} onClick={() => setHistory(null)}>
+              {" "}
+              {t("knowledge.ui.closeHistory")}{" "}
             </Button>
-          )}
-          {history.versions[0]?.revision !== history.record.revision && (
-            <Button
-              type="button"
-              variant="outline"
-              disabled={disabled}
-              onClick={() => void showRecordHistory(history.record)}
-            >
-              {t("knowledge.history.latest")}
-            </Button>
-          )}
-          <Button type="button" variant="ghost" disabled={busy} onClick={() => setHistory(null)}>
-            {" "}
-            {t("knowledge.ui.closeHistory")}{" "}
-          </Button>
-        </div>
+          </div>
+        )
       )}
       <div className="space-y-3 rounded-md border p-4">
         <h4 className="font-medium">
@@ -627,7 +902,7 @@ export function ProjectKnowledgePanel({
           onClick={() =>
             void change(async () => {
               await saveWorkspaceNow();
-              if (!alive.current) return;
+              if (!alive.current || !sameScope(stamp)) return;
               const result = await api.buildWebsiteKnowledgeFn({
                 data: { projectId, url: websiteUrl.trim() },
               });
@@ -785,7 +1060,7 @@ export function ProjectKnowledgePanel({
                       await api.revokeProjectKnowledgeFn({
                         data: { projectId, id: source.id, expectedRevision: source.revision },
                       });
-                      if (alive.current) setDocument(null);
+                      if (alive.current && sameScope(stamp)) setDocument(null);
                     })
                   }
                 >
@@ -804,12 +1079,13 @@ export function ProjectKnowledgePanel({
                       const saved = await api.readKnowledgeDocumentFn({
                         data: { projectId, id: source.id, expectedRevision: source.revision },
                       });
-                      if (!alive.current) return;
+                      if (!alive.current || !sameScope(stamp)) return;
                       const bytes = Uint8Array.from(atob(saved.base64), (c) => c.charCodeAt(0));
                       const text = await parseDocument(new File([bytes], saved.source.label));
                       if (text.fingerprint !== saved.source.fingerprint)
                         throw new Error("document_changed");
-                      if (alive.current) setDocument({ source: saved.source, text });
+                      if (alive.current && sameScope(stamp))
+                        setDocument({ source: saved.source, text });
                     })
                   }
                 >
@@ -1014,7 +1290,7 @@ export function ProjectKnowledgePanel({
                     expectedRevision: remove.item.revision,
                   },
                 });
-                if (alive.current) setDocument(null);
+                if (alive.current && sameScope(stamp)) setDocument(null);
               })
             }
           >
