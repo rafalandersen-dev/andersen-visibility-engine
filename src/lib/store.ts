@@ -828,6 +828,29 @@ export function useStore<T>(selector: (s: State) => T): T {
   );
 }
 
+// The setup transaction already committed the active project. Only update this device.
+export function selectConfirmedAuditProject(ownerId: string, epoch: number, id: string): void {
+  const rows = state.projects.filter((p) => p.id === id);
+  if (
+    !ownerId ||
+    !id ||
+    !state.hydrated ||
+    state.userId !== ownerId ||
+    epoch !== workspaceEpoch ||
+    !isAuditSetupClean(lastSavedDoc) ||
+    rows.length !== 1 ||
+    rows[0].setupComplete !== true ||
+    getConfirmedSetup(ownerId, id)?.unchanged !== true
+  ) {
+    throw new Error("onboarding_project_changed");
+  }
+  writeStoredActiveProject(ownerId, id);
+  if (state.activeProjectId !== id) {
+    setStateNoSave((s) => ({ ...s, activeProjectId: id }));
+    touchPersistence("other");
+  }
+}
+
 export async function insertAuditSetup(
   ownerId: string,
   epoch: number,

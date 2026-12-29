@@ -17,6 +17,7 @@ import {
 import {
   addProject,
   insertAuditSetup,
+  selectConfirmedAuditProject,
   uid,
   updateProject,
   setActiveProject,
@@ -628,7 +629,7 @@ function OwnedOnboardingWizard({
           ) {
             throw changed();
           }
-          if (state.activeProjectId !== id) setActiveProject(id);
+          selectConfirmedAuditProject(ownerId, setupEpoch, id);
           pendingProjectId.current = id;
           return id;
         }
@@ -704,7 +705,7 @@ function OwnedOnboardingWizard({
       ) {
         throw changed();
       }
-      if (after.activeProjectId !== id) setActiveProject(id);
+      selectConfirmedAuditProject(ownerId, setupEpoch, id);
       pendingProjectId.current = id;
       return id;
     });

@@ -466,6 +466,13 @@ it.each(["same site", "stale selection", "legacy subscription"] as const)(
       ],
     });
     expect(getState().activeProjectId).toBe(selected.id);
+    expect(window.localStorage.getItem("milo.activeProject.owner")).toBe(selected.id);
+    if (mode === "legacy subscription") {
+      // The store debounces a normal edit for 600 ms. Selection must not write again.
+      await new Promise((resolve) => setTimeout(resolve, 900));
+      expect(h.backend.state.batches).toHaveLength(1);
+      expect(h.backend.state.rev).toBe(1);
+    }
     expect(sessionStorage.getItem(draftKey(selected.id))).toBeNull();
     expect(h.generate).not.toHaveBeenCalled();
     expect(h.audit).not.toHaveBeenCalled();
