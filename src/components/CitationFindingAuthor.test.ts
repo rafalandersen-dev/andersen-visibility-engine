@@ -7,6 +7,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import type { PanelProtocol } from "@/lib/citation-panel";
+import { panelMarketCopy } from "@/i18n/panel-market";
 import { discoveryLockCopy } from "@/i18n/discovery-lock";
 
 type Q = {
@@ -259,7 +260,7 @@ describe("panel draft/lock surface", () => {
       id: q.promptId,
       revision: q.promptRevision,
       createdAt: "x",
-      data: { prompt: q.text, language: "sv-SE" },
+      data: { prompt: q.text, language: "sv-SE", market: "Sweden" },
     })),
     answers: [],
   });
@@ -359,6 +360,39 @@ describe("panel draft/lock surface", () => {
       /<button(?![^>]* disabled="")[^>]*>citationAuthoring\.panels\.lock<\/button>/,
     );
   });
+  it.each(["en", "pl", "sv", "da"] as const)(
+    "blocks conflicting markets at both approval steps and warns without blocking uncertain labels in %s",
+    (lang) => {
+      h.language = lang;
+      const renderMarket = (market: string) => {
+        const panel = { ...discoveryDraft, client: { ...discoveryDraft.client, market } };
+        return renderReview([panel], panel);
+      };
+      try {
+        const blocked = renderMarket("US");
+        expect(blocked).toContain(panelMarketCopy[lang].conflict);
+        expect(blocked).toContain(
+          "AC-D01 · " + panelMarketCopy[lang].label + " · <bdi>Sweden</bdi>",
+        );
+        const check = renderMarket("Local");
+        expect(check).toContain(panelMarketCopy[lang].unverified);
+        expect(check).not.toContain(panelMarketCopy[lang].conflict);
+        for (const action of ["reviewLock", "lock"]) {
+          const button = (html: string) =>
+            html
+              .split(">citationAuthoring.panels." + action + "</button>")[0]
+              .split("<button")
+              .pop();
+          expect(button(blocked)).toContain('disabled=""');
+          expect(button(check)).not.toContain('disabled=""');
+        }
+        const compatible = renderMarket("SE — Malmö");
+        expect(compatible).not.toContain("data-panel-market-review");
+      } finally {
+        h.language = "en";
+      }
+    },
+  );
   it("disables both approval buttons when a saved language or bound text disagrees", () => {
     for (const bad of [
       draftPanel,

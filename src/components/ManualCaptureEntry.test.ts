@@ -112,6 +112,10 @@ const q = a.questions[0].id;
 type Control = {
   value?: string | number;
   checked?: boolean;
+  disabled?: boolean;
+  "data-question-market"?: string;
+  "data-slot-state"?: string;
+  "data-issue"?: string;
   open?: boolean;
   children?: ReactNode;
   onOpenAutoFocus?: () => void;
@@ -124,7 +128,7 @@ function controls(node: ReactNode = h.tree): Control[] {
     isValidElement<Control>(el) ? [el.props, ...controls(el.props.children ?? null)] : [],
   );
 }
-function draw(panels = [a, b], projectId = "p", ownerId = h.owner) {
+function draw(panels = [a, b], projectId = "p", ownerId = h.owner, promptMarket = "NO") {
   h.tree = null;
   h.index = 0;
   renderToStaticMarkup(
@@ -132,7 +136,10 @@ function draw(panels = [a, b], projectId = "p", ownerId = h.owner) {
       ownerId,
       projectId,
       panels,
-      prompts: promptRows,
+      prompts: [
+        { ...promptRows[0], data: { ...promptRows[0].data, market: promptMarket } },
+        ...promptRows.slice(1),
+      ],
       captures: [],
       erasedSlots: [],
       readsCurrent: true,
@@ -183,6 +190,44 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+});
+
+it("explains a market conflict before round selection and blocks a refreshed choice", () => {
+  change(3, true);
+  const conflicting = () => draw([a], "p", h.owner, "Sweden");
+  conflicting();
+  const rows = controls();
+  expect(rows.filter((c) => c["data-slot-state"] === "marketConflict" && c.disabled)).toHaveLength(
+    4,
+  );
+  const next = rows.find((c) => c.children === "manualCapture.continue")!;
+  expect(next.disabled).toBe(true);
+  next.onClick!();
+  conflicting();
+  expect(controls().find((c) => c["data-issue"] === "marketConflict")?.children).toBe(
+    "The question and the panel target different markets.",
+  );
+  expect(h.send).not.toHaveBeenCalled();
+  change(1, q);
+  conflicting();
+  expect(fields()[2].value).toBe("");
+  const notice = controls().find((c) => c["data-question-market"] === "conflict")!;
+  expect(controls(notice.children).map((c) => c.children)).toEqual(
+    expect.arrayContaining(["Sweden", "NO"]),
+  );
+});
+it("shows both free-form labels and the comparison caveat without blocking a genuine entry", () => {
+  draw([{ ...a, client: { ...a.client, market: "Nordic buyers" } }], "p", h.owner, "Coastal towns");
+  const notice = controls().find((c) => c["data-question-market"] === "unverified")!;
+  expect(controls(notice.children).map((c) => c.children)).toEqual(
+    expect.arrayContaining([
+      "Coastal towns",
+      "Nordic buyers",
+      "Milo cannot confirm that the markets match. This answer cannot support a comparison.",
+    ]),
+  );
+  expect(controls().find((c) => c.children === "manualCapture.continue")?.disabled).toBe(false);
+  expect(h.send).not.toHaveBeenCalled();
 });
 
 it("shows Stockholm slots on a device one day behind and preserves the entered clock and offset", () => {

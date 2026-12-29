@@ -3,6 +3,8 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker } from "@tanstack/react-router";
 import { useAppLanguage, useT } from "@/i18n";
 import { studyGuardCopy } from "@/i18n/study-guards";
+import { manualCaptureMarketCopy, captureMarketDeviation } from "@/i18n/manual-capture-market";
+import { marketBinding } from "@/lib/panel-market";
 import type { EvidencePrompt } from "@/lib/answer-evidence";
 import { useAuth } from "@/lib/auth";
 import { getWorkspaceSaveContext, useStore } from "@/lib/store";
@@ -458,6 +460,7 @@ function ManualCaptureDialog({
   };
   /** Field-specific messages name the field, where it is, the accepted limit and the current length. */
   const issueText = (i: ManualCaptureIssue) => {
+    if (i === "marketConflict") return manualCaptureMarketCopy[locale].prompt_market_conflict;
     if (i === "answerTooLarge" || i === "documentTooLarge")
       return studyGuardCopy[locale].documentTooLarge;
     const f = issueField(i);
@@ -495,6 +498,15 @@ function ManualCaptureDialog({
   const aria = (name: string) =>
     invalid(name) ? { "aria-invalid": true as const, "aria-describedby": errId } : {};
   const editing = submission.phase === "editing";
+  // Show both declarations even before a round is chosen. A conflict can
+  // disable every round for that question. Neither label describes the device.
+  const question =
+    readsCurrent && (editing || submission.phase === "review")
+      ? version?.slots.find((s) => s.questionId === pick?.questionId)?.prompt
+      : null;
+  const market =
+    question && version ? marketBinding(question.data.market, version.panel.client.market) : null;
+  const marketText = manualCaptureMarketCopy[locale];
   const opt = (v: string) => t(`manualCapture.opt.${v}`);
   const when = (iso: string) => {
     const ms = Date.parse(iso);
@@ -528,9 +540,10 @@ function ManualCaptureDialog({
     return `${label} · #${collision ? id : suffix}`;
   };
   const deviation = (code: string) =>
-    MANUAL_CAPTURE_DEVIATION_CODES.has(code)
+    captureMarketDeviation(locale, code) ??
+    (MANUAL_CAPTURE_DEVIATION_CODES.has(code)
       ? t(`manualCapture.deviation.${code}`)
-      : t("manualCapture.deviation.other", { code });
+      : t("manualCapture.deviation.other", { code }));
   const select = (
     name: keyof ManualCaptureForm,
     options: readonly string[],
@@ -651,6 +664,34 @@ function ManualCaptureDialog({
             </p>
           ) : null}
 
+          {question && version && market !== "match" ? (
+            <div
+              role="status"
+              className={`rounded border border-border p-2 text-sm space-y-1 ${wrap}`}
+              data-question-market={market}
+            >
+              <dl>
+                <div className="flex flex-wrap gap-x-2">
+                  <dt className="text-muted-foreground">{marketText.question}</dt>
+                  <dd>
+                    <bdi>{question.data.market}</bdi>
+                  </dd>
+                </div>
+                <div className="flex flex-wrap gap-x-2">
+                  <dt className="text-muted-foreground">{marketText.panel}</dt>
+                  <dd>
+                    <bdi>{version.panel.client.market}</bdi>
+                  </dd>
+                </div>
+              </dl>
+              <p>
+                {market === "conflict"
+                  ? marketText.prompt_market_conflict
+                  : marketText.prompt_market_unverified}
+              </p>
+            </div>
+          ) : null}
+
           {issues.length ? (
             <div
               id={errId}
@@ -751,7 +792,10 @@ function ManualCaptureDialog({
                               {t("manualCapture.roundOption", {
                                 round: s.round,
                                 date: stockholmSlotLabel(s.intendedSlotAt),
-                                state: t(`manualCapture.slot.${s.state}`),
+                                state:
+                                  s.state === "marketConflict"
+                                    ? marketText.slot
+                                    : t(`manualCapture.slot.${s.state}`),
                               })}
                             </option>
                           ))}
@@ -1204,12 +1248,12 @@ function ManualCaptureDialog({
               </Button>
             ) : null}
             {editing && step < 3 ? (
-              <Button className={action} onClick={next}>
+              <Button className={action} disabled={market === "conflict"} onClick={next}>
                 {t("manualCapture.continue")}
               </Button>
             ) : null}
             {editing && step === 3 ? (
-              <Button className={action} onClick={review}>
+              <Button className={action} disabled={market === "conflict"} onClick={review}>
                 {t("manualCapture.review")}
               </Button>
             ) : null}
@@ -1217,7 +1261,7 @@ function ManualCaptureDialog({
               <>
                 <Button
                   className={action}
-                  disabled={submission.timing === "late"}
+                  disabled={submission.timing === "late" || market === "conflict"}
                   onClick={() => void send("first")}
                 >
                   {t("manualCapture.save")}
