@@ -13,7 +13,10 @@ import {
   readResolvedCapturesFn,
   saveCitationPanelDraftFn,
 } from "@/lib/citation-protocol.functions";
-import type { PanelProtocol } from "@/lib/citation-panel";
+import { SLOT_OUTCOMES, type PanelProtocol } from "@/lib/citation-panel";
+import { canonicalUuid } from "@/lib/pg-uuid";
+import { discoveryRounds } from "@/lib/discovery-rounds";
+import { weeklyRecordCopy } from "@/i18n/weekly-records";
 import { panelMarketCopy } from "@/i18n/panel-market";
 import { usePanelQuestionCopy } from "@/i18n/panel-questions";
 import {
@@ -27,6 +30,7 @@ import {
   panelCoverageEntries,
   panelHeads,
   resolvePanelQuestions,
+  stockholmLocalLabel,
   stockholmSlotLabel,
   weeklyStockholmSlotsResult,
   type PanelDraftForm,
@@ -1117,6 +1121,92 @@ export function CitationPanelProtocolPanel({
 type CoverageRead = Awaited<ReturnType<typeof readResolvedCapturesFn>>;
 type DiscoveryExportRenderer = (panel: PanelProtocol, snapshot: CoverageRead) => ReactNode;
 
+function DiscoveryWeeks({
+  panel,
+  report,
+  data,
+}: {
+  panel: PanelProtocol;
+  report: CoverageRead["reports"][number];
+  data: CoverageRead;
+}) {
+  const copy = weeklyRecordCopy[useAppLanguage()];
+  const t = useT();
+  const matches = (id: string, version: number) =>
+    canonicalUuid(id) === canonicalUuid(panel.panelId) && version === panel.version;
+  if (report.coverageComplete !== true) return null;
+  const unique =
+    data.panels.filter((p) => matches(p.panelId, p.version)).length === 1 &&
+    data.reports.filter((r) => matches(r.panelId, r.panelVersion)).length === 1;
+  const weeks = unique ? discoveryRounds(panel, report, data.captures, data.erasedSlots) : null;
+  if (!weeks || !panel.schedule)
+    return (
+      <p className="text-xs text-muted-foreground" data-weekly-unavailable>
+        {copy.unavailable}
+      </p>
+    );
+  const planned = new Map(panel.schedule.slots.map((slot) => [slot.round, slot.intendedAt]));
+  return (
+    <details
+      data-discovery-rounds
+      className="min-w-0 rounded border border-border px-3 [overflow-wrap:anywhere]"
+    >
+      <summary className="min-h-11 cursor-pointer py-3 text-sm font-medium leading-5 focus-visible:outline-ring">
+        {copy.title}
+      </summary>
+      <p className="mb-3 max-w-3xl text-xs leading-relaxed text-muted-foreground">{copy.time}</p>
+      <ol className="grid gap-3 pb-3 sm:grid-cols-2">
+        {weeks.map((week) => {
+          const date = planned.get(week.round);
+          return (
+            <li
+              key={week.round}
+              data-discovery-round={week.round}
+              data-week-observed={week.observed}
+              data-week-erased={week.erased}
+              data-week-unrecorded={week.neverObserved}
+              className="min-w-0 rounded-md border border-border bg-muted/20 p-3 text-sm"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
+                <h5 className="font-semibold">
+                  {copy.round} {week.round}
+                </h5>
+                {date && (
+                  <time className="text-xs text-muted-foreground tabular-nums" dateTime={date}>
+                    {stockholmLocalLabel(date)}
+                  </time>
+                )}
+              </div>
+              <dl className="mt-2 space-y-1">
+                {(
+                  [
+                    [copy.saved, week.observed],
+                    [copy.erased, week.erased],
+                    [copy.open, week.neverObserved],
+                  ] as const
+                ).map(([label, count]) => (
+                  <div key={label} className="flex justify-between gap-2">
+                    <dt>{label}</dt>
+                    <dd className="font-medium tabular-nums">{count}</dd>
+                  </div>
+                ))}
+              </dl>
+              {week.observed > 0 && (
+                <ul className="mt-2 space-y-1 border-t border-border pt-2 text-xs text-muted-foreground">
+                  {SLOT_OUTCOMES.filter((o) => week.outcomes[o] > 0).map((o) => (
+                    <li key={o} data-week-outcome={o}>
+                      {t(`panelCoverage.outcome.${o}`, { count: week.outcomes[o] })}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </li>
+          );
+        })}
+      </ol>
+    </details>
+  );
+}
 /**
  * Read-only coverage of every approved, locked panel version (CG-03B), straight from the server's canonical
  * reports. Nothing here collects, imports or writes. Distinct slots, record outcomes, extra and unmatched records,
@@ -1261,6 +1351,11 @@ export function PanelCoverage({
                         >
                           {t("panelCoverage.incomplete")}
                         </p>
+                      ) : null}
+                      {state.kind === "ready" &&
+                      panel.kind === "discovery" &&
+                      report.kind === "discovery" ? (
+                        <DiscoveryWeeks panel={panel} report={report} data={state.data} />
                       ) : null}
                       {/* The whole native summary row is the target: at least 44px tall (padding on the summary,
                           not the details box), keeping the native marker, keyboard toggle, focus ring and wrapping. */}

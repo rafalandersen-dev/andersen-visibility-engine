@@ -1740,6 +1740,18 @@ describe("brand runs resolve to an approved run and cannot exceed its budget (40
     brandRunId: uuid(500),
     ...over,
   });
+  it.each([
+    ["2026-09-25T10:00:00.000001+02:00", true],
+    ["2026-09-25T08:00:00.000000Z", false],
+    ["2026-09-25T07:59:59.999999Z", false],
+  ] as const)("keeps the exact brand approval boundary %s", (approvedAt, late) => {
+    const at = "2026-09-25T08:00:00.000Z";
+    const capture = brandContext(1, 1, {
+      time: { intendedSlotAt: at, capturedAt: at, delayMinutes: 0 },
+    });
+    const flags = protocolDeviations(brandPanel(), capture, [brandRun({ approvedAt })]);
+    expect(flags.includes("brand_run_approved_after_capture")).toBe(late);
+  });
   it("accepts a capture bound to the approved run and fails closed on any other run", () => {
     const bp = brandPanel();
     // A capture that resolves to the approved run for this panel and version, in an approved round,
@@ -2341,5 +2353,106 @@ describe("verified improvements (CI11-T36)", () => {
     expect(() =>
       verifiedImprovementCount([verified(209, { destination: publicUrl("ftp://example.test/x") })]),
     ).toThrow(/http\(s\) URL/);
+  });
+});
+describe("strict boolean review evidence", () => {
+  // Imported legacy records can be sparse or malformed despite the current TypeScript shape.
+  const missing = Symbol("absent field");
+  function legacy(row: ScopedCapture, fields: string[], value: unknown): ScopedCapture {
+    const copy = { ...row };
+    for (const key of fields) {
+      if (value === missing) Reflect.deleteProperty(copy, key);
+      else Reflect.set(copy, key, value);
+    }
+    return copy;
+  }
+  const metrics = ["ownCitation", "mention", "recommended"] as const;
+  const unknownAnswers = [missing, undefined, null, "true", "false", "unknown", 1, 0];
+  const compare = (baseline: ScopedCapture, followUp: ScopedCapture) =>
+    comparablePairs(
+      panel(),
+      {
+        captures: [baseline, followUp],
+        findings: scopedFindings,
+        improvements: [
+          verifiedImprovement(90, "2026-09-23T10:00:00Z"),
+          secondChange(91, "2026-09-25T10:00:00Z"),
+        ],
+      },
+      { baseline: 1, followUp: 4 },
+    );
+
+  it.each(metrics)("counts only explicit true and false for %s", (key) => {
+    const rows = unknownAnswers.map((value, i) =>
+      legacy(captured(question(i + 1).id, 1), [key], value),
+    );
+    rows.push(captured("SY-D09", 1), captured("SY-D10", 1, { [key]: true }));
+    const counts = panelCounts(panel(), rows);
+    expect(counts[key]).toMatchObject({ present: 1, eligible: 2 });
+    for (const other of metrics.filter((field) => field !== key))
+      expect(counts[other]).toMatchObject({ present: 0, eligible: 10 });
+  });
+
+  it("counts wholly missing and undefined reviews as unreviewed without treating false as unknown", () => {
+    const counts = panelCounts(panel(), [
+      legacy(captured("SY-D01", 1), [...metrics], missing),
+      legacy(captured("SY-D02", 1), [...metrics], undefined),
+      captured("SY-D03", 1),
+    ]);
+    expect(counts.unreviewed).toBe(2);
+  });
+
+  it("requires explicit citation completeness independently of mention and recommendation", () => {
+    const rows = [...unknownAnswers, false, true].map((value, i) =>
+      legacy(captured(question(i + 1).id, 1, { ownCitation: true }), ["citationsComplete"], value),
+    );
+    const counts = panelCounts(panel(), rows);
+    expect(counts.ownCitation).toEqual({ present: 1, eligible: 1, partialPositive: 0 });
+    expect(counts.mention).toEqual({ present: 0, eligible: 10 });
+    expect(counts.recommended).toEqual({ present: 0, eligible: 10 });
+  });
+
+  it("requires explicit true before counting a partial positive and keeps it out of complete counts", () => {
+    const rows = [...unknownAnswers, false, true].map((value, i) =>
+      legacy(
+        captured(question(i + 1).id, 1, { outcome: "truncated" }),
+        ["partialPositiveCitation"],
+        value,
+      ),
+    );
+    expect(panelCounts(panel(), rows).ownCitation).toEqual({
+      present: 0,
+      eligible: 0,
+      partialPositive: 1,
+    });
+  });
+
+  it.each([1, 4])(
+    "excludes unconfirmed own citations from the round %i side of a pair",
+    (round) => {
+      for (const key of ["ownCitation", "citationsComplete"]) {
+        for (const value of unknownAnswers) {
+          const baseline = captured("SY-D01", 1);
+          const followUp = captured("SY-D01", 4, { ownCitation: true });
+          const result = compare(
+            round === 1 ? legacy(baseline, [key], value) : baseline,
+            round === 4 ? legacy(followUp, [key], value) : followUp,
+          );
+          expect.soft(result.comparable, key + " " + String(value)).toBe(false);
+          expect.soft(result.missing).toContainEqual({
+            questionId: "SY-D01",
+            reason: round === 1 ? "baseline_not_eligible" : "follow_up_not_eligible",
+          });
+        }
+      }
+    },
+  );
+
+  it("retains a legitimate false-to-true legacy pair without optional comparison metadata", () => {
+    const baseline = captured("SY-D01", 1);
+    const followUp = captured("SY-D01", 4, { ownCitation: true });
+    const result = compare(baseline, followUp);
+    expect(result.comparable).toBe(true);
+    expect(result.pairs).toEqual([{ questionId: "SY-D01", baseline, followUp }]);
   });
 });
