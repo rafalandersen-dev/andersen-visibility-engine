@@ -1,3 +1,4 @@
+import { marketBinding } from "./panel-market";
 import { sameQuestionLanguage } from "./panel-language";
 import { z } from "zod";
 import {
@@ -45,6 +46,7 @@ export interface PromptChoice {
   revision: number;
   text: string;
   language: string;
+  market?: string;
 }
 
 function promptRevisionKey(id: string, revision: number) {
@@ -55,7 +57,7 @@ function promptRevisionKey(id: string, revision: number) {
  * empty placeholder is optional. A missing or ambiguous revision is never replaced
  * with the latest revision, or with the browser's first available option. */
 export function resolvePanelQuestions(
-  form: Pick<PanelDraftForm, "kind" | "questionKeys" | "questionLanguage">,
+  form: Pick<PanelDraftForm, "kind" | "questionKeys" | "questionLanguage" | "client">,
   prompts: readonly PromptChoice[],
 ) {
   const available = new Map<string, PromptChoice | null>();
@@ -79,6 +81,7 @@ export function resolvePanelQuestions(
       selected.has(key) || (form.kind === "discovery" && !!prompt && texts.has(prompt.text));
     selected.add(key);
     if (prompt) texts.add(prompt.text);
+    const market = prompt ? marketBinding(prompt.market, form.client.market) : null;
     const issue = !key
       ? null
       : !prompt
@@ -87,10 +90,33 @@ export function resolvePanelQuestions(
           ? ("duplicate" as const)
           : !sameQuestionLanguage(prompt.language, form.questionLanguage)
             ? ("language" as const)
-            : null;
-    return { key, prompt, issue };
+            : market === "conflict"
+              ? ("market" as const)
+              : null;
+    return { key, prompt, issue, market };
   });
-  return { options, rows, valid: rows.some((row) => row.prompt) && !rows.some((row) => row.issue) };
+  // A country-only panel can accept questions for individual cities. It does
+  // not establish that two different local audiences are comparable.
+  const unverified = rows.flatMap((row, i) => {
+    if (row.issue || !row.prompt) return [];
+    if (
+      row.market === "unverified" ||
+      rows.some(
+        (other) =>
+          !other.issue &&
+          other.market === "match" &&
+          marketBinding(row.prompt?.market, other.prompt?.market) === "unverified",
+      )
+    )
+      return [i];
+    return [];
+  });
+  return {
+    options,
+    rows,
+    unverified,
+    valid: rows.some((row) => row.prompt) && !rows.some((row) => row.issue),
+  };
 }
 
 /** The owner's editable draft form model (no ids/approval — those are derived/minted). */

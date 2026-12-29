@@ -1,4 +1,5 @@
 import { sameQuestionLanguage } from "./panel-language";
+import { marketBinding } from "./panel-market";
 import { z } from "zod";
 import type { AnswerEvidence, EvidencePrompt } from "./answer-evidence";
 import { evidenceUrl } from "./answer-evidence";
@@ -67,6 +68,8 @@ export const MANUAL_CAPTURE_DEVIATION_CODES: ReadonlySet<string> = new Set([
   "unknown_slot",
   "panel_approved_after_capture",
   "non_consumer_surface",
+  "prompt_market_conflict",
+  "prompt_market_unverified",
   "panel_grid_invalid",
   "discovery_baseline_ambiguous",
   "brand_run_on_discovery",
@@ -84,6 +87,7 @@ export type SlotState =
   | "occupancyUnknown"
   /** The question's exact prompt id + revision is not in the current scoped prompt set (e.g. deleted). */
   | "promptMissing"
+  | "marketConflict"
   /** A required scoped read (protocol, coverage or prompts) is not currently successful. */
   | "readsUnavailable";
 export type SlotChoice = {
@@ -110,7 +114,7 @@ const slotKey = (panelId: string, version: number, questionId: string, round: nu
  * Locked, approved DISCOVERY versions whose approved weekly schedule is valid (older locked versions behind a
  * newer draft included), with every question × round, and whether a NEW original may use it. A slot is offered
  * only when ALL of these hold: the scoped protocol, coverage and prompt reads are currently successful; the
- * question's exact prompt id (canonical) and integer revision still exist; the round's approved instant has
+ * question's exact prompt revision exists without a conflicting target market; the round's approved instant has
  * passed; the latest resolved read holds no live or deleted original for it; and the version's authoritative
  * report says occupancy is complete (`coverageComplete`). A known failed/truncated record occupies only its own
  * slot; the global `erasureOverflow` does not block other versions. All of this is informational for NEW
@@ -183,19 +187,16 @@ export function manualCaptureChoices(input: {
             sameQuestionLanguage(source.data.language, q.language)
               ? source
               : null;
-          const state: SlotState = !input.readsCurrent
-            ? "readsUnavailable"
-            : !prompt
-              ? "promptMissing"
-              : occupied.has(key)
-                ? "occupied"
-                : erased.has(key)
-                  ? "erased"
-                  : !due
-                    ? "notDue"
-                    : !known
-                      ? "occupancyUnknown"
-                      : "available";
+          let state: SlotState;
+          if (!input.readsCurrent) state = "readsUnavailable";
+          else if (!prompt) state = "promptMissing";
+          else if (occupied.has(key)) state = "occupied";
+          else if (erased.has(key)) state = "erased";
+          else if (marketBinding(prompt.data.market, panel.client.market) === "conflict")
+            state = "marketConflict";
+          else if (!due) state = "notDue";
+          else if (!known) state = "occupancyUnknown";
+          else state = "available";
           return {
             questionId: q.id,
             questionNumber: index + 1,
@@ -344,6 +345,7 @@ export type ManualCaptureIssue =
   | "slotUnavailable"
   | "readsUnavailable"
   | "promptMissing"
+  | "marketConflict"
   | "occupancyUnknown"
   | "affirmQuestion"
   | "status"
@@ -461,9 +463,28 @@ const ISSUE_FORM_FIELD: Partial<Record<ManualCaptureIssue, keyof ManualCaptureFo
 
 /** The not-sent reason for a slot that cannot take a new original. */
 export function slotIssue(state: SlotState): ManualCaptureIssue {
-  return state === "readsUnavailable" || state === "promptMissing" || state === "occupancyUnknown"
+  return state === "readsUnavailable" ||
+    state === "promptMissing" ||
+    state === "marketConflict" ||
+    state === "occupancyUnknown"
     ? state
     : "slotUnavailable";
+}
+
+// A caller can hold an earlier slot or bypass a disabled option. Recheck
+// both snapshots against the target market, never the collection location.
+function newOriginalIssue(version: VersionChoice, slot: SlotChoice): ManualCaptureIssue | null {
+  const current = version.slots.find(
+    (s) => s.questionId === slot.questionId && s.round === slot.round,
+  );
+  if (!current) return "slotUnavailable";
+  for (const row of [current, slot]) {
+    if (row.state !== "available") return slotIssue(row.state);
+    if (!row.prompt) return "promptMissing";
+    if (marketBinding(row.prompt.data.market, version.panel.client.market) === "conflict")
+      return "marketConflict";
+  }
+  return null;
 }
 
 /** Which form step an issue belongs to (1 choose, 2 answer, 3 context); used for step-by-step checks. */
@@ -473,6 +494,7 @@ export function issueStep(issue: ManualCaptureIssue): 1 | 2 | 3 {
     case "slotUnavailable":
     case "readsUnavailable":
     case "promptMissing":
+    case "marketConflict":
     case "occupancyUnknown":
     case "capacity":
     case "affirmQuestion":
@@ -506,7 +528,8 @@ export function buildManualCapture(input: {
   | { ok: false; issues: ManualCaptureIssue[] } {
   const { version, slot, form } = input;
   const issues: ManualCaptureIssue[] = [];
-  if (slot.state !== "available") issues.push(slotIssue(slot.state));
+  const blocked = newOriginalIssue(version, slot);
+  if (blocked) issues.push(blocked);
   if (input.answerCount >= MANUAL_CAPTURE_CAPACITY) issues.push("capacity");
   if (!form.affirmQuestion) issues.push("affirmQuestion");
   if (form.status === "") issues.push("status");
@@ -699,11 +722,13 @@ export function firstSendIssues(input: {
   pick: { key: string; questionId: string; round: number };
   answerCount: number | null;
 }): ManualCaptureIssue[] {
-  const slot = input.choices
-    .find((v) => v.key === input.pick.key)
-    ?.slots.find((s) => s.questionId === input.pick.questionId && s.round === input.pick.round);
+  const version = input.choices.find((v) => v.key === input.pick.key);
+  const slot = version?.slots.find(
+    (s) => s.questionId === input.pick.questionId && s.round === input.pick.round,
+  );
   const out: ManualCaptureIssue[] = [];
-  if (!slot || slot.state !== "available") out.push(slotIssue(slot?.state ?? "readsUnavailable"));
+  const blocked = version && slot ? newOriginalIssue(version, slot) : "readsUnavailable";
+  if (blocked) out.push(blocked);
   if (input.answerCount === null) {
     if (!out.length) out.push("readsUnavailable");
   } else if (input.answerCount >= MANUAL_CAPTURE_CAPACITY) out.push("capacity");
