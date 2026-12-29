@@ -534,11 +534,19 @@ interface QueryLog {
   table: string;
   kind: "select" | "update";
   columnsOrPayload: unknown;
+  options?: { count?: string; head?: boolean };
   filters: { op: string; key: string; value: unknown }[];
 }
 
+type GrantRead = { data?: unknown; count?: number | null; error?: unknown } | Error;
+
 /** Multi-table fake: records every select/update + filter, serves list results. */
-function multiTableFake(data: Record<string, unknown[]>, log: QueryLog[], updateError: unknown = null) {
+function multiTableFake(
+  data: Record<string, unknown[]>,
+  log: QueryLog[],
+  updateError: unknown = null,
+  reads: Record<string, GrantRead> = {},
+) {
   return (table: string) => {
     const listChain = (entry: QueryLog, result: () => { data: unknown; error: unknown }) => {
       const chain: Record<string, unknown> = {};
@@ -563,10 +571,26 @@ function multiTableFake(data: Record<string, unknown[]>, log: QueryLog[], update
       return chain;
     };
     return {
-      select: (columns: string) => {
-        const entry: QueryLog = { table, kind: "select", columnsOrPayload: columns, filters: [] };
+      select: (columns: string, options?: QueryLog["options"]) => {
+        const entry: QueryLog = {
+          table,
+          kind: "select",
+          columnsOrPayload: columns,
+          options,
+          filters: [],
+        };
         log.push(entry);
-        return listChain(entry, () => ({ data: data[table] ?? [], error: null }));
+        return listChain(entry, () => {
+          const reply = reads[table];
+          if (reply instanceof Error) throw reply;
+          const rows = data[table] ?? [];
+          return {
+            data: options?.head ? null : rows,
+            count: options?.count === "exact" ? rows.length : null,
+            error: null,
+            ...reply,
+          };
+        });
       },
       update: (payload: Record<string, unknown>) => {
         const entry: QueryLog = { table, kind: "update", columnsOrPayload: payload, filters: [] };
@@ -584,6 +608,8 @@ describe("listGrantsForUser", () => {
     scope: "milo.projects.read",
     created_at: new Date(NOWISH - 60_000).toISOString(),
     access_expires_at: new Date(NOWISH + 60_000).toISOString(),
+    refresh_expires_at: new Date(NOWISH + 3_600_000).toISOString(),
+    rotated_at: null,
     last_used_at: new Date(NOWISH - 30_000).toISOString(),
     revoked_at: null,
   };
@@ -607,12 +633,55 @@ describe("listGrantsForUser", () => {
       expect(String(s.columnsOrPayload)).not.toMatch(/hash|code|secret|\*/i);
     }
     const tokenSelect = selects.find((s) => s.table === "oauth_tokens");
+    expect(tokenSelect?.options).toEqual({ count: "exact" });
+    expect(
+      String(tokenSelect?.columnsOrPayload)
+        .split(",")
+        .map((key) => key.trim()),
+    ).toEqual(expect.arrayContaining(["refresh_expires_at", "rotated_at"]));
     expect(tokenSelect?.filters).toEqual([{ op: "eq", key: "user_id", value: "user1" }]);
     const consentSelect = selects.find((s) => s.table === "oauth_consents");
+    expect(consentSelect?.options).toEqual({ count: "exact" });
     expect(consentSelect?.filters).toEqual([{ op: "eq", key: "user_id", value: "user1" }]);
     const clientSelect = selects.find((s) => s.table === "oauth_clients");
     expect(clientSelect?.filters).toEqual([{ op: "in", key: "client_id", value: ["client1"] }]);
     expect(JSON.stringify(apps)).not.toMatch(/hash|secret/i);
+  });
+
+  describe.each(["oauth_tokens", "oauth_consents"])("%s completeness", (table) => {
+    it.each([
+      ["read error", { error: { message: "db_down" } }],
+      ["transport failure", Error("transport detail")],
+      ["missing data", { data: null, count: 0 }],
+      ["missing count", { count: null }],
+      ["truncated page", { count: 2 }],
+      ["extra row", { count: 0 }],
+    ] as const)("never returns partial grants on %s", async (_, reply) => {
+      const log: QueryLog[] = [];
+      h.from = multiTableFake(
+        { oauth_tokens: [tokenRow], oauth_consents: [consentRow] },
+        log,
+        null,
+        {
+          [table]: reply,
+        },
+      );
+      await expect(listGrantsForUser("user1")).rejects.toThrow();
+      expect(log.every((entry) => entry.kind === "select")).toBe(true);
+    });
+  });
+
+  it.each([
+    ["no display name", { data: [] }],
+    ["name read error", { error: { message: "db_down" }, data: null }],
+    ["name transport failure", Error("transport detail")],
+  ] as const)("keeps grants visible on %s", async (_, reply) => {
+    h.from = multiTableFake({ oauth_tokens: [tokenRow], oauth_consents: [consentRow] }, [], null, {
+      oauth_clients: reply,
+    });
+    await expect(listGrantsForUser("user1")).resolves.toMatchObject([
+      { clientId: "client1", clientName: null, status: "active", activeTokenCount: 1 },
+    ]);
   });
 
   it("empty user id → [] with no DB access; no grants → [] without a clients lookup", async () => {
@@ -651,6 +720,24 @@ describe("revokeGrantsForUserClient", () => {
         { op: "is", key: "revoked_at", value: null },
       ]);
     }
+
+    // A successful write response alone cannot establish that access ended.
+    expect(log.map((entry) => entry.kind)).toEqual([
+      "update",
+      "update",
+      "update",
+      "select",
+      "select",
+      "select",
+    ]);
+    const checks = log.slice(3);
+    for (const update of updates) {
+      expect(checks.find((entry) => entry.table === update.table)).toMatchObject({
+        columnsOrPayload: "client_id",
+        options: { count: "exact", head: true },
+        filters: update.filters,
+      });
+    }
   });
 
   it("missing user or client → no-op without DB access", async () => {
@@ -678,6 +765,40 @@ describe("revokeGrantsForUserClient", () => {
     h.from = multiTableFake({}, log, { message: "db_down" });
     await expect(revokeGrantsForUserClient("user1", "client1", "now")).rejects.toThrow("revoke_tokens_failed");
   });
+
+  it("rejects a failed consent update after clearing codes and tokens", async () => {
+    const log: QueryLog[] = [];
+    h.from = (table) =>
+      multiTableFake({}, log, table === "oauth_consents" ? { message: "db_down" } : null)(table);
+    await expect(revokeGrantsForUserClient("user1", "client1", "now")).rejects.toThrow(
+      "revoke_consents_failed",
+    );
+    expect(log.map((row) => row.table)).toEqual([
+      "oauth_authorization_codes",
+      "oauth_tokens",
+      "oauth_consents",
+    ]);
+  });
+
+  describe.each(["oauth_authorization_codes", "oauth_tokens", "oauth_consents"])(
+    "%s verification",
+    (table) => {
+      it.each([
+        ["remaining access", { count: 1 }],
+        ["unknown count", { count: null }],
+        ["read error despite zero count", { count: 0, error: { message: "db_down" } }],
+        ["transport failure", Error("transport detail")],
+      ] as const)("does not confirm disconnection on %s", async (_, reply) => {
+        const log: QueryLog[] = [];
+        h.from = multiTableFake({}, log, null, { [table]: reply });
+        await expect(
+          revokeGrantsForUserClient("user1", "client1", "2026-07-08T00:00:00.000Z"),
+        ).rejects.toThrow();
+        expect(log.filter((row) => row.kind === "update")).toHaveLength(3);
+        expect(log.some((row) => row.kind === "select" && row.table === table)).toBe(true);
+      });
+    },
+  );
 });
 
 // ---- Phase 1A write tools (flag + explicit scope gated) -----------------------

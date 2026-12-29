@@ -12,7 +12,8 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
-import { useT } from "@/i18n";
+import { appGrantCopy } from "@/i18n/connected-grants";
+import { useT, useAppLanguage } from "@/i18n";
 import {
   getConnectedAppsFn,
   revokeConnectedAppFn,
@@ -38,78 +39,247 @@ export function ConnectedAppsSection() {
 }
 
 function OwnerApps({ expectedOwnerId }: { expectedOwnerId: string }) {
-  const active = useRef(false);
+  const { user, session, loading, isCurrentSession } = useAuth();
+  const expires = session?.expires_at ?? 0;
+  if (
+    loading ||
+    !user ||
+    user.id !== expectedOwnerId ||
+    user.is_anonymous ||
+    session?.user.id !== expectedOwnerId ||
+    session.user.is_anonymous ||
+    !Number.isSafeInteger(expires) ||
+    expires * 1000 <= Date.now() ||
+    !isCurrentSession()
+  )
+    return null;
+
+  return (
+    <AppList
+      key={expires}
+      expectedOwnerId={expectedOwnerId}
+      expires={expires}
+      current={isCurrentSession}
+    />
+  );
+}
+
+function utcTime(value: string) {
+  return new Date(value).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+}
+
+function AppList({
+  expectedOwnerId,
+  expires,
+  current,
+}: {
+  expectedOwnerId: string;
+  expires: number;
+  current: () => boolean;
+}) {
+  const [, recheck] = useState(0);
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout>;
+    function arm() {
+      const remaining = expires * 1000 - Date.now();
+      if (remaining <= 0) recheck((n) => n + 1);
+      else timer = setTimeout(arm, Math.min(remaining, 2147483647));
+    }
+    arm();
+    return () => clearTimeout(timer);
+  }, [expires]);
   const t = useT();
+  const words = appGrantCopy[useAppLanguage()];
   const [apps, setApps] = useState<ConnectedAppView[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  // An inactive list alone does not establish that outstanding sign-in
+  // codes were cleared. Retain one independent warning per uncertain app.
+  const [unresolved, setUnresolved] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const warn = (id: string, receipt: boolean) =>
+    setUnresolved((previous) => new Map(previous).set(id, receipt));
+  const uncertain = unresolved.size > 0;
+  const [confirmed, setConfirmed] = useState<string | null>(null);
   const [revoking, setRevoking] = useState<string | null>(null);
+  const pending = useRef(false);
+  const generation = useRef(0);
 
-  const refresh = useCallback(async () => {
-    try {
-      const res = await getConnectedAppsFn({ data: { expectedOwnerId } });
-      setApps(res.apps);
+  const run = useCallback(
+    async (clientId?: string, done?: string) => {
+      const started = generation.current;
+      const valid = () =>
+        started === generation.current && current() && expires * 1000 > Date.now();
+      if (pending.current || !valid()) return;
+      pending.current = true;
+      setConfirmed(null);
+      setRevoking(clientId ?? null);
+      setLoaded(false);
       setLoadError(false);
-    } catch {
-      setLoadError(true);
-    } finally {
-      setLoaded(true);
-    }
-  }, [expectedOwnerId]);
+      setApps([]);
+      let acknowledged = false;
+      try {
+        if (clientId) {
+          const receipt = await revokeConnectedAppFn({ data: { clientId, expectedOwnerId } });
+          if (!valid()) return;
+          if (receipt?.ok !== true) throw new Error();
+          acknowledged = true;
+        }
+        const res = await getConnectedAppsFn({ data: { expectedOwnerId } });
+        if (!valid()) return;
+        if (
+          !Array.isArray(res?.apps) ||
+          new Set(res.apps.map((a) => a.clientId)).size !== res.apps.length ||
+          res.apps.some(
+            (a) =>
+              !a.clientId ||
+              !Array.isArray(a.scopes) ||
+              !Number.isSafeInteger(a.activeTokenCount) ||
+              !Number.isSafeInteger(a.renewableTokenCount) ||
+              a.activeTokenCount < 0 ||
+              a.renewableTokenCount < 0 ||
+              !["active", "expired", "revoked"].includes(a.status) ||
+              (a.status === "active") !== a.activeTokenCount + a.renewableTokenCount > 0,
+          )
+        )
+          throw new Error();
+        setApps(res.apps);
+        setUnresolved((previous) => {
+          const next = new Map(previous);
+          for (const row of res.apps) {
+            if (
+              row.status === "revoked" &&
+              (previous.get(row.clientId) || (row.clientId === clientId && acknowledged))
+            )
+              next.delete(row.clientId);
+          }
+          return next;
+        });
+        if (clientId) {
+          const app = res.apps.find((a) => a.clientId === clientId);
+          if (
+            app?.status !== "revoked" ||
+            app.activeTokenCount !== 0 ||
+            app.renewableTokenCount !== 0
+          ) {
+            warn(clientId, acknowledged);
+            return;
+          }
+          setConfirmed(clientId);
+          if (done) toast.success(done);
+        }
+      } catch {
+        if (valid()) {
+          setLoadError(true);
+          if (clientId) warn(clientId, acknowledged);
+        }
+      } finally {
+        if (started === generation.current) {
+          pending.current = false;
+          if (valid()) {
+            setLoaded(true);
+            setRevoking(null);
+          }
+        }
+      }
+    },
+    [expectedOwnerId, expires, current],
+  );
 
   useEffect(() => {
-    active.current = true;
-    void refresh();
+    const next = generation.current + 1;
+    void run();
     return () => {
-      active.current = false;
+      generation.current = next;
+      pending.current = false;
     };
-  }, [refresh]);
+  }, [run]);
 
-  async function onRevoke(clientId: string) {
-    setRevoking(clientId);
-    try {
-      await revokeConnectedAppFn({ data: { clientId, expectedOwnerId } });
-      if (!active.current) return;
-      await refresh();
-      if (active.current) toast.success(t("claude.apps.revoked"));
-    } catch {
-      if (active.current) toast.error(t("claude.apps.revokeError"));
-    } finally {
-      setRevoking(null);
-    }
+  function onRevoke(clientId: string) {
+    if (
+      apps.some(
+        (a) => a.clientId === clientId && (a.status !== "revoked" || unresolved.has(clientId)),
+      )
+    )
+      void run(clientId, t("claude.apps.revoked"));
   }
-
-  // Hidden while loading; hidden entirely for users with no grants.
-  if (!loaded || (!loadError && apps.length === 0)) return null;
+  if (
+    !current() ||
+    expires * 1000 <= Date.now() ||
+    (!loaded && !revoking) ||
+    (loaded && !loadError && !uncertain && apps.length === 0)
+  )
+    return null;
 
   return (
     <div className="mt-6">
       <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground mb-2">
         {t("claude.apps.title")}
       </div>
-      {loadError ? (
+      {uncertain ? (
+        <p role="alert" className="mb-2 text-sm">
+          {words.uncertain}{" "}
+          {[...unresolved.keys()].map((id) => (
+            <span key={id} className="block break-all" dir="ltr">
+              {id}
+            </span>
+          ))}
+        </p>
+      ) : null}
+      {loaded ? (
+        <Button
+          className="mb-2 h-auto whitespace-normal"
+          size="sm"
+          variant="outline"
+          type="button"
+          data-app-refresh
+          onClick={() => void run()}
+        >
+          {words.verify}
+        </Button>
+      ) : null}
+      {revoking ? (
+        <Loader2
+          role="status"
+          aria-label={t("claude.apps.revoke")}
+          className="h-4 w-4 animate-spin"
+        />
+      ) : loadError ? (
         <p className="text-xs text-muted-foreground">{t("claude.apps.loadError")}</p>
       ) : (
         <>
-          <p className="text-xs text-muted-foreground mb-2 max-w-2xl">
-            {t("claude.apps.subtitle")}
-          </p>
+          <p className="text-xs text-muted-foreground mb-2 max-w-2xl">{words.status}</p>
           <ul className="space-y-1.5">
             {apps.map((app) => (
               <li key={app.clientId} className="rounded-md border border-border px-3 py-2.5">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col sm:flex-row items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-medium">
+                      <span className="text-sm font-medium break-all">
                         {app.clientName || t("claude.apps.unnamed")}
                       </span>
                       <span
                         className={`rounded-full border px-2 py-0.5 text-[10px] uppercase tracking-wide ${STATUS_STYLES[app.status]}`}
                       >
-                        {t(`claude.apps.status.${app.status}`)}
+                        {app.status === "active" && !app.activeTokenCount ? (
+                          <span data-renewable-only>{words.renew}</span>
+                        ) : app.status === "revoked" && confirmed !== app.clientId ? (
+                          words.inactive
+                        ) : (
+                          t(`claude.apps.status.${app.status}`)
+                        )}
                       </span>
                     </div>
-                    <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <p className="text-xs break-all text-muted-foreground" dir="ltr">
+                      {app.clientId}
+                    </p>
+                    {app.status === "active" ? (
+                      <p className="text-xs mt-1.5">
+                        {words.active} · {app.activeTokenCount}
+                      </p>
+                    ) : (
+                      <p className="text-xs mt-1.5">{words.history}</p>
+                    )}
+                    <div className="mt-1.5 flex flex-wrap gap-1.5 [overflow-wrap:anywhere]">
                       {app.scopes.map((s) => (
                         <span
                           key={s.scope}
@@ -130,20 +300,24 @@ function OwnerApps({ expectedOwnerId }: { expectedOwnerId: string }) {
                     </div>
                     <div className="mt-1.5 text-xs text-muted-foreground">
                       {t("claude.apps.connected")}{" "}
-                      {app.grantedAt ? app.grantedAt.slice(0, 10) : "—"} · {t("claude.lastUsed")}{" "}
+                      {app.grantedAt ? app.grantedAt.slice(0, 10) : "—"} · {words.tokenUse}{" "}
                       {app.latestTokenLastUsedAt
                         ? app.latestTokenLastUsedAt.slice(0, 10)
                         : t("claude.never")}
                       {app.status === "active" && app.latestTokenExpiresAt ? (
                         <>
                           {" "}
-                          · {t("claude.apps.expires")}{" "}
-                          {app.latestTokenExpiresAt.slice(0, 16).replace("T", " ")}
+                          · {t("claude.apps.expires")} {utcTime(app.latestTokenExpiresAt)}
                         </>
+                      ) : null}
+                      {app.latestRefreshExpiresAt && app.renewableTokenCount > 0 ? (
+                        <p>
+                          {words.until} {utcTime(app.latestRefreshExpiresAt)}
+                        </p>
                       ) : null}
                     </div>
                   </div>
-                  {app.status !== "revoked" ? (
+                  {app.status !== "revoked" || unresolved.has(app.clientId) ? (
                     <AlertDialog>
                       <AlertDialogTrigger asChild>
                         <Button
@@ -151,7 +325,7 @@ function OwnerApps({ expectedOwnerId }: { expectedOwnerId: string }) {
                           size="sm"
                           variant="outline"
                           className="shrink-0 text-muted-foreground hover:text-destructive"
-                          disabled={revoking === app.clientId}
+                          disabled={revoking !== null}
                         >
                           {revoking === app.clientId ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -165,12 +339,22 @@ function OwnerApps({ expectedOwnerId }: { expectedOwnerId: string }) {
                         <AlertDialogHeader>
                           <AlertDialogTitle>{t("claude.apps.revokeTitle")}</AlertDialogTitle>
                           <AlertDialogDescription>
-                            {t("claude.apps.revokeBody")}
+                            <span className="block font-medium break-all">
+                              {app.clientName || t("claude.apps.unnamed")}
+                            </span>
+                            <span dir="ltr" className="block break-all mb-2">
+                              {app.clientId}
+                            </span>
+                            {words.prompt}
                           </AlertDialogDescription>
                         </AlertDialogHeader>
                         <AlertDialogFooter>
                           <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-                          <AlertDialogAction onClick={() => onRevoke(app.clientId)}>
+                          <AlertDialogAction
+                            data-confirm-app
+                            disabled={revoking !== null}
+                            onClick={() => onRevoke(app.clientId)}
+                          >
                             {t("claude.apps.revoke")}
                           </AlertDialogAction>
                         </AlertDialogFooter>
@@ -181,6 +365,7 @@ function OwnerApps({ expectedOwnerId }: { expectedOwnerId: string }) {
               </li>
             ))}
           </ul>
+          <p className="mt-2 text-xs text-muted-foreground">{words.check}</p>
         </>
       )}
     </div>

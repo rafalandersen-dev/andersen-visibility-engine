@@ -1494,11 +1494,14 @@ describe("processRevocationRequest", () => {
 // ---------------------------------------------------------------------------
 
 describe("buildConnectedApps", () => {
+  const at = (offset: number) => new Date(NOW + offset).toISOString();
   const token = (over: Partial<TokenGrantRow>): TokenGrantRow => ({
     client_id: "client1",
     scope: "milo.projects.read",
     created_at: new Date(NOW - 3_600_000).toISOString(),
     access_expires_at: new Date(NOW + 3_600_000).toISOString(),
+    refresh_expires_at: null,
+    rotated_at: null,
     last_used_at: null,
     revoked_at: null,
     ...over,
@@ -1510,6 +1513,15 @@ describe("buildConnectedApps", () => {
     revoked_at: null,
     ...over,
   });
+
+  it.each(["2026-02-31T12:00:00Z", "2026-07-08T12:00:00", "unknown"])(
+    "does not infer disconnection from an unreliable expiry %s",
+    (value) => {
+      expect(() => buildConnectedApps([token({ refresh_expires_at: value })], [], {}, NOW)).toThrow(
+        "grant_list_unavailable",
+      );
+    },
+  );
 
   it("returns one card per distinct client with display-safe fields only", () => {
     const apps = buildConnectedApps(
@@ -1528,8 +1540,10 @@ describe("buildConnectedApps", () => {
           "grantedAt",
           "status",
           "activeTokenCount",
+          "renewableTokenCount",
           "latestTokenCreatedAt",
           "latestTokenExpiresAt",
+          "latestRefreshExpiresAt",
           "latestTokenLastUsedAt",
         ].sort(),
       );
@@ -1539,7 +1553,7 @@ describe("buildConnectedApps", () => {
     expect(apps.find((a) => a.clientId === "client3")?.clientName).toBeNull();
   });
 
-  it("picks the NEWEST token's dates and counts only live tokens", () => {
+  it("keeps the newest token's metadata but shows the furthest live access expiry", () => {
     const older = token({
       created_at: new Date(NOW - 7_200_000).toISOString(),
       last_used_at: new Date(NOW - 7_000_000).toISOString(),
@@ -1559,10 +1573,116 @@ describe("buildConnectedApps", () => {
     });
     const [app] = buildConnectedApps([older, newest, revoked, expired], [consent({})], {}, NOW);
     expect(app.latestTokenCreatedAt).toBe(newest.created_at);
-    expect(app.latestTokenExpiresAt).toBe(newest.access_expires_at);
+    expect(app.latestTokenExpiresAt).toBe(older.access_expires_at);
     expect(app.latestTokenLastUsedAt).toBe(newest.last_used_at);
     expect(app.activeTokenCount).toBe(2); // older + newest live; revoked + expired excluded
     expect(app.status).toBe("active");
+  });
+
+  it("merges live and renewable scopes newest first without duplicates or cross-client grants", () => {
+    const apps = buildConnectedApps(
+      [
+        token({
+          scope: "milo.content.write milo.projects.read offline_access",
+          created_at: at(-300),
+          access_expires_at: at(200),
+          refresh_expires_at: at(900),
+        }),
+        token({ client_id: "client2", scope: "milo.tasks.write" }),
+        token({
+          scope: "milo.projects.read milo.actions.propose",
+          created_at: at(-100),
+          access_expires_at: at(100),
+        }),
+        token({
+          scope: "milo.insights.read offline_access",
+          created_at: at(-200),
+          access_expires_at: at(0),
+          refresh_expires_at: at(500),
+        }),
+        token({
+          scope: "milo.authority.read offline_access",
+          created_at: at(-10),
+          revoked_at: at(-1),
+          refresh_expires_at: at(1_000),
+        }),
+      ],
+      [consent({ scope: "milo.projects.write" })],
+      {},
+      NOW,
+    );
+    const first = apps.find((a) => a.clientId === "client1")!;
+    expect(first.scopes.map((s) => s.scope)).toEqual([
+      "milo.projects.read",
+      "milo.actions.propose",
+      "milo.insights.read",
+      "offline_access",
+      "milo.content.write",
+    ]);
+    expect(first).toMatchObject({
+      status: "active",
+      activeTokenCount: 2,
+      renewableTokenCount: 2,
+      latestTokenExpiresAt: at(200),
+      latestRefreshExpiresAt: at(900),
+    });
+    const second = apps.find((a) => a.clientId === "client2")!;
+    expect(second.scopes.map((s) => s.scope)).toEqual(["milo.tasks.write"]);
+    expect(second.renewableTokenCount).toBe(0);
+    expect(second.latestRefreshExpiresAt).toBeNull();
+  });
+
+  it("keeps a refresh-only grant active and revocable without a saved consent", () => {
+    const row = token({
+      scope: "milo.content.write offline_access",
+      access_expires_at: at(-1),
+      refresh_expires_at: at(1),
+    });
+    const [app] = buildConnectedApps([row], [], {}, NOW);
+    expect(app).toMatchObject({
+      status: "active",
+      activeTokenCount: 0,
+      renewableTokenCount: 1,
+      latestTokenExpiresAt: null,
+      latestRefreshExpiresAt: at(1),
+    });
+    expect(app.scopes.map((s) => s.scope)).toEqual(["milo.content.write", "offline_access"]);
+  });
+
+  it("rotation ends renewal but leaves unexpired access intact", () => {
+    const rotated = token({
+      scope: "milo.content.read offline_access",
+      access_expires_at: at(1),
+      refresh_expires_at: at(100),
+      rotated_at: at(-1),
+    });
+    const [app] = buildConnectedApps([rotated], [], {}, NOW);
+    expect(app).toMatchObject({
+      status: "active",
+      activeTokenCount: 1,
+      renewableTokenCount: 0,
+      latestTokenExpiresAt: at(1),
+      latestRefreshExpiresAt: null,
+    });
+    expect(app.scopes.map((s) => s.scope)).toContain("milo.content.read");
+  });
+
+  it("falls back to consent when both grants expire at the boundary or renewal has rotated", () => {
+    const dead = token({
+      scope: "milo.content.write offline_access",
+      access_expires_at: at(0),
+      refresh_expires_at: at(0),
+    });
+    const rotated = { ...dead, refresh_expires_at: at(200), rotated_at: at(-1) };
+    const [app] = buildConnectedApps([dead, rotated], [consent({})], {}, NOW);
+    expect(app).toMatchObject({
+      status: "expired",
+      activeTokenCount: 0,
+      renewableTokenCount: 0,
+      latestTokenExpiresAt: null,
+      latestRefreshExpiresAt: null,
+    });
+    expect(app.scopes.map((s) => s.scope)).toEqual(["milo.projects.read", "milo.content.read"]);
   });
 
   it("derives status: expired when consent stands without live tokens, revoked when neither", () => {
@@ -1594,7 +1714,7 @@ describe("buildConnectedApps", () => {
     ]);
   });
 
-  it("sorts clients with active tokens first, then by newest token", () => {
+  it("sorts clients with live access or renewal first, then by newest token", () => {
     const apps = buildConnectedApps(
       [
         token({
@@ -1604,12 +1724,24 @@ describe("buildConnectedApps", () => {
         }),
         token({ client_id: "oldActive", created_at: new Date(NOW - 5_000_000).toISOString() }),
         token({ client_id: "newActive", created_at: new Date(NOW - 60_000).toISOString() }),
+        token({
+          client_id: "renewable",
+          scope: "milo.content.read offline_access",
+          created_at: at(-4_000_000),
+          access_expires_at: at(-1),
+          refresh_expires_at: at(1),
+        }),
       ],
       [],
       {},
       NOW,
     );
-    expect(apps.map((a) => a.clientId)).toEqual(["newActive", "oldActive", "deadClient"]);
+    expect(apps.map((a) => a.clientId)).toEqual([
+      "newActive",
+      "renewable",
+      "oldActive",
+      "deadClient",
+    ]);
   });
 
   it("a write-scoped grant renders labeled write scopes without breaking the card shape", () => {
