@@ -694,6 +694,7 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
                 },
                 {
                   attempt: { requestId: identity.requestId, jobId: token },
+                  enforceLimit: true,
                   imageId: identity.outputId,
                   expectedKnowledgeHash: visualHash,
                   ...guarded(guard),
@@ -768,7 +769,10 @@ export async function runWeeklyProject(scope: Scope, now = new Date()) {
     const message = error instanceof Error ? error.message : "";
     // UsageLimitError has a stable code even when the owner-facing copy has no
     // quota keywords. This only labels the summary. Keep uncertain stages on hold.
-    const planExhausted = error instanceof Error && "code" in error && error.code === "usage_limit";
+    const planExhausted =
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "usage_limit" || error.code === "feature_gate");
     action =
       error instanceof WeeklySourceReviewRequiredError
         ? "review-required"

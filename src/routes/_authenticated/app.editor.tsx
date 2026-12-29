@@ -24,8 +24,7 @@ import { Label } from "@/components/ui/label";
 import {
   CONTENT_LANGUAGE_OPTIONS,
   contentLanguageDisplayName,
-  projectContentLanguage,
-  resolveContentLanguage,
+  draftLanguageSelection,
 } from "@/lib/content-languages";
 import { Textarea } from "@/components/ui/textarea";
 import {
@@ -488,6 +487,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
 
   // ---- Publishing v1 ----
   const project = useStore((s) => s.projects.find((p) => p.id === asset.projectId));
+  const languageSelection = draftLanguageSelection(f.language, project ?? {});
   const projectContent = useStore((s) => s.content.filter((c) => c.projectId === asset.projectId));
   const isWordPress = project?.connectorType === "wordpress";
   const isShopify = project?.connectorType === "shopify";
@@ -1608,7 +1608,8 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
           ) : null}
           {f.language ? (
             <span>
-              {t("onboarding.summary.language")}: {f.language}
+              {t("onboarding.summary.language")}:{" "}
+              {languageSelection || t("setup.markets.selectLanguage")}
             </span>
           ) : null}
           <span>{formatDateTimeLocal(f.createdAt ?? f.updatedAt, locale)}</span>
@@ -2579,7 +2580,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               {t("onboarding.summary.language")}
             </Label>
             <Select
-              value={resolveContentLanguage(f.language) ?? projectContentLanguage(project ?? {})}
+              value={languageSelection}
               onValueChange={(v) =>
                 // No translation and no project-wide change: this only relabels this
                 // article. A changed version voids the exact approval, so an approved
@@ -2592,8 +2593,12 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 }))
               }
             >
-              <SelectTrigger id="editor-content-language" className="mt-1.5">
-                <SelectValue />
+              <SelectTrigger
+                id="editor-content-language"
+                aria-invalid={languageSelection === ""}
+                className="mt-1.5 aria-invalid:border-destructive"
+              >
+                <SelectValue placeholder={t("setup.markets.selectLanguage")} />
               </SelectTrigger>
               <SelectContent>
                 {CONTENT_LANGUAGE_OPTIONS.map((option) => (
