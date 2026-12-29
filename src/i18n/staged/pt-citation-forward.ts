@@ -146,7 +146,7 @@ export const ptCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Não verificadas: {count}",
   "citationForward.readiness.baselineMissing": "Referência em falta: {count}",
   "citationForward.readiness.note":
-    "As contagens provêm de estados do servidor em direto; aqui não é calculada nenhuma ronda de comparação e uma atestação do proprietário nunca é prova independente.",
+    "Cada contagem corresponde a uma versão do painel, um cliente e um mercado. Os registos anteriores em que o proprietário indicou o painel são apresentados separadamente. Estas verificações em tempo real não comparam respostas. A confirmação do proprietário, por si só, não comprova uma verificação independente.",
   "citationForward.task.pinnedTitle": "Tarefas do Plan fixadas a versões de constatação",
   "citationForward.task.pinnedEmpty":
     "Nenhuma tarefa do Plan está fixada a uma versão de constatação neste projeto.",

@@ -145,7 +145,7 @@ export const huCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Nem ellenőrzött: {count}",
   "citationForward.readiness.baselineMissing": "Hiányzó alap: {count}",
   "citationForward.readiness.note":
-    "A számok élő szerverállapotokból származnak; itt nem számolunk összehasonlítási kört, és a tulajdonosi tanúsítás sosem független bizonyíték.",
+    "Minden darabszám egy panelverzióra, egy ügyfélre és egy piacra vonatkozik. Külön jelennek meg azok a régebbi bejegyzések, amelyeknél a tulajdonos adta meg a panelt. Ezek a valós idejű ellenőrzések nem hasonlítják össze a válaszokat. A tulajdonos megerősítése önmagában nem igazolja a független ellenőrzést.",
   "citationForward.task.pinnedTitle": "Megállapítás-verziókhoz rögzített Plan-feladatok",
   "citationForward.task.pinnedEmpty":
     "Ebben a projektben egyetlen Plan-feladat sincs megállapítás-verzióhoz rögzítve.",

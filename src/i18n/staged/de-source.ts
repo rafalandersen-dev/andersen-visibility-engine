@@ -44,7 +44,7 @@ export const DE_AUTHORING_SOURCE_HASHES: Readonly<Record<string, string>> = {
   "citation authoring": "cf1cdc304fd5d17b08fc433e94e5f52f8bded9930a9f42ff3a3e1c06d94904ec",
   // Forward workflow candidate after 64db7a4b with the Codex N1 corrections (2026-09-27/28); English source in
   // src/i18n/citation-forward.ts.
-  "citation forward": "692652100abfecf97689fd04a6f508d7d66db62417cfd2cfc3dc6f2adf8fcb70",
+  "citation forward": "0f63877f470591d1bc4ddf6a4a858f9e5ea9de99ecdac33b93a8694a184a4fc7",
   // Change evidence candidate 20260928120000 (R/R1/R2, 2026-09-28); English source in src/i18n/citation-change.ts.
   "citation change": "576b6f207594745c1c3e082e0bba5d773318eb96241d4d5cf18187b680cdc2d5",
   // CG-01A first-use source after eb95d191; English source in src/i18n/first-use.ts. The batch is

@@ -145,7 +145,7 @@ export const hrCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Neprovjereno: {count}",
   "citationForward.readiness.baselineMissing": "Referenca nedostaje: {count}",
   "citationForward.readiness.note":
-    "Brojevi dolaze iz živih statusa poslužitelja; ovdje se ne izračunava nijedan krug usporedbe, a vlasnikova potvrda nikada nije neovisan dokaz.",
+    "Svaki se broj odnosi na jednu verziju panela, jednog klijenta i jedno tržište. Stariji zapisi u kojima je vlasnik naveo panel prikazuju se zasebno. Ove provjere u stvarnom vremenu ne uspoređuju odgovore. Sama potvrda vlasnika nije dovoljna za neovisnu provjeru.",
   "citationForward.task.pinnedTitle": "Zadaci u Planu prikvačeni uz verzije nalaza",
   "citationForward.task.pinnedEmpty":
     "Nijedan zadatak u Planu nije prikvačen uz verziju nalaza u ovom projektu.",

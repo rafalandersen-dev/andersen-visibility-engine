@@ -147,7 +147,7 @@ export const lvCitationForward: Readonly<Record<string, string>> = {
   "citationForward.readiness.unverified": "Nepārbaudīti: {count}",
   "citationForward.readiness.baselineMissing": "Trūkst atsauces: {count}",
   "citationForward.readiness.note":
-    "Skaitļi nāk no dzīvajiem servera statusiem; šeit netiek rēķināta salīdzināšanas kārta, un īpašnieka apliecinājums nekad nav neatkarīgs pierādījums.",
+    "Katrs skaits attiecas uz vienu paneļa versiju, vienu klientu un vienu tirgu. Vecāki ieraksti, kuros īpašnieks norādījis paneli, tiek rādīti atsevišķi. Šajās reāllaika pārbaudēs atbildes netiek salīdzinātas. Ar īpašnieka apstiprinājumu vien nepietiek, lai apliecinātu neatkarīgu pārbaudi.",
   "citationForward.task.pinnedTitle": "Pie konstatējumu versijām piespraustie Plan uzdevumi",
   "citationForward.task.pinnedEmpty":
     "Šajā projektā neviens Plan uzdevums nav piesprausts pie konstatējuma versijas.",
