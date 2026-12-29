@@ -543,25 +543,40 @@ async function runForProject(
     return false;
   }
 
-  async function mayStartWork(topics: MonthlyCandidate[] = []) {
+  // Discover only: the pinned same-project Plan and Discover rows must still
+  // match what the scheduler cloned before awaiting quota or sitemap.
+  function pinnedRowsUnchanged(
+    value: unknown,
+    pinned: readonly Opportunity[] | readonly DiscoverySuggestion[],
+  ): boolean {
+    if (value === undefined || value === null) return pinned.length === 0;
+    if (!Array.isArray(value)) return false;
+    const rows = value.filter(
+      (row: { projectId?: unknown } | null | undefined) => row?.projectId === projectId,
+    );
+    return stableStringify(rows) === stableStringify(pinned);
+  }
+  async function mayStartWork(topics: MonthlyCandidate[] = [], pinDiscovery = false) {
     await assertSchedulerLease(userId, projectId, lease);
     const current = await monthlySnapshot(scope);
     return (
       (current &&
         sameTarget(current.project) &&
         projectContentLanguage(current.project) === projectContentLanguage(project) &&
-        topics.every((topic) => matchesMonthlyTopic(current.ws, project, topic))) ||
+        topics.every((topic) => matchesMonthlyTopic(current.ws, project, topic)) &&
+        (!pinDiscovery ||
+          (pinnedRowsUnchanged(current.ws.opportunities, opportunities) &&
+            pinnedRowsUnchanged(current.ws.discoverySuggestions, suggestions)))) ||
       contextChanged()
     );
   }
-
   // Expense admission is asynchronous. Check again at the actual provider
   // boundary, and remember a refusal even when the AI adapter remaps errors.
   let dispatchFailure: SchedulerPartialFailure | undefined;
-  async function beforeDispatch(topics: MonthlyCandidate[]) {
+  async function beforeDispatch(topics: MonthlyCandidate[], pinDiscovery = false) {
     if (dispatchFailure) throw dispatchFailure;
     try {
-      if (!(await mayStartWork(topics))) throw new Error("scheduler_context_changed");
+      if (!(await mayStartWork(topics, pinDiscovery))) throw new Error("scheduler_context_changed");
     } catch (error) {
       dispatchFailure = new SchedulerPartialFailure(report, error);
       throw dispatchFailure;
@@ -643,7 +658,7 @@ async function runForProject(
     const needed = report.target - candidates.length;
     if (needed > 0 && needsPaidDiscovery(opportunities, suggestions, report.target)) {
       try {
-        if (!(await mayStartWork(candidates))) return report;
+        if (!(await mayStartWork(candidates, true))) return report;
       } catch (error) {
         throw new SchedulerPartialFailure(report, error);
       }
@@ -660,7 +675,7 @@ async function runForProject(
             ...refill,
           ].map((o) => o.title),
         },
-        { enforceLimit: true, beforeDispatch: () => beforeDispatch(candidates) },
+        { enforceLimit: true, beforeDispatch: () => beforeDispatch(candidates, true) },
       ).catch((error: unknown) => {
         if (report.error) return null;
         if (dispatchFailure) throw dispatchFailure;
