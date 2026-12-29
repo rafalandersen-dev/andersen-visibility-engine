@@ -6,7 +6,7 @@
  * synthetic; no network.
  *
  * The first test is the independent baseline reproduction (non-owner Growth, default model, candidate not
- * configured) with its wiring unchanged and the corrected expectation: refused before any quota, money or
+ * configured) with the authenticated workspace expectation: refused before any quota, money or
  * provider side effect.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -58,6 +58,7 @@ import {
   type EvaluationDeps,
   type FrozenEvaluationInput,
 } from "./ai-evaluation";
+import { EVALUATION_SESSION_CHANGED } from "./ai-evaluation-guard";
 import { DEFAULT_MODEL_ID } from "./ai-router";
 import { PLAN_LIMITS } from "./billing";
 import { AI_USAGE_LOOKUP_TIMEOUT_MS } from "./ai-usage.server";
@@ -75,8 +76,11 @@ const BUDGET =
 const QUALITY = JSON.stringify({
   categories: { structure: { score: 70, explanation: "Synthetic" } },
 });
-const call = (fn: unknown, data: Record<string, unknown>) =>
-  (fn as (a: unknown) => Promise<unknown>)({ data, context: { userId } });
+const call = (
+  fn: unknown,
+  data: Record<string, unknown>,
+  context: Record<string, unknown> = { userId, claims: { sub: userId } },
+) => (fn as (a: unknown) => Promise<unknown>)({ data, context });
 const rpcNames = () => h.rpc.mock.calls.map((c) => c[0]);
 
 const project = {
@@ -123,11 +127,13 @@ const frozen = (over: Partial<FrozenEvaluationInput> = {}) =>
   }) as FrozenEvaluationInput;
 let runs: AiEvaluationRun[];
 // The route's own wiring: each side calls the real server function with the orchestrator's payload.
+const evaluation = (fn: unknown, data: Record<string, unknown>) =>
+  call(fn, { ...data, expectedEvaluationOwnerId: userId }) as never;
 const deps = (): EvaluationDeps => ({
-  generateContent: (data) => call(generateContentFn, data) as never,
-  improveDraft: (data) => call(improveContentDraftFn, data) as never,
-  evaluateQuality: (data) => call(evaluateContentQualityFn, data) as never,
-  generateAuthority: (data) => call(generateAuthorityOpportunitiesFn, data) as never,
+  generateContent: (data) => evaluation(generateContentFn, data),
+  improveDraft: (data) => evaluation(improveContentDraftFn, data),
+  evaluateQuality: (data) => evaluation(evaluateContentQualityFn, data),
+  generateAuthority: (data) => evaluation(generateAuthorityOpportunitiesFn, data),
   addRun: (r) => runs.push(r),
   uid: () => "synthetic-run",
   now: () => Date.now(),
@@ -235,17 +241,53 @@ it("baseline reproduction: a verified non-owner Growth default-model evaluation 
   expect(runs[0].existingOutputPreview).toBeUndefined();
 });
 
-describe("non-owner Free/Starter/Growth: every evaluation entry is refused before quota, money or provider", () => {
-  const entries = [
-    ["Milo Score", evaluateContentQualityFn, { project, services: [], ...asset }],
-    ["Improve", improveContentDraftFn, { project, services: [], ...asset }],
-    ["authority", generateAuthorityOpportunitiesFn, { project, services: [] }],
-    ["content", generateContentFn, { project, services: [], opportunity, assetType: "article" }],
+const entries = [
+  ["Milo Score", evaluateContentQualityFn, { project, services: [], ...asset }],
+  ["Improve", improveContentDraftFn, { project, services: [], ...asset }],
+  ["authority", generateAuthorityOpportunitiesFn, { project, services: [] }],
+  ["content", generateContentFn, { project, services: [], opportunity, assetType: "article" }],
+] as const;
+
+describe("bind paid comparisons to the workspace that requested them", () => {
+  const other = "00000000-0000-4000-8000-000000000012";
+  const actor = { userId, claims: { sub: userId } };
+  const candidate = { evaluation: true, modelOverride: DEFAULT_MODEL_ID };
+  const bound = { ...candidate, expectedEvaluationOwnerId: userId };
+  const cases = [
+    ["missing owner", { evaluation: true }, actor],
+    ["missing candidate owner", candidate, actor],
+    ["malformed owner", { ...candidate, expectedEvaluationOwnerId: null }, actor],
+    [
+      "invalid matching IDs",
+      { evaluation: true, expectedEvaluationOwnerId: "invalid" },
+      { userId: "invalid", claims: { sub: "invalid" } },
+    ],
+    ["changed session", bound, { userId: other, claims: { sub: other } }],
+    ["conflicting claim", bound, { userId, claims: { sub: other } }],
+    [
+      "stale override",
+      { modelOverride: DEFAULT_MODEL_ID, expectedEvaluationOwnerId: other },
+      actor,
+    ],
+    ["stale explicit owner", { evaluation: false, expectedEvaluationOwnerId: other }, actor],
   ] as const;
+  for (const [name, fn, data] of entries)
+    for (const [reason, extra, context] of cases)
+      it(`${name} refuses ${reason} before entitlement, quota, expense or model work`, async () => {
+        await expect(call(fn, { ...data, ...extra }, context)).rejects.toThrow(
+          EVALUATION_SESSION_CHANGED,
+        );
+        expect(h.from).not.toHaveBeenCalled();
+        expect(h.rpc).not.toHaveBeenCalled();
+        expect(h.fetch).not.toHaveBeenCalled();
+      });
+});
+
+describe("non-owner Free/Starter/Growth: every evaluation entry is refused before quota, money or provider", () => {
   for (const plan of ["freePreview", "starter", "growth"] as const)
     for (const [name, fn, data] of entries)
       for (const [mode, extra] of [
-        ["default-model evaluation", { evaluation: true }],
+        ["default-model evaluation", { evaluation: true, expectedEvaluationOwnerId: userId }],
         ["model override", { modelOverride: "candidate-model" }],
         ["default model id as override", { modelOverride: DEFAULT_MODEL_ID }],
       ] as const)

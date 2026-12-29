@@ -100,15 +100,26 @@ import {
   setState,
   getWorkspaceSaveStatus,
 } from "@/lib/store";
-import { generateAuditFn } from "@/lib/ai.functions";
+import {
+  evaluateContentQualityFn,
+  generateAuditFn,
+  generateContentAssetFn,
+  generateContentFn,
+  improveContentDraftFn,
+  regenerateMetadataFn,
+} from "@/lib/ai.functions";
 import {
   runSiteAudit,
+  createBlankDraftForOpportunity,
   generateMetadata,
+  generateFaq,
+  generateCta,
   generateSeoOpportunities,
   evaluateContentQuality,
   improveContentDraft,
   generateContentForOpportunity,
   generateArticleDraft,
+  generateLandingPageBrief,
   refreshSitemapInventory,
   validateAssetSources,
   sendContentToWebsite,
@@ -119,6 +130,7 @@ import { publishBlockers } from "@/lib/checklist";
 import { parseGenerationResult } from "@/lib/generation-result";
 import { recoverGeneratedResultMutation } from "@/lib/generation-recovery.server";
 import type { WorkspaceData } from "@/lib/workspace.server";
+import type { Language } from "@/lib/types";
 import {
   acquireClosingLease,
   getPendingProducerWork,
@@ -179,7 +191,13 @@ const DOC2 = {
 const serverContent = () =>
   (
     h.backend.state.doc as {
-      content: { id: string; title: string; metaTitle?: string; qualityScore?: unknown }[];
+      content: {
+        id: string;
+        title: string;
+        language?: Language;
+        metaTitle?: string;
+        qualityScore?: unknown;
+      }[];
     }
   ).content;
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -328,6 +346,239 @@ describe("BC — PR165 finding 4126074735 mapped onto the accepted ownership (ge
     await hydrateForUser("user1");
     expect(getState().opportunities.map((o) => o.title)).toEqual(["Opp"]);
     expect(getPendingProducerWork().unretained).toBe(0);
+  });
+});
+
+describe("draft language across generation, scoring and revision", () => {
+  const source = (language: string | undefined, legacy = false) =>
+    setState((s) => ({
+      ...s,
+      projects: s.projects.map((p) => ({
+        ...p,
+        primaryLanguage: "Swedish",
+        primaryContentLanguage: legacy ? undefined : "sv",
+        appLanguage: "da",
+      })),
+      opportunities: s.opportunities.map((o) => ({ ...o, language: language as Language })),
+      content: s.content.map((a) => ({ ...a, language: language as Language })),
+    }));
+  const output = {
+    markdown: body,
+    metaTitle: "Meta",
+    metaDescription: "Text",
+    h1: "Heading",
+    outline: [],
+    faq: [],
+    cta: "CTA",
+    internalLinks: [],
+    schemaSuggestions: [],
+    editorNotes: "",
+  };
+  const paths = [
+    ["article", generateArticleDraft, "generateContentAssetFn", generateContentAssetFn],
+    ["landingPage", generateLandingPageBrief, "generateContentAssetFn", generateContentAssetFn],
+    [
+      "article",
+      (id: string) => generateContentForOpportunity(id, "article"),
+      "generateContentFn",
+      generateContentFn,
+    ],
+    [
+      "servicePage",
+      (id: string) => generateContentForOpportunity(id, "servicePage"),
+      "generateContentFn",
+      generateContentFn,
+    ],
+  ] as const;
+  it.each([
+    [undefined, "Swedish"],
+    ["   ", "Swedish"],
+    ["pl-PL", "Polish"],
+    ["Polish", "Polish"],
+  ] as const)(
+    "persists a blank draft with %j and makes no AI request",
+    async (language, expected) => {
+      source(language, true);
+      const saved = await createBlankDraftForOpportunity("o1", "article");
+      expect(saved.language).toBe(expected);
+      expect(serverContent().find((a) => a.id === saved.id)?.language).toBe(expected);
+      expect(h.calls.get("generateContentFn")).toBeUndefined();
+      expect(h.calls.get("generateContentAssetFn")).toBeUndefined();
+    },
+  );
+  it("does not add a blank draft with an unsupported explicit language", async () => {
+    source("Unknown");
+    const before = getState().content;
+    await expect(createBlankDraftForOpportunity("o1", "article")).rejects.toThrow(
+      "Choose a supported content language.",
+    );
+    expect(getState().content).toEqual(before);
+  });
+  it.each(paths)(
+    "saves the canonical language and type on %s generation %#",
+    async (assetType, generate, name, fn) => {
+      source("pl-PL");
+      const pending = generate("o1");
+      await flush();
+      expect(fn).toHaveBeenLastCalledWith({
+        data: expect.objectContaining({
+          opportunity: expect.objectContaining({ language: "Polish" }),
+        }),
+      });
+      source("Polish"); // A different representation of the same selection.
+      h.settle(name, { ...output, resultId: "retained-1" });
+      await expect(pending).resolves.toMatchObject({ language: "Polish", assetType });
+      expect(serverContent().find((a) => a.id === "retained-1")).toMatchObject({
+        language: "Polish",
+        assetType,
+      });
+      expect(h.calls.get(name)).toBe(1);
+    },
+  );
+  it.each(paths)(
+    "never dispatches %s with an unsupported explicit selection %#",
+    async (_type, generate, name) => {
+      source("unsupported");
+      await expect(generate("o1")).rejects.toThrow("Choose a supported content language.");
+      expect(h.calls.get(name)).toBeUndefined();
+      expect(h.calls.get("fetchSitemapInventoryFn")).toBeUndefined();
+    },
+  );
+  it.each(paths)(
+    "leaves a late %s result available for recovery after relabelling %#",
+    async (assetType, generate, name) => {
+      source("Polish");
+      const pending = generate("o1");
+      await flush();
+      source("Swedish");
+      h.settle(name, { ...output, resultId: "retained-1" });
+      await expect(pending).rejects.toMatchObject({ code: "source_changed" });
+      expect(getState().content.map((c) => c.id)).toEqual(["c1"]);
+      expect(getState().opportunities[0].currentContentAssetId).toBeUndefined();
+      const receipt = parseGenerationResult(
+        {
+          version: 1,
+          kind: "content",
+          projectId: "p1",
+          opportunityId: "o1",
+          assetId: "retained-1",
+          title: "Opp",
+          language: "Polish",
+          assetType,
+          output,
+        },
+        "user1",
+      );
+      const restored = recoverGeneratedResultMutation(
+        {
+          projects: getState().projects,
+          content: getState().content,
+          opportunities: getState().opportunities,
+        },
+        receipt,
+        "2026-09-28T10:10:00.000Z",
+      );
+      expect(restored.data.content).toContainEqual(
+        expect.objectContaining({
+          id: "retained-1",
+          language: "Polish",
+          assetType,
+        }),
+      );
+      expect(h.calls.get(name)).toBe(1);
+    },
+  );
+  it("uses a legacy primary language for a blank selection, separately from explanations", async () => {
+    source("  ", true);
+    const pending = generateContentForOpportunity("o1", "article");
+    await flush();
+    h.settle("generateContentFn", { ...output, resultId: "retained-1" });
+    await expect(pending).resolves.toMatchObject({ language: "Swedish" });
+    const scoring = evaluateContentQuality("c1");
+    await flush();
+    expect(evaluateContentQualityFn).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ contentLanguage: "Swedish", explanationLanguage: "Danish" }),
+    });
+    h.settle("evaluateContentQualityFn", { outcome: "model", score });
+    await scoring;
+    const rewrite = improveContentDraft("c1");
+    await flush();
+    expect(improveContentDraftFn).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ contentLanguage: "Swedish" }),
+    });
+    h.settle("improveContentDraftFn", { markdown: "# Ny text" });
+    await expect(rewrite).resolves.toBe("# Ny text");
+  });
+  it("rechecks the language after sitemap refresh and before requesting generation", async () => {
+    source("Polish");
+    setState((s) => ({
+      ...s,
+      projects: s.projects.map((p) => ({ ...p, websiteUrl: "https://example.invalid/" })),
+    }));
+    const pending = generateArticleDraft("o1");
+    await flush();
+    expect(h.calls.get("fetchSitemapInventoryFn")).toBe(1);
+    source("Swedish");
+    h.settle("fetchSitemapInventoryFn", { fetchedAt: new Date().toISOString(), paths: ["/"] });
+    await expect(pending).rejects.toMatchObject({ code: "source_changed" });
+    expect(h.calls.get("generateContentAssetFn")).toBeUndefined();
+  });
+  it("preserves an in-flight score across equivalent aliases and keeps app explanations separate", async () => {
+    source("pl-PL");
+    const pending = evaluateContentQuality("c1");
+    await flush();
+    expect(evaluateContentQualityFn).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ contentLanguage: "Polish", explanationLanguage: "Danish" }),
+    });
+    source("Polish");
+    h.settle("evaluateContentQualityFn", { outcome: "model", score });
+    await expect(pending).resolves.toMatchObject({ overall: 77 });
+  });
+  it("does not start editor regenerations for an orphaned draft", async () => {
+    setState((s) => ({ ...s, projects: [] }));
+    for (const generate of [generateMetadata, generateFaq, generateCta]) {
+      await expect(generate("c1")).rejects.toThrow("Project not found.");
+    }
+    for (const name of ["regenerateMetadataFn", "regenerateFaqFn", "regenerateCtaFn"]) {
+      expect(h.calls.get(name)).toBeUndefined();
+    }
+  });
+  it("holds a rewrite when the inherited project language changes during the request", async () => {
+    source(undefined, true);
+    const pending = improveContentDraft("c1");
+    await flush();
+    setState((s) => ({
+      ...s,
+      projects: s.projects.map((p) => ({ ...p, primaryLanguage: "Polish" })),
+    }));
+    h.settle("improveContentDraftFn", { markdown: "# Ny text" });
+    await expect(pending).rejects.toMatchObject({ code: "source_changed" });
+    expect(getState().content[0].markdown).toBe(body);
+  });
+  it("rejects stale scores, rewrites and metadata after a language change", async () => {
+    source("Polski");
+    const scoring = evaluateContentQuality("c1");
+    const rewrite = improveContentDraft("c1");
+    const metadata = generateMetadata("c1");
+    await flush();
+    expect(improveContentDraftFn).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ contentLanguage: "Polish" }),
+    });
+    expect(regenerateMetadataFn).toHaveBeenLastCalledWith({
+      data: expect.objectContaining({ language: "Polish" }),
+    });
+    source("Swedish");
+    h.settle("evaluateContentQualityFn", { outcome: "model", score });
+    h.settle("improveContentDraftFn", { markdown: "# Polski tekst" });
+    h.settle("regenerateMetadataFn", meta);
+    for (const result of [scoring, rewrite, metadata])
+      await expect(result).rejects.toMatchObject({ code: "source_changed" });
+    expect(getState().content[0]).toMatchObject({
+      language: "Swedish",
+      markdown: body,
+      metaTitle: "old meta",
+    });
+    expect(getState().content[0].qualityScore).toBeUndefined();
   });
 });
 

@@ -11,11 +11,22 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { useStore, addAiEvaluationRun, updateAiEvaluationRun, uid } from "@/lib/store";
-import { useT } from "@/i18n";
+import { useStore, uid } from "@/lib/store";
+import { useAuth } from "@/lib/auth";
+import { isSessionClosing, producerErrorMessage } from "@/lib/producer-session";
+import { EVALUATION_SESSION_CHANGED } from "@/lib/ai-evaluation-guard";
+import {
+  comparisonScope,
+  isCurrentComparison,
+  changeComparisonFeedback,
+  runWorkspaceComparison,
+  type ComparisonScope,
+} from "@/lib/ai-evaluation-session";
+import { useAppLanguage, useT } from "@/i18n";
+import { draftLanguageWarning } from "@/i18n/ai-evaluation-access";
+import { draftContentLanguage, projectContentLanguage } from "@/lib/content-languages";
 import { contentLangToProjectLanguage } from "@/lib/onboarding";
 import {
-  runModelComparison,
   frozenAssetInput,
   frozenContentLanguage,
   qualityInputEligible,
@@ -40,7 +51,7 @@ import type {
   ServiceItem,
 } from "@/lib/types";
 import { FlaskConical, Loader2, Play, AlertTriangle } from "lucide-react";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, useRef } from "react";
 import { toast } from "sonner";
 
 export const Route = createFileRoute("/_authenticated/app/ai-evaluation")({
@@ -68,6 +79,33 @@ const EVALUATION_PLANS = PLAN_IDS.filter((p) => PLAN_LIMITS[p].aiEvaluationEnabl
 
 function AiEvaluationPage() {
   const navigate = useNavigate();
+  const auth = useAuth();
+  const t = useT();
+  const owner = auth.loading ? undefined : auth.session?.user.id;
+  const scope = useStore((s) => comparisonScope(owner, s));
+  const empty = useStore((s) => !!owner && owner === s.userId && s.hydrated && !s.projects.length);
+  if (!scope)
+    return (
+      <AppShell title={t("aiEval.title")} description={t("aiEval.subtitle")}>
+        <div className="rounded-lg border border-dashed border-border p-12 text-center">
+          <FlaskConical className="mx-auto h-8 w-8 text-gold/70" strokeWidth={1.4} />
+          <div className="mt-3 font-display text-lg">
+            {t(empty ? "analytics.setupFirst" : "shell.producer.notReady")}
+          </div>
+          {empty && (
+            <Button className="mt-4" onClick={() => navigate({ to: "/app/setup" })}>
+              {t("nav.setup")}
+            </Button>
+          )}
+        </div>
+      </AppShell>
+    );
+  // Key the entire panel, including its input, previews, access hint and rating form.
+  return <ComparisonWorkspace key={JSON.stringify(scope)} scope={scope} />;
+}
+
+function ComparisonWorkspace({ scope }: { scope: ComparisonScope }) {
+  const interfaceLanguage = useAppLanguage();
   const t = useT();
   const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId)) as
     Project | undefined;
@@ -78,7 +116,20 @@ function AiEvaluationPage() {
     s.opportunities.filter((o) => o.projectId === s.activeProjectId),
   );
   const assets = useStore((s) => s.content.filter((c) => c.projectId === s.activeProjectId));
-  const history = useStore((s) => s.aiEvaluationRuns);
+  const history = useStore((s) =>
+    s.aiEvaluationRuns.filter((r) => r.projectId === scope.projectId),
+  );
+  const mounted = useRef(true);
+  const pending = useRef(false);
+  const statusRequest = useRef(0);
+  const here = useCallback(() => mounted.current && isCurrentComparison(scope), [scope]);
+  useLayoutEffect(() => {
+    ++statusRequest.current;
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   // undefined: first read in flight; null: the status request failed.
   const [status, setStatus] = useState<RouterStatus | null | undefined>(undefined);
@@ -95,34 +146,31 @@ function AiEvaluationPage() {
     reason: string;
   } | null>(null);
 
-  const refreshStatus = () =>
+  const refreshStatus = useCallback(() => {
+    if (!here()) return;
+    const request = ++statusRequest.current;
+    const apply = (value: RouterStatus | null) => {
+      if (request === statusRequest.current && here()) setStatus(value);
+    };
     getAiRouterStatusFn()
-      .then(setStatus)
-      .catch(() => setStatus(null));
+      .then(apply)
+      .catch(() => apply(null));
+  }, [here]);
   useEffect(() => {
     refreshStatus();
-  }, []);
-  // Status only: re-reads access, never runs a comparison or a model.
+  }, [refreshStatus]);
   const retryStatus = () => {
+    if (!here()) return;
     setStatus(undefined);
     refreshStatus();
   };
 
-  const currentRun = useMemo(() => history.find((r) => r.id === runId), [history, runId]);
+  const currentRun = useMemo(() => {
+    const rows = history.filter((r) => r.id === runId);
+    return rows.length === 1 ? rows[0] : undefined;
+  }, [history, runId]);
 
-  if (!project) {
-    return (
-      <AppShell title={t("aiEval.title")} description={t("aiEval.subtitle")}>
-        <div className="rounded-lg border border-dashed border-border p-12 text-center">
-          <FlaskConical className="mx-auto h-8 w-8 text-gold/70" strokeWidth={1.4} />
-          <div className="mt-3 font-display text-lg">{t("analytics.setupFirst")}</div>
-          <Button className="mt-4" onClick={() => navigate({ to: "/app/setup" })}>
-            {t("nav.setup")}
-          </Button>
-        </div>
-      </AppShell>
-    );
-  }
+  if (!project || project.id !== scope.projectId || !here()) return null;
 
   // The app explanation language is the project's app language; the CONTENT language of a quality comparison is
   // frozen per attempt from the selected asset (its own label, else the project's primary content language —
@@ -138,71 +186,109 @@ function AiEvaluationPage() {
     Boolean(selectedAsset) &&
     !qualityInputEligible(selectedAsset!, project);
 
-  async function run() {
-    setRunning(true);
-    setExisting(null);
-    setCandidate(null);
-    setRunId(null); // no rating can attach to a previous run while this attempt is in flight
-    setSkipNotice(null);
-    const p = project as Project;
-    const a = assets.find((x) => x.id === assetId);
-    const opp: Opportunity | undefined =
+  const needsAsset = task === "contentImprove" || task === "contentQualityScore";
+  const selectedOpportunity = opportunities.find((o) => o.id === oppId);
+  const selectionMissing = needsAsset
+    ? !selectedAsset
+    : task === "contentGeneration" && Boolean(oppId) && !selectedOpportunity;
+  let contentLanguage: string | undefined;
+  try {
+    contentLanguage =
       task === "contentGeneration"
-        ? oppId
-          ? (opportunities.find((o) => o.id === oppId) as Opportunity)
-          : {
-              id: "eval",
-              projectId: p.id,
-              title: topic.trim() || "Evaluation topic",
-              language: p.primaryLanguage,
-              contentType: "Blog Article",
-              searchIntent: "Informational",
-              targetAudience: p.targetAudience || "Potential customers",
-              businessValue: "Evaluation",
-              recommendedCta: "Contact us",
-              priority: "Medium",
-              status: "captured",
-            }
-        : undefined;
-    // Freeze every input once so both sides evaluate exactly the same values; the quality task freezes the
-    // CANONICAL assembled document (what production scores) from the current asset and project.
-    const frozen: FrozenEvaluationInput = {
-      task,
-      project: p,
-      services,
-      opportunity: opp,
-      asset: a ? frozenAssetInput(task, a, p) : undefined,
-      livePages: assets
-        .filter((c) => c.livePublishStatus === "published" && c.liveUrl)
-        .map((c) => c.liveUrl as string),
-      contentLanguage: frozenContentLanguage(task, a, p),
-      explanationLanguage,
-      existingModel: status?.defaultModel.model ?? "existing",
-      candidateModel: status?.candidateModel ?? null,
-      candidateConfigured: Boolean(status?.candidateConfigured),
-    };
-    const result = await runModelComparison(frozen, {
-      // Each server function validates the frozen record with its own inputValidator (zod) on the server.
-      generateContent: (data) => generateContentFn({ data: data as never }),
-      improveDraft: (data) => improveContentDraftFn({ data: data as never }),
-      evaluateQuality: (data) => evaluateContentQualityFn({ data: data as never }),
-      generateAuthority: (data) => generateAuthorityOpportunitiesFn({ data: data as never }),
-      addRun: addAiEvaluationRun,
-      uid,
-      now: Date.now,
-      needAssetMessage: t("aiEval.needAsset"),
-    });
-    setExisting(result.existing);
-    setCandidate(result.candidate);
-    if (result.kind === "recorded") setRunId(result.run.id);
-    // kind === "skipped": nothing recorded, runId stays null, so no ratings section and no history row.
-    else setSkipNotice({ side: result.side, reason: result.reason });
-    setRunning(false);
-    // A plan change during the attempt is refused server-side; re-read so the controls reflect it.
-    refreshStatus();
+        ? draftContentLanguage(selectedOpportunity?.language, project)
+        : frozenContentLanguage(task, selectedAsset, project);
+  } catch {
+    // A removed or unsupported selection must be corrected before running either model.
+    contentLanguage = undefined;
   }
 
-  const needsAsset = task === "contentImprove" || task === "contentQualityScore";
+  async function run() {
+    if (!canRun || !contentLanguage || pending.current || !here() || isSessionClosing()) return;
+    pending.current = true;
+    try {
+      setRunning(true);
+      setExisting(null);
+      setCandidate(null);
+      setRunId(null); // no rating can attach to a previous run while this attempt is in flight
+      setSkipNotice(null);
+      const p = project as Project;
+      const a = selectedAsset;
+      const opp: Opportunity | undefined =
+        task === "contentGeneration"
+          ? oppId
+            ? selectedOpportunity
+            : {
+                id: "eval",
+                projectId: p.id,
+                title: topic.trim() || "Evaluation topic",
+                language: projectContentLanguage(p),
+                contentType: "Blog Article",
+                searchIntent: "Informational",
+                targetAudience: p.targetAudience || "Potential customers",
+                businessValue: "Evaluation",
+                recommendedCta: "Contact us",
+                priority: "Medium",
+                status: "captured",
+              }
+          : undefined;
+      // Freeze every input once so both sides evaluate exactly the same values; the quality task freezes the
+      // CANONICAL assembled document (what production scores) from the current asset and project.
+      const frozen: FrozenEvaluationInput = {
+        task,
+        project: p,
+        services,
+        opportunity: opp,
+        asset: a ? frozenAssetInput(task, a, p) : undefined,
+        livePages: assets
+          .filter((c) => c.livePublishStatus === "published" && c.liveUrl)
+          .map((c) => c.liveUrl as string),
+        contentLanguage,
+        explanationLanguage,
+        existingModel: status?.defaultModel.model ?? "existing",
+        candidateModel: status?.candidateModel ?? null,
+        candidateConfigured: Boolean(status?.candidateConfigured),
+      };
+      const { result, saveUnconfirmed } = await runWorkspaceComparison(
+        scope,
+        () => mounted.current,
+        frozen,
+        {
+          // Each server function validates the frozen record with its own inputValidator (zod) on the server.
+          generateContent: (data) => generateContentFn({ data: data as never }),
+          improveDraft: (data) => improveContentDraftFn({ data: data as never }),
+          evaluateQuality: (data) => evaluateContentQualityFn({ data: data as never }),
+          generateAuthority: (data) => generateAuthorityOpportunitiesFn({ data: data as never }),
+          uid,
+          now: Date.now,
+          needAssetMessage: t("aiEval.needAsset"),
+        },
+      );
+      if (!here()) return;
+      if (saveUnconfirmed) toast.error(t("shell.workspaceSave.unsaved"));
+      setExisting(result.existing);
+      setCandidate(result.candidate);
+      if (result.kind === "recorded") setRunId(result.run.id);
+      // kind === "skipped": nothing recorded, runId stays null, so no ratings section and no history row.
+      else setSkipNotice({ side: result.side, reason: result.reason });
+    } catch (error) {
+      if (here()) {
+        const mismatch =
+          error === EVALUATION_SESSION_CHANGED ||
+          (error instanceof Error && error.message === EVALUATION_SESSION_CHANGED);
+        toast.error(
+          producerErrorMessage(error, t) ??
+            t(mismatch ? "shell.producer.staleSession" : "aiEvalAccess.unavailable"),
+        );
+      }
+    } finally {
+      pending.current = false;
+      if (here()) {
+        setRunning(false);
+        refreshStatus();
+      }
+    }
+  }
+
   // Display hint from the server gate; each evaluation call is checked again on the server before spend.
   // Anything but a known allowed/restricted answer (failed request, unexpected value) is unavailable.
   const access =
@@ -215,6 +301,8 @@ function AiEvaluationPage() {
   const canRun =
     evaluationAllowed &&
     !running &&
+    !selectionMissing &&
+    Boolean(contentLanguage) &&
     !shortDraft &&
     (task === "authorityGeneration" ||
       (task === "contentGeneration" ? Boolean(oppId || topic.trim()) : Boolean(assetId)));
@@ -308,7 +396,11 @@ function AiEvaluationPage() {
           </div>
         ) : null}
 
-        {shortDraft ? (
+        {!contentLanguage ? (
+          <p role="status" className="sm:col-span-2 text-xs text-amber-700" data-invalid-language>
+            {draftLanguageWarning[interfaceLanguage]}
+          </p>
+        ) : shortDraft ? (
           <p
             className="sm:col-span-2 text-xs text-amber-700 inline-flex items-start gap-1.5"
             data-short-draft-hint
@@ -399,12 +491,27 @@ function AiEvaluationPage() {
             <RatingBlock
               title={status?.defaultModel.label ?? t("aiEval.existingModel")}
               run={currentRun}
+              onRate={(key, value) =>
+                changeComparisonFeedback(scope, () => mounted.current, currentRun, {
+                  side: "existing",
+                  key,
+                  value,
+                })
+              }
               side="existing"
+              disabled={currentRun.existingStatus !== "success"}
               t={t}
             />
             <RatingBlock
               title={status?.candidateLabel ?? t("aiEval.candidateModel")}
               run={currentRun}
+              onRate={(key, value) =>
+                changeComparisonFeedback(scope, () => mounted.current, currentRun, {
+                  side: "candidate",
+                  key,
+                  value,
+                })
+              }
               side="candidate"
               t={t}
               disabled={currentRun.candidateStatus !== "success"}
@@ -416,7 +523,11 @@ function AiEvaluationPage() {
               className="mt-1.5"
               rows={2}
               value={currentRun.notes ?? ""}
-              onChange={(e) => updateAiEvaluationRun(currentRun.id, { notes: e.target.value })}
+              onChange={(e) =>
+                changeComparisonFeedback(scope, () => mounted.current, currentRun, {
+                  notes: e.target.value,
+                })
+              }
             />
           </div>
         </section>
@@ -561,20 +672,18 @@ function RatingBlock({
   title,
   run,
   side,
+  onRate,
   t,
   disabled,
 }: {
   title: string;
   run: AiEvaluationRun;
+  onRate: (key: keyof AiEvaluationRating, value: number) => void;
   side: "existing" | "candidate";
   t: (k: string) => string;
   disabled?: boolean;
 }) {
   const rating = run.ratings?.[side] ?? {};
-  const set = (key: keyof AiEvaluationRating, value: number) => {
-    const next = { ...run.ratings, [side]: { ...rating, [key]: value } };
-    updateAiEvaluationRun(run.id, { ratings: next });
-  };
   return (
     <div className={disabled ? "opacity-50 pointer-events-none" : ""}>
       <div className="text-sm font-medium mb-2">{title}</div>
@@ -586,7 +695,10 @@ function RatingBlock({
               {[1, 2, 3, 4, 5].map((n) => (
                 <button
                   key={n}
-                  onClick={() => set(k, n)}
+                  disabled={disabled}
+                  onClick={() => {
+                    if (!disabled) onRate(k, n);
+                  }}
                   className={`h-6 w-6 rounded text-xs border ${rating[k] === n ? "bg-accent text-accent-foreground border-accent" : "border-border text-muted-foreground hover:border-accent"}`}
                 >
                   {n}

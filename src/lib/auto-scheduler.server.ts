@@ -48,7 +48,7 @@ import { fetchSitemapInventoryCore } from "./sitemap.functions";
 import { slugifyForPublish } from "./markdown";
 import { remainingAiUsage, UsageLimitError, UsageUnavailableError } from "./ai-usage.server";
 import { AiExpenseUnavailableError } from "./ai-expense.server";
-import { contentLangToProjectLanguage } from "./onboarding";
+import { draftContentLanguage } from "./content-languages";
 import {
   acquireSchedulerLease,
   assertSchedulerLease,
@@ -205,12 +205,8 @@ export function buildAssetFromGeneration(
     assetType: "article",
     sourceOpportunityId: opp.id,
     sourceOpportunityTitle: opp.title,
-    // P1-7 (2026-07-25): the opportunity's language wins; project is fallback.
-    language:
-      opp.language ??
-      (project.primaryContentLanguage
-        ? contentLangToProjectLanguage(project.primaryContentLanguage)
-        : "English"),
+    // Persist the same canonical language used by the draft generator.
+    language: draftContentLanguage(opp.language, project),
     createdAt: nowIso,
     // Auto-drafted long-form is always a v3 article — hook-gated like the editor path.
     visualModelVersion: 3,

@@ -115,6 +115,87 @@ beforeEach(() => {
   vi.spyOn(console, "info").mockImplementation(() => undefined);
 });
 
+describe("Draft language and feedback language in the full document", () => {
+  const legacy = {
+    ...project,
+    primaryContentLanguage: undefined,
+    primaryLanguage: "Swedish",
+    appLanguage: "da",
+    market: "SE",
+  };
+  const polish =
+    "# Przykład\n\n" + "Dyżur trwa od ósmej do szesnastej. ".repeat(420) + "Koniec tekstu.";
+  const directive = "Content language (write ALL generated content in this language): ";
+  const feedback =
+    "Write all explanations, suggestions, topIssues, quickWins and summary in Danish.";
+  function run(task: "score" | "rewrite", contentLanguage?: string, explanationLanguage = "da") {
+    const handler = task === "score" ? evaluateContentQualityFn : improveContentDraftFn;
+    complete(task === "score" ? modelPayload : JSON.stringify({ markdown: "# Poprawiony tekst" }));
+    return (handler as unknown as (a: unknown) => Promise<unknown>)({
+      data: {
+        project: contentLanguage ? { ...legacy, primaryContentLanguage: "sv" } : legacy,
+        services: [],
+        title: "Przykład",
+        markdown: contentLanguage ? polish : longBody,
+        ...(contentLanguage === undefined ? {} : { contentLanguage }),
+        ...(task === "score" ? { explanationLanguage } : { suggestions: ["Popraw wstęp"] }),
+      },
+      context: ctx,
+    });
+  }
+  it.each([
+    ["Polish", "Danish"],
+    ["pl-PL", "da"],
+  ])("scores the entire %s document with %s feedback", async (draft, comments) => {
+    await expect(run("score", draft, comments)).resolves.toMatchObject({ outcome: "model" });
+    expect(prompt()).toContain(feedback);
+    expect(prompt()).toContain("The draft content is written in Polish.");
+    expect(prompt()).not.toContain("Content language (write ALL");
+    expect(prompt()).toContain(polish);
+    expect(h.claimAiUsage).toHaveBeenCalledTimes(1);
+    expect(h.textResult).toHaveBeenCalledTimes(1);
+  });
+  it.each(["Polish", "pl-PL"])("keeps the entire %s rewrite in Polish", async (draft) => {
+    await run("rewrite", draft);
+    expect(prompt()).toContain("language (Polish)");
+    expect(
+      prompt()
+        .split("\n")
+        .filter((line) => line.startsWith(directive)),
+    ).toEqual([directive + "Polish"]);
+    expect(prompt()).not.toContain("Danish");
+    expect(prompt()).toContain(polish);
+    expect(h.claimAiUsage).toHaveBeenCalledTimes(1);
+    expect(h.textResult).toHaveBeenCalledTimes(1);
+  });
+  it("inherits legacy project language on both requests when draft language is absent", async () => {
+    await run("score");
+    expect(prompt()).toContain(feedback);
+    expect(prompt()).toContain("The draft content is written in Swedish.");
+    expect(prompt()).not.toContain("Content language (write ALL");
+    await run("rewrite");
+    expect(prompt(1)).toContain("language (Swedish)");
+    expect(prompt(1)).toContain(directive + "Swedish");
+    expect(h.claimAiUsage).toHaveBeenCalledTimes(2);
+    expect(h.textResult).toHaveBeenCalledTimes(2);
+  });
+  it.each(["score", "rewrite"] as const)(
+    "%s rejects unsupported draft language before charging or dispatching",
+    async (task) => {
+      await expect(run(task, "Unsupported")).rejects.toThrow(
+        "Choose a supported content language.",
+      );
+      expect(h.claimAiUsage).not.toHaveBeenCalled();
+      expect(h.textResult).not.toHaveBeenCalled();
+    },
+  );
+  it("rejects unsupported feedback language before charging or dispatching", async () => {
+    await expect(run("score", "Polish", "Unsupported")).rejects.toThrow();
+    expect(h.claimAiUsage).not.toHaveBeenCalled();
+    expect(h.textResult).not.toHaveBeenCalled();
+  });
+});
+
 describe("evaluateContentQualityFn: the whole canonical document", () => {
   it("embeds the entire document — a tail marker after 12 000 units reaches the prompt — with one claim and one attempt", async () => {
     complete(modelPayload);

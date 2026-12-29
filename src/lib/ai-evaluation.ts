@@ -22,7 +22,8 @@ import type {
 } from "./types";
 import { MIN_EVALUABLE_WORDS, hasMinimumWords, type QualityEvaluationResult } from "./quality";
 import { assembleContentAsset } from "./content-assembler";
-import { contentLangToProjectLanguage } from "./onboarding";
+import { draftContentLanguage } from "./content-languages";
+import { EVALUATION_SESSION_CHANGED } from "./ai-evaluation-guard";
 
 export type SkipReason = Extract<QualityEvaluationResult, { outcome: "skipped" }>["reason"];
 
@@ -97,27 +98,22 @@ export function frozenAssetInput(
   };
 }
 
-/**
- * The content language production's asset callers declare (`evaluateContentQuality` and `improveContentDraft` in
- * mock-ai.ts: `languageLabel(a.language, contentLangToProjectLanguage(project.primaryContentLanguage ?? "en"))`):
- * the asset's own language label when it has one, else the project's primary content language. Frozen once per
- * attempt from the CURRENT asset and project, so both model sides receive the same declaration for the quality
- * score AND the improve rewrite (a Swedish article in a Polish-primary project is scored and rewritten as
- * Swedish, as in production). Tasks without a selected asset (content generation, authority) keep the project's
- * primary content language.
- */
+/** Freeze the same canonical content language as production. A legacy asset
+ * without a selection inherits its project. Explanations keep the app language. */
 export function frozenContentLanguage(
   task: AiTaskType,
   asset: ContentAsset | undefined,
   project: Project,
 ): string {
-  const projectLanguage = contentLangToProjectLanguage(project.primaryContentLanguage ?? "en");
-  return (task === "contentQualityScore" || task === "contentImprove") && asset
-    ? (asset.language ?? projectLanguage)
-    : projectLanguage;
+  return draftContentLanguage(
+    task === "contentQualityScore" || task === "contentImprove" ? asset?.language : undefined,
+    project,
+  );
 }
 
 export interface EvaluationDeps {
+  /** Present on workspace calls. Run outside the catch for ordinary model failures. */
+  assertCurrent?: () => void;
   generateContent: (data: Record<string, unknown>) => Promise<{ markdown: string }>;
   improveDraft: (data: Record<string, unknown>) => Promise<{ markdown: string }>;
   evaluateQuality: (data: Record<string, unknown>) => Promise<QualityEvaluationResult>;
@@ -235,6 +231,11 @@ async function runOne(
     if (outcome.kind === "skipped") return { status: "skipped", reason: outcome.reason };
     return { status: "success", output: outcome.output, latencyMs };
   } catch (e) {
+    if (
+      e === EVALUATION_SESSION_CHANGED ||
+      (e instanceof Error && e.message === EVALUATION_SESSION_CHANGED)
+    )
+      throw e;
     return {
       status: "error",
       error: e instanceof Error ? e.message : "Failed",
@@ -252,7 +253,9 @@ export async function runModelComparison(
   input: FrozenEvaluationInput,
   deps: EvaluationDeps,
 ): Promise<ComparisonResult> {
+  deps.assertCurrent?.();
   const existing = await runOne(input, deps);
+  deps.assertCurrent?.();
   if (existing.status === "skipped")
     return {
       kind: "skipped",
@@ -265,6 +268,7 @@ export async function runModelComparison(
     !input.candidateConfigured || !input.candidateModel
       ? { status: "notConfigured" }
       : await runOne(input, deps, input.candidateModel);
+  deps.assertCurrent?.();
   if (candidate.status === "skipped")
     return { kind: "skipped", side: "candidate", reason: candidate.reason, existing, candidate };
   const run: AiEvaluationRun = {
@@ -287,6 +291,7 @@ export async function runModelComparison(
     existingError: existing.status === "error" ? existing.error : undefined,
     candidateError: candidate.status === "error" ? candidate.error : undefined,
   };
+  deps.assertCurrent?.();
   deps.addRun(run);
   return { kind: "recorded", run, existing, candidate };
 }

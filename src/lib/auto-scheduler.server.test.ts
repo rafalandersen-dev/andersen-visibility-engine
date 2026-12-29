@@ -79,6 +79,48 @@ describe("generation language follows the opportunity (P1-7)", () => {
     ).toBe("Polish");
   });
 
+  it.each(["pl-PL", "polski"])(
+    "saves %s as Polish without changing the original opportunity or project",
+    (language) => {
+      const opp = { id: "o1", projectId: "p1", title: "T", language } as unknown as Opportunity;
+      const asset = buildAssetFromGeneration(
+        gen,
+        opp,
+        project,
+        "2026-07-25T06:00:00.000Z",
+        "2026-09",
+      );
+      expect(asset).toMatchObject({
+        language: "Polish",
+        status: "Draft",
+        autoScheduledFor: "2026-09",
+      });
+      expect(opp.language).toBe(language);
+      expect(project.primaryContentLanguage).toBe("sv");
+    },
+  );
+
+  it.each([undefined, null, "", "  "])(
+    "uses legacy Swedish when the opportunity language is blank (%j)",
+    (language) => {
+      const legacy = { id: "p1", primaryLanguage: "Swedish", appLanguage: "en" } as Project;
+      const opp = { id: "o1", projectId: "p1", title: "T", language } as unknown as Opportunity;
+      expect(
+        buildAssetFromGeneration(gen, opp, legacy, "2026-07-25T06:00:00.000Z", "2026-09").language,
+      ).toBe("Swedish");
+    },
+  );
+
+  it.each(["unsupported", "Swedish or Polish", 42])(
+    "refuses to label an unsupported explicit language as the project default (%j)",
+    (language) => {
+      const opp = { id: "o1", projectId: "p1", title: "T", language } as unknown as Opportunity;
+      expect(() =>
+        buildAssetFromGeneration(gen, opp, project, "2026-07-25T06:00:00.000Z", "2026-09"),
+      ).toThrow();
+    },
+  );
+
   it("falls back to the project content language when the opportunity has none", () => {
     const opp = { id: "o2", projectId: "p1", title: "T" } as unknown as Opportunity;
     expect(

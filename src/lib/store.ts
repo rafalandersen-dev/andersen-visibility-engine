@@ -173,7 +173,24 @@ const ssrSnapshot: State = {
 let state: State = ssrSnapshot;
 const listeners = new Set<() => void>();
 
-const notify = () => listeners.forEach((l) => l());
+// Device-only selection identity. A → B → A in a single React batch must
+// still retire callbacks captured on the first visit to A.
+let activeProjectRevision = 0;
+let notifiedProject = state.activeProjectId;
+let notifiedProjects = state.projects;
+let notifiedUnique = state.projects.filter((p) => p.id === notifiedProject).length === 1;
+export const getActiveProjectRevision = () => activeProjectRevision;
+const notify = () => {
+  if (state.activeProjectId !== notifiedProject || state.projects !== notifiedProjects) {
+    const unique = state.projects.filter((p) => p.id === state.activeProjectId).length === 1;
+    if (state.activeProjectId !== notifiedProject || notifiedUnique !== unique)
+      activeProjectRevision++;
+    notifiedProject = state.activeProjectId;
+    notifiedProjects = state.projects;
+    notifiedUnique = unique;
+  }
+  listeners.forEach((l) => l());
+};
 
 // ---- Cloud persistence (debounced) ----
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
