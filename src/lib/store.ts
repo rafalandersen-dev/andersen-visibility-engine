@@ -283,6 +283,7 @@ import {
 } from "./workspace-save-status";
 import {
   assembleWorkspaceDoc,
+  stableStringify,
   diffWorkspaceDocs,
   splitWorkspaceDoc,
   type WorkspaceBundle,
@@ -981,6 +982,207 @@ export function getConfirmedSetup(ownerId: string, projectId: string) {
     services: (saved.services ?? []).filter((row) => row.projectId === projectId),
     unchanged: shallowEqual(project, current),
   };
+}
+
+/** Null means that the inputs or suggestions aren't confirmed, not that
+ * this project needs a new paid run. Other projects never authorise this one. */
+export function getConfirmedSetupTopics(
+  ownerId: string,
+  projectId: string,
+): DiscoverySuggestion[] | null {
+  const setup = getConfirmedSetup(ownerId, projectId);
+  if (!lastSavedDoc || !setup?.unchanged || !setup.project.setupComplete) return null;
+  const baseline = lastSavedDoc as Partial<
+    Pick<State, "services" | "projects" | "opportunities" | "discoverySuggestions">
+  >;
+  if (
+    state.projects.filter((row) => row.id === projectId).length !== 1 ||
+    baseline.projects?.filter((row) => row.id === projectId).length !== 1
+  )
+    return null;
+  for (const key of ["services", "opportunities", "discoverySuggestions"] as const) {
+    const current = state[key].filter((row) => row.projectId === projectId);
+    const saved = (baseline[key] ?? []).filter((row) => row.projectId === projectId);
+    if (saved.length !== current.length || saved.some((row, i) => !shallowEqual(row, current[i])))
+      return null;
+  }
+  const items = state.discoverySuggestions.filter(
+    (row) => row.projectId === projectId && row.status === "suggested",
+  );
+  const ids = new Set(items.map((row) => row.id));
+  if (
+    ids.size !== items.length ||
+    items.some((row) => !row.id || !row.title?.trim()) ||
+    state.discoverySuggestions.some(
+      (row) => ids.has(row.id) && (row.projectId !== projectId || row.status !== "suggested"),
+    )
+  )
+    return null;
+  return items;
+}
+
+/** Validate project inputs without replacing the open form. A missing, delayed or
+ * malformed read is never permission to generate. The revision is also used to
+ * make the append conditional on the exact workspace checked before generation. */
+async function setupAppendPosition(
+  ownerId: string,
+  projectId: string,
+  rev: number,
+  additions: readonly DiscoverySuggestion[] = [],
+): Promise<number | null> {
+  const epoch = workspaceEpoch;
+  const revision = getActiveProjectRevision();
+  const baseline = lastSavedDoc;
+  const valid = () =>
+    !!baseline &&
+    workspaceEpoch === epoch &&
+    state.activeProjectId === projectId &&
+    getActiveProjectRevision() === revision &&
+    lastSavedDoc === baseline &&
+    state.rev === rev &&
+    Number.isSafeInteger(rev) &&
+    rev >= 0 &&
+    getConfirmedSetupTopics(ownerId, projectId) !== null;
+  if (!valid() || !baseline) return null;
+  const controller = new AbortController();
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const query = supabase.rpc("read_workspace_bundle" as never, { p_user_id: ownerId } as never);
+    const request =
+      typeof query.abortSignal === "function" ? query.abortSignal(controller.signal) : query;
+    const response = await Promise.race([
+      request,
+      new Promise<null>((resolve) => {
+        deadline = setTimeout(() => {
+          controller.abort();
+          resolve(null);
+        }, WORKSPACE_RELOAD_TIMEOUT_MS);
+      }),
+    ]);
+    if (!valid() || !response) return null;
+    const { data: raw, error } = response;
+    if (error || !raw) return null;
+    const bundle = raw as unknown as WorkspaceBundle;
+    if (bundle.meta?.rev !== rev + (additions.length ? 1 : 0) || !Array.isArray(bundle.entities))
+      return null;
+    let nextOrdinal = 0;
+    const seen = new Set<string>();
+    for (const entity of bundle.entities) {
+      if (entity.collection !== "discoverySuggestions") continue;
+      const saved = entity.data as { id?: string; projectId?: string } | null;
+      if (
+        !saved ||
+        typeof saved.id !== "string" ||
+        !saved.id.trim() ||
+        entity.entity_id !== saved.id ||
+        typeof saved.projectId !== "string" ||
+        !saved.projectId.trim() ||
+        seen.has(saved.id) ||
+        !Number.isSafeInteger(entity.ord) ||
+        entity.ord < 0
+      )
+        return null;
+      seen.add(saved.id);
+      nextOrdinal = Math.max(nextOrdinal, entity.ord + 1);
+    }
+    const remote = assembleWorkspaceDoc(bundle);
+    for (const key of ["projects", "services", "opportunities", "discoverySuggestions"] as const) {
+      const inScope = (row: { id: string; projectId?: string }) =>
+        (key === "projects" ? row.id : row.projectId) === projectId;
+      const localRows = (baseline[key] ?? []) as { id: string; projectId?: string }[];
+      const remoteRows = remote[key] as { id: string; projectId?: string }[];
+      if (!Array.isArray(remoteRows) || !Array.isArray(localRows)) return null;
+      // Use the entire suggestion collection to check cross-project identifiers
+      // and the append position. Other collections are only relevant in scope.
+      if (key === "discoverySuggestions") {
+        if (stableStringify([...localRows, ...additions]) !== stableStringify(remoteRows))
+          return null;
+      } else if (
+        stableStringify(localRows.filter(inScope)) !== stableStringify(remoteRows.filter(inScope))
+      )
+        return null;
+    }
+    return valid() ? nextOrdinal : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(deadline);
+  }
+}
+
+export async function confirmedSetupStillCurrent(ownerId: string, projectId: string) {
+  return (await setupAppendPosition(ownerId, projectId, state.rev)) !== null;
+}
+
+/** Save a single reviewed setup result. Never queue a retry or let an optimistic
+ * row leak to Discover when either the commit or the readback is uncertain. */
+export async function appendSetupTopics(
+  ownerId: string,
+  projectId: string,
+  rev: number,
+  items: DiscoverySuggestion[],
+): Promise<void> {
+  const changed = () => new Error("setup_topics_unconfirmed");
+  const baseline = lastSavedDoc;
+  const epoch = workspaceEpoch;
+  const selection = getActiveProjectRevision();
+  const pending = state.discoverySuggestions;
+  const valid = () =>
+    lastSavedDoc === baseline &&
+    workspaceEpoch === epoch &&
+    getActiveProjectRevision() === selection &&
+    state.userId === ownerId &&
+    state.rev === rev &&
+    state.activeProjectId === projectId &&
+    state.discoverySuggestions === pending &&
+    getConfirmedSetupTopics(ownerId, projectId)?.length === 0;
+  const ids = new Set(items.map((item) => item.id));
+  if (
+    !baseline ||
+    !valid() ||
+    !Number.isSafeInteger(rev) ||
+    rev < 0 ||
+    !items.length ||
+    ids.size !== items.length ||
+    items.some(
+      (item) =>
+        !item.id?.trim() ||
+        !item.title?.trim() ||
+        item.projectId !== projectId ||
+        item.status !== "suggested",
+    ) ||
+    pending.some((row) => ids.has(row.id))
+  )
+    throw changed();
+  const position = await setupAppendPosition(ownerId, projectId, rev);
+  if (position === null || position + items.length - 1 > 2147483647 || !valid()) throw changed();
+  const { data: nextRev, error } = await supabase.rpc(
+    "apply_workspace_entity_batch" as never,
+    {
+      p_user_id: ownerId,
+      p_expected_rev: rev,
+      p_upserts: items.map((item, i) => ({
+        collection: "discoverySuggestions",
+        entity_id: item.id,
+        ord: position + i,
+        data: item,
+      })),
+      p_meta: {},
+      p_deletes: [],
+    } as never,
+  );
+  if (
+    error ||
+    nextRev !== rev + 1 ||
+    !valid() ||
+    (await setupAppendPosition(ownerId, projectId, rev, items)) === null ||
+    !valid()
+  )
+    throw changed();
+  const discoverySuggestions = [...pending, ...items];
+  lastSavedDoc = { ...baseline, discoverySuggestions };
+  setStateNoSave((s) => ({ ...s, rev: rev + 1, discoverySuggestions }));
+  touchPersistence("other");
 }
 
 /**

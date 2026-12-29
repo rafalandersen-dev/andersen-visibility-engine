@@ -17,10 +17,16 @@
  * keep working — the behavior is no longer mocked.
  */
 import { retainedManualPublicationPatch, persistManualPublicationFailure } from "./publish-outcome";
+import { withTopicSlot } from "./setup-topics";
 import { draftSelectionChanged } from "./draft-selection";
 import { contentLangToProjectLanguage } from "./onboarding";
 import {
   getState,
+  getConfirmedSetupTopics,
+  confirmedSetupStillCurrent,
+  appendSetupTopics,
+  getActiveProjectRevision,
+  setState,
   replaceDiscoverySuggestions,
   replacePlannedCalendar,
   saveWorkspaceNow,
@@ -181,49 +187,114 @@ function currentInLanguage<T extends Pick<ContentAsset, "id" | "projectId" | "la
 // ============================================================
 // Opportunities
 // ============================================================
-export async function generateSeoOpportunities(projectId: string) {
+export async function generateSeoOpportunities(
+  projectId: string,
+  setup?: { expectedSetupOwnerId: string },
+) {
   return runOwnedProducer(`opps:${projectId}`, "unretained", async (session) => {
     const { project, services } = requireProject(projectId);
-    const existingTitles = getState()
-      .opportunities.filter((o) => o.projectId === projectId)
-      .map((o) => o.title);
+    // In setup, an earlier discovery is for review, never a licence to
+    // overwrite it. Refuse if inputs changed during the paid request.
+    const original = getState();
+    const setupRevision = setup ? getActiveProjectRevision() : null;
+    const unchanged = () => {
+      if (!setup) return true;
+      const now = getState();
+      if (
+        now.rev !== original.rev ||
+        getActiveProjectRevision() !== setupRevision ||
+        session.userId !== setup.expectedSetupOwnerId ||
+        now.activeProjectId !== projectId ||
+        now.projects.find((row) => row.id === projectId) !== project ||
+        getConfirmedSetupTopics(setup.expectedSetupOwnerId, projectId)?.length !== 0
+      )
+        return false;
+      for (const key of ["services", "opportunities", "discoverySuggestions"] as const) {
+        const before = original[key].filter((row) => row.projectId === projectId);
+        const after = now[key].filter((row) => row.projectId === projectId);
+        if (before.length !== after.length || before.some((row, i) => row !== after[i]))
+          return false;
+      }
+      return true;
+    };
+    const generate = async () => {
+      session.check();
+      if (!unchanged()) throw producerSourceChanged();
+      if (setup) {
+        if (
+          !(await confirmedSetupStillCurrent(setup.expectedSetupOwnerId, projectId)) ||
+          !unchanged()
+        )
+          throw producerSourceChanged();
+        session.check();
+      }
+      const existingTitles = getState()
+        .opportunities.filter((o) => o.projectId === projectId)
+        .map((o) => o.title);
 
-    const { opportunities } = await generateOpportunitiesFn({
-      data: { project, services, existingTitles },
-    });
-    session.check(); // a late response never writes into another session
-    console.info("[ai.client] opportunities received", {
-      projectId,
-      count: opportunities.length,
-    });
-
-    const generatedAt = new Date().toISOString();
-    const items: DiscoverySuggestion[] = opportunities.map((r) => {
-      const opportunity = newOpportunityRecord(
-        {
-          ...r,
-          id: uid(),
-          projectId,
-          status: "captured",
-          creationMode: "milo_discovery",
-          primarySource: "services_products",
-          reasonDiscovered: r.businessValue,
+      const { opportunities } = await generateOpportunitiesFn({
+        data: {
+          project,
+          services,
+          existingTitles,
+          ...(setup
+            ? {
+                expectedSetupOwnerId: setup.expectedSetupOwnerId,
+                expectedSetupRevision: original.rev,
+              }
+            : {}),
         },
-        generatedAt,
-      );
-      return {
-        ...opportunity,
-        status: "suggested",
-        deduplicationKey: opportunityDeduplicationKey(opportunity),
-        generatedAt,
-      };
-    });
+      });
+      session.check(); // a late response never writes into another session
+      console.info("[ai.client] opportunities received", {
+        projectId,
+        count: opportunities.length,
+      });
 
-    if (items.length === 0) throw new Error("AI returned no opportunities. Please try again.");
-    replaceDiscoverySuggestions(projectId, items);
-    await saveWorkspaceNow();
-    console.info("[ai.client] opportunities saved", { projectId, count: items.length });
-    return items;
+      const generatedAt = new Date().toISOString();
+      const items: DiscoverySuggestion[] = opportunities.map((r) => {
+        const opportunity = newOpportunityRecord(
+          {
+            ...r,
+            id: uid(),
+            projectId,
+            status: "captured",
+            creationMode: "milo_discovery",
+            primarySource: "services_products",
+            reasonDiscovered: r.businessValue,
+          },
+          generatedAt,
+        );
+        return {
+          ...opportunity,
+          status: "suggested",
+          deduplicationKey: opportunityDeduplicationKey(opportunity),
+          generatedAt,
+        };
+      });
+
+      if (items.length === 0) throw new Error("AI returned no opportunities. Please try again.");
+      if (setup) {
+        if (!unchanged()) throw producerSourceChanged();
+        session.check();
+        await appendSetupTopics(setup.expectedSetupOwnerId, projectId, original.rev, items);
+        session.check();
+        if (getActiveProjectRevision() !== setupRevision) throw producerSourceChanged();
+        const confirmed = getConfirmedSetupTopics(setup.expectedSetupOwnerId, projectId);
+        if (
+          !confirmed ||
+          confirmed.length !== items.length ||
+          items.some((row, i) => confirmed[i] !== row)
+        )
+          throw producerSourceChanged();
+      } else {
+        replaceDiscoverySuggestions(projectId, items);
+        await saveWorkspaceNow();
+      }
+      console.info("[ai.client] opportunities saved", { projectId, count: items.length });
+      return items;
+    };
+    return setup ? withTopicSlot(setup.expectedSetupOwnerId, projectId, generate) : generate();
   });
 }
 
