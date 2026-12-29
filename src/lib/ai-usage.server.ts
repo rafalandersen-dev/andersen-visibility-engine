@@ -75,6 +75,10 @@ export function capFor(plan: PlanId, bucket: UsageBucket, isOwner = false): numb
   return isOwner ? cap * OWNER_MULTIPLIER : cap;
 }
 
+export function usageLimitEnforced(background?: boolean) {
+  return background === true || (process.env.AI_METERING_ENFORCED ?? "").trim() === "true";
+}
+
 export class UsageLimitError extends Error {
   readonly code = "usage_limit";
   constructor(
@@ -198,8 +202,7 @@ export async function claimAiUsage(args: {
   );
   const realCap = capFor(plan, bucket, isOwner);
   // Record-only mode may exceed the plan cap, but still requires a confirmed claim.
-  const enforcing =
-    args.enforceLimit === true || (process.env.AI_METERING_ENFORCED ?? "").trim() === "true";
+  const enforcing = usageLimitEnforced(args.enforceLimit);
   const cap = enforcing ? realCap : -1;
 
   let response: { data: unknown; error: { message: string } | null };
@@ -326,6 +329,10 @@ export async function assertImageGenerationAllowed(args: {
         : resolveOwner(args.userId),
     ]),
   );
+  assertImagePlan(plan, isOwner);
+}
+
+export function assertImagePlan(plan: PlanId, isOwner: boolean) {
   if (isOwner) return;
   if (!PLAN_LIMITS[plan].imageGenerationEnabled) {
     throw new ImageGenerationGateError(
@@ -456,7 +463,15 @@ export async function resolveOwnerResult(userId: string): Promise<OwnerResult> {
       .eq("role", "owner")
       .maybeSingle();
     if (error) return { ok: false };
-    return { ok: true, isOwner: Boolean(data) };
+    if (data === null) return { ok: true, isOwner: false };
+    if (
+      typeof data !== "object" ||
+      Array.isArray(data) ||
+      !("role" in data) ||
+      data.role !== "owner"
+    )
+      return { ok: false };
+    return { ok: true, isOwner: true };
   } catch {
     return { ok: false };
   }

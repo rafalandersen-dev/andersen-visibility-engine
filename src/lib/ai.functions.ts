@@ -1195,6 +1195,7 @@ export function projectBrief(
   services: ServiceItem[],
   outputLanguage: ContentLanguage | null = projectContentLanguage(p),
 ) {
+  const projectLanguage = projectContentLanguage(p);
   return [
     `Business: ${p.businessName || p.name}`,
     p.websiteUrl
@@ -1205,9 +1206,9 @@ export function projectBrief(
     p.targetAudience ? `Audience: ${p.targetAudience}` : null,
     p.mainLocation ? `Main location: ${p.mainLocation}` : null,
     p.targetLocations?.length ? `Target locations: ${p.targetLocations.join(", ")}` : null,
-    outputLanguage === projectContentLanguage(p)
-      ? `Primary language: ${p.primaryLanguage}`
-      : `Project language (background only): ${projectContentLanguage(p)}`,
+    outputLanguage === projectLanguage
+      ? `Primary language: ${projectLanguage}`
+      : `Project language (background only): ${projectLanguage}`,
     outputLanguage
       ? `Content language (write ALL generated content in this language): ${outputLanguage}`
       : null,
