@@ -9,9 +9,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => "en",
   useT: () => (key: string, vars?: Record<string, string | number>) =>
     vars ? `${key} ${Object.values(vars).join(" ")}` : key,
 }));
+vi.mock("@/lib/auth", () => ({ useAuth: () => ({ loading: true }) }));
 vi.mock("@/lib/mcp.functions", () => ({
   getMcpStatusFn: vi.fn(async () => ({
     endpoint: "https://milogrowth.com/api/mcp",

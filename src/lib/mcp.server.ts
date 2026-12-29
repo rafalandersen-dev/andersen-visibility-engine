@@ -56,35 +56,9 @@ export async function sha256Hex(input: string): Promise<string> {
 }
 
 // ---- service-role DB access ----
-interface TokenRow {
-  id: string;
-  user_id: string;
-  token_hash: string;
-  label: string | null;
-  created_at: string;
-  last_used_at: string | null;
-  revoked_at: string | null;
-}
-
-// Loose but chainable + awaitable model of the supabase-js query builder.
-type Chain<T> = {
-  eq: (k: string, v: string) => Chain<T>;
-  is: (k: string, v: null) => Chain<T>;
-  order: (k: string, o: { ascending: boolean }) => Promise<{ data: T[] | null; error: unknown }>;
-  maybeSingle: () => Promise<{ data: T | null; error: unknown }>;
-} & Promise<{ data: T | null; error: unknown }>;
-
-type AdminClient = {
-  from: (t: string) => {
-    select: (c: string) => Chain<TokenRow>;
-    insert: (r: unknown) => Promise<{ error: { message: string } | null }>;
-    update: (r: unknown) => Chain<never>;
-  };
-};
-
-async function admin(): Promise<AdminClient> {
+async function admin() {
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-  return supabaseAdmin as unknown as AdminClient;
+  return supabaseAdmin;
 }
 
 export interface McpTokenMeta {
@@ -94,25 +68,101 @@ export interface McpTokenMeta {
   lastUsedAt: string | null;
 }
 
-export async function createToken(userId: string, label: string): Promise<{ token: string; meta: McpTokenMeta }> {
-  const token = generateMcpToken();
-  const token_hash = await sha256Hex(token);
-  const db = await admin();
-  const created_at = new Date().toISOString();
-  const { error } = await db.from("mcp_connections").insert({ user_id: userId, token_hash, label: label || null, created_at });
-  if (error) throw new Error("Could not create the connection token.");
-  return { token, meta: { id: "", label: label || null, createdAt: created_at, lastUsedAt: null } };
+const validDate = (value: unknown): value is string =>
+  typeof value === "string" && Number.isFinite(Date.parse(value));
+const rowId = (id: unknown): id is string =>
+  typeof id === "string" && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(id);
+
+export async function createToken(
+  userId: string,
+  label: string,
+): Promise<{ token: string; meta: McpTokenMeta }> {
+  try {
+    if (!userId || typeof label !== "string") throw new Error();
+    const token = generateMcpToken();
+    const tokenHash = await sha256Hex(token);
+    const createdAt = new Date().toISOString();
+    const db = await admin();
+    const { data, error } = await db
+      .from("mcp_connections")
+      .insert({
+        user_id: userId,
+        token_hash: tokenHash,
+        label: label || null,
+        created_at: createdAt,
+      })
+      .select("id")
+      .single();
+    if (error || !rowId(data?.id)) throw new Error();
+    return { token, meta: { id: data.id, label: label || null, createdAt, lastUsedAt: null } };
+  } catch {
+    throw new Error("mcp_token_create_failed");
+  }
 }
 
 export async function listTokens(userId: string): Promise<McpTokenMeta[]> {
-  const db = await admin();
-  const { data } = await db.from("mcp_connections").select("id,label,created_at,last_used_at,revoked_at").eq("user_id", userId).is("revoked_at", null).order("created_at", { ascending: false });
-  return (data ?? []).map((r) => ({ id: r.id, label: r.label, createdAt: r.created_at, lastUsedAt: r.last_used_at }));
+  try {
+    if (!userId) throw new Error();
+    const db = await admin();
+    const { data, error, count } = await db
+      .from("mcp_connections")
+      .select("id,label,created_at,last_used_at,revoked_at", { count: "exact" })
+      .eq("user_id", userId)
+      .is("revoked_at", null)
+      .order("created_at", { ascending: false });
+    // Absence is meaningful only in a complete list.
+    if (error || !Array.isArray(data) || count !== data.length) throw new Error();
+    const seen = new Set<string>();
+    return data.map((row) => {
+      if (
+        !row ||
+        !rowId(row.id) ||
+        seen.has(row.id) ||
+        row.revoked_at !== null ||
+        (row.label !== null && typeof row.label !== "string") ||
+        !validDate(row.created_at) ||
+        (row.last_used_at !== null && !validDate(row.last_used_at))
+      ) {
+        throw new Error();
+      }
+      seen.add(row.id);
+      return {
+        id: row.id,
+        label: row.label,
+        createdAt: row.created_at,
+        lastUsedAt: row.last_used_at,
+      };
+    });
+  } catch {
+    throw new Error("mcp_token_list_failed");
+  }
 }
 
 export async function revokeToken(userId: string, id: string): Promise<void> {
-  const db = await admin();
-  await db.from("mcp_connections").update({ revoked_at: new Date().toISOString() }).eq("user_id", userId).eq("id", id);
+  try {
+    if (!userId || !rowId(id)) throw new Error();
+    const db = await admin();
+    const revoked = new Date().toISOString();
+    const { data, error } = await db
+      .from("mcp_connections")
+      .update({ revoked_at: revoked })
+      .eq("user_id", userId)
+      .eq("id", id)
+      .is("revoked_at", null)
+      .select("id,revoked_at")
+      .single();
+    if (
+      error ||
+      !data ||
+      data.id !== id ||
+      !validDate(data.revoked_at) ||
+      Date.parse(data.revoked_at) !== Date.parse(revoked)
+    ) {
+      throw new Error();
+    }
+  } catch {
+    throw new Error("mcp_token_revoke_failed");
+  }
 }
 
 /** Resolve a Bearer token to its owning user id (or null). Updates last_used_at. */
