@@ -6,7 +6,18 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
-import type { ForwardState } from "@/lib/citation-forward";
+import {
+  initialForwardState,
+  newImprovementDraft,
+  type ForwardState,
+} from "@/lib/citation-forward";
+import { lockedPanelDocument } from "@/lib/citation-panel-fixture";
+import {
+  citationReport,
+  lockedPanelSchema,
+  resolveStoredCaptures,
+  type ResolvedCapture,
+} from "@/lib/citation-protocol";
 
 type Q = {
   data?: unknown;
@@ -14,6 +25,7 @@ type Q = {
   isSuccess: boolean;
   isPending: boolean;
   isFetching: boolean;
+  isPaused?: boolean;
   refetch: () => void;
 };
 const h = vi.hoisted(() => ({
@@ -21,6 +33,7 @@ const h = vi.hoisted(() => ({
   state: { opportunities: [] as unknown[], content: [] as unknown[] },
 }));
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => "en",
   useT: () => (key: string, vars?: Record<string, string | number>) =>
     vars ? `${key} ${Object.values(vars).join(" ")}` : key,
 }));
@@ -45,7 +58,7 @@ vi.mock("@tanstack/react-query", () => ({
         }),
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
-vi.mock("@/lib/answer-evidence.functions", () => ({ readAnswerEvidenceFn: vi.fn() }));
+vi.mock("@/lib/citation-protocol.functions", () => ({ readResolvedCapturesFn: vi.fn() }));
 vi.mock("@/lib/citation-approval.functions", () => ({
   readPublicationApprovalProvenanceFn: vi.fn(),
 }));
@@ -371,7 +384,6 @@ describe("forward panel — honest states and real controls", () => {
     reset();
     h.queries["citation-findings"] = ok({ findings: [finding()] });
     h.queries["publication-evidence"] = ok({ items: [], total: 0, complete: true });
-    h.queries["answer-evidence"] = ok({ answers: [] });
     h.queries["citation-improvements"] = ok({ improvements: [] });
     const html = render({
       identity: `${OWNER}:proj_a`,
@@ -406,7 +418,6 @@ describe("forward panel — honest states and real controls", () => {
   it("Codex N2/S3: the approver is shown from the provenance read of the chosen attempt — owner, delegate (roster email) or not approved — never typed", () => {
     reset();
     h.queries["citation-findings"] = ok({ findings: [finding()] });
-    h.queries["answer-evidence"] = ok({ answers: [] });
     h.queries["citation-improvements"] = ok({ improvements: [] });
     h.queries["publication-evidence"] = ok({
       items: [
@@ -999,5 +1010,377 @@ describe("forward panel — honest states and real controls", () => {
     expect(stale).not.toContain('name="inspection-result"');
     h.queries["citation-improvement"] = ok(detailOf({ receiptCurrent: true }));
     expect(renderDetail()).not.toContain("data-receipt-stale");
+  });
+});
+
+describe("repairing and reviewing improvement drafts", () => {
+  const task = "k3j9x2ab";
+  const first = "11111111-0000-4000-8000-0000000000f0";
+  const latest = "33333333-0000-4000-8000-0000000000f3";
+  function pins(findingRowIds: string[]) {
+    reset();
+    h.state.opportunities = [
+      {
+        id: task,
+        projectId: "proj_a",
+        title: "Test task",
+        status: "captured",
+        sourceRefs: [
+          {
+            sourceType: "citation_finding",
+            sourceRecordId: first,
+            capturedAt: "2026-09-26T00:00:00Z",
+          },
+        ],
+      },
+    ];
+    h.queries["citation-findings"] = ok({
+      findings: [
+        finding({ id: first, version: 1 }),
+        finding({ supersedesId: first }),
+        finding({ id: latest, version: 3, supersedesId: ROW }),
+      ],
+    });
+    h.queries["citation-improvements"] = ok({ improvements: [] });
+    const html = render({
+      ...initialForwardState(OWNER + ":proj_a"),
+      stage: "draft",
+      draft: {
+        ...newImprovementDraft(summaryRow.improvementId, task, OWNER),
+        findingRowIds,
+      },
+    });
+    const field = html.match(/citationForward\.improvement\.rowsPick[\s\S]*?<\/fieldset>/)?.[0];
+    expect(field).toBeDefined();
+    return field!;
+  }
+
+  it("allows removing a selected superseded pin without selecting its replacement, but never adding it back", () => {
+    const field = pins([first]);
+    expect(field).toContain("citationForward.findings.state.superseded");
+    expect(field).toContain("citationForward.improvement.useCurrent 3");
+    const controls = field.match(/<input\b[^>]*type="checkbox"[^>]*>/g)!;
+    expect(controls).toHaveLength(2);
+    expect(controls[0]).toContain("checked");
+    expect(controls[0]).not.toContain("disabled");
+    expect(controls[1]).not.toContain("checked");
+    expect(controls[1]).not.toContain("disabled");
+    expect(field).not.toContain("data-remove-orphan-pin");
+    const after = pins([latest]);
+    const old = after.match(/<input\b[^>]*type="checkbox"[^>]*>/)?.[0];
+    expect(old).toContain("disabled");
+    expect(old).not.toContain("checked");
+    expect(after).not.toContain("data-remove-orphan-pin");
+  });
+
+  it("offers one removal per lost selection, including a previously chosen head that has since moved", () => {
+    const removed = "44444444-0000-4000-8000-0000000000f4";
+    const buttons = pins([first, ROW, removed, latest]).match(
+      /<button\b[^>]*data-remove-orphan-pin[^>]*>/g,
+    )!;
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      expect(button).toContain('type="button"');
+      expect(button).not.toMatch(/\sdisabled[\s=>]/);
+    }
+    expect(pins([ROW, latest]).match(/data-remove-orphan-pin/g)).toHaveLength(1);
+    expect(pins([latest])).not.toContain("data-remove-orphan-pin");
+  });
+
+  it("shows the reviewed configuration artifact, digest and exact receipt in the frozen audit payload", () => {
+    reset();
+    h.queries["citation-findings"] = ok({ findings: [finding()] });
+    h.queries["citation-improvements"] = ok({ improvements: [] });
+    const changeBinding = {
+      artifactId: "00000000-0000-4000-8000-0000000000aa",
+      artifactSha256: "d".repeat(64),
+      receiptId: "00000000-0000-4000-8000-0000000000ab",
+      ownerInspection: null,
+    };
+    const html = render({
+      ...initialForwardState(OWNER + ":proj_a"),
+      stage: "review",
+      draft: {
+        ...newImprovementDraft(summaryRow.improvementId, task, OWNER),
+        findingRowIds: [ROW],
+        changeArtifactId: changeBinding.artifactId,
+        changeReceiptId: changeBinding.receiptId,
+        description: "Set the site title.",
+      },
+      reviewed: {
+        scope: {
+          panelId: summaryRow.panelId,
+          panelVersion: summaryRow.panelVersion,
+          client: summaryRow.client,
+        },
+        improvement: {
+          improvementId: summaryRow.improvementId,
+          findingIds: [finding().findingId],
+          taskId: task,
+          change: {
+            description: "Set the site title.",
+            approvedVersion: changeBinding.artifactSha256,
+            approvedBy: OWNER,
+            approvedAt: "2026-09-28T02:50:00Z",
+          },
+          destination: { kind: "configuration", reference: "site-settings:general" },
+          baselineCaptureIds: [],
+          verification: null,
+        },
+        expectedFindingRowIds: [ROW],
+        binding: null,
+        changeBinding,
+      },
+    });
+    const audit = html.match(
+      /citationReview\.record\.rawAudit<\/summary>\s*<pre[^>]*>([\s\S]*?)<\/pre>/,
+    )?.[1];
+    expect(audit).toBeDefined();
+    expect(JSON.parse(audit!.replaceAll("&quot;", '"'))).toMatchObject({
+      binding: null,
+      changeBinding,
+    });
+  });
+});
+
+describe("improvement baseline picker", () => {
+  const uuid = (n: number) => "abcd0000-0000-4000-8000-" + String(n).padStart(12, "0");
+  const source = finding({ scopeEnforcedAt: "2031-02-07T08:03:00Z" });
+  const panel = lockedPanelSchema.parse({
+    ...lockedPanelDocument({
+      userId: OWNER,
+      projectId: "proj_a",
+      panelId: source.panelId,
+      version: source.panelVersion,
+      kind: "discovery",
+      client: source.client,
+    }),
+    questions: Array.from({ length: 10 }, (_, i) => ({
+      id: "XX-D" + String(i + 1).padStart(2, "0"),
+      promptId: uuid(100 + i),
+      promptRevision: 1,
+      text: "Synthetic question " + (i + 1),
+      language: "sv-SE",
+    })),
+    rounds: 4,
+    schedule: {
+      timezone: "Europe/Stockholm",
+      slots: [1, 2, 3, 4].map((round) => ({
+        round,
+        intendedAt: "2031-02-" + String(round * 7).padStart(2, "0") + "T08:00:00Z",
+      })),
+    },
+  });
+  const actual = "2031-02-07T08:02:00Z";
+  const publication = "2031-02-07T08:10:00Z";
+  const after = "2031-02-07T08:11:00Z";
+  const task = "k3j9x2ab";
+  function capture(index: number, at: string, status: "complete" | "failed" = "complete") {
+    const q = panel.questions[index];
+    const intendedSlotAt = panel.schedule!.slots[0].intendedAt;
+    const { extraInstruction, priorMessages, ...session } = panel.session;
+    return {
+      id: uuid(300 + index),
+      promptId: q.promptId,
+      promptRevision: q.promptRevision,
+      promptMarket: panel.client.market,
+      status,
+      captureContext: {
+        panelId: panel.panelId,
+        panelVersion: panel.version,
+        brandRunId: null,
+        slot: { questionId: q.id, round: 1 },
+        session: { ...session, temporaryChat: "yes" },
+        location: {
+          inQuestion: null,
+          collectionCountry: null,
+          collectionCity: null,
+          devicePermission: "unknown",
+          vpn: null,
+        },
+        language: { prompt: q.language, interface: panel.interfaceLanguage, answer: q.language },
+        surface: panel.surface,
+        time: {
+          intendedSlotAt,
+          capturedAt: at,
+          delayMinutes: (Date.parse(at) - Date.parse(intendedSlotAt)) / 60000,
+        },
+        instructions: { questionText: q.text, extraInstruction, priorMessages },
+        capture: { screenshotRef: null, missingReason: status === "failed" ? "Synthetic" : null },
+        deviationNotes: [],
+      },
+    };
+  }
+  const [clean, failedAnswer, later, simultaneous] = resolveStoredCaptures(
+    [
+      capture(0, actual),
+      capture(1, "2031-02-07T08:03:00Z", "failed"),
+      capture(2, after),
+      capture(3, publication),
+    ],
+    [panel],
+    [],
+  );
+  const wrong = { ...clean, answerId: uuid(390), panelId: uuid(399) };
+  function snapshot(captures: ResolvedCapture[]) {
+    const report = citationReport(panel, captures, {
+      slots: [],
+      excludedByVersion: {},
+      coverageCompleteByVersion: {},
+      consumedByRun: {},
+      extraAttemptsByVersion: {},
+    });
+    return {
+      panels: [panel],
+      reports: [report],
+      captures,
+      erasedSlots: [],
+      brandRuns: [],
+      erasureOverflow: 0,
+    };
+  }
+  const available = snapshot([clean]);
+  function picker(
+    coverage: Q,
+    baselineCaptureIds: string[] = [],
+    findingRowIds = [ROW],
+    removed = false,
+  ) {
+    reset();
+    h.queries["citation-findings"] = ok({ findings: [source] });
+    h.queries["citation-coverage"] = coverage;
+    h.queries["citation-improvements"] = ok({ improvements: [] });
+    h.queries["publication-evidence"] = ok({
+      items: [
+        {
+          id: PUB,
+          assetId: "asset-1",
+          versionHash: "a".repeat(64),
+          title: "Synthetic page",
+          startedAt: "2031-02-07T08:09:00Z",
+          finishedAt: "2031-02-07T08:12:00Z",
+          outcome: "published",
+          outcomeData: {
+            liveUrl: "https://example.test/page",
+            externalId: "x",
+            publishedAt: publication,
+            verification: "connector_response_only",
+          },
+          action: {
+            id: task,
+            title: "Fixture",
+            businessValue: null,
+            source: null,
+            capturedAt: "2031-02-07T08:04:00Z",
+          },
+          stages: [],
+          otherPublicationAttemptsAt: [],
+          sourceCount: 0,
+          knowledgeCount: 0,
+          observations: [],
+        },
+      ],
+      total: 1,
+      complete: true,
+    });
+    if (removed) h.queries["publication-evidence"] = ok({ items: [], total: 0, complete: true });
+    const html = render({
+      ...initialForwardState(OWNER + ":proj_a"),
+      stage: "draft",
+      draft: {
+        ...newImprovementDraft(summaryRow.improvementId, task, OWNER),
+        publicationId: PUB,
+        findingRowIds,
+        baselineCaptureIds,
+      },
+    });
+    const field = html.match(
+      /<fieldset\b[^>]*data-baseline-status=[^>]*>[\s\S]*?<\/fieldset>/,
+    )?.[0];
+    expect(field).toBeDefined();
+    return field!;
+  }
+  const noOptions = (field: string) => {
+    expect(field).not.toContain("data-baseline-option");
+    expect(field).not.toContain(actual);
+  };
+
+  it("offers only resolved current answers strictly before the actual publication, not its later receipt", () => {
+    const field = picker(ok(snapshot([failedAnswer, clean, later, simultaneous, wrong])));
+    expect(field).toContain('data-baseline-status="ready"');
+    const choices = field.match(/<input\b[^>]*data-baseline-option[^>]*>/g);
+    expect(choices).toHaveLength(1);
+    expect(choices![0]).toContain('type="checkbox"');
+    expect(choices![0]).not.toContain(clean.answerId);
+    expect(field).toContain(actual);
+    expect(field).not.toContain(after);
+    expect(field).not.toContain(publication);
+  });
+
+  it("does not offer any answer until a finding establishes a study", () => {
+    const field = picker(ok(available), [], []);
+    expect(field).toContain('data-baseline-status="select"');
+    noOptions(field);
+  });
+
+  it.each([[], [wrong], [failedAnswer], [later], [simultaneous]].map((captures) => ({ captures })))(
+    "distinguishes confirmed empty choices from unavailable evidence %#",
+    ({ captures }) => {
+      const field = picker(ok(snapshot(captures)));
+      expect(field).toContain('data-baseline-status="empty"');
+      noOptions(field);
+    },
+  );
+
+  it.each([
+    {
+      name: "initial read",
+      query: { ...failed, isError: false, isPending: true, isFetching: true },
+      status: "loading",
+    },
+    { name: "cached refetch", query: { ...ok(available), isFetching: true }, status: "loading" },
+    {
+      name: "paused cached read",
+      query: { ...ok(available), isPaused: true },
+      status: "unavailable",
+    },
+    { name: "read error", query: failed, status: "unavailable" },
+    { name: "failed refresh", query: { ...failed, data: available }, status: "unavailable" },
+    { name: "missing report", query: ok({ ...available, reports: [] }), status: "unavailable" },
+    {
+      name: "incomplete history",
+      query: ok({
+        ...available,
+        reports: [{ ...available.reports[0], coverageComplete: false, neverObserved: null }],
+      }),
+      status: "unavailable",
+    },
+  ])("withholds choices on $name", ({ query, status }) => {
+    const field = picker(query);
+    expect(field).toContain('data-baseline-status="' + status + '"');
+    noOptions(field);
+  });
+
+  it("allows a stale pin to be cleared without silently selecting its replacement", () => {
+    const field = picker(ok(available), [uuid(999)]);
+    expect(field).toContain("data-clear-baselines");
+    expect(field).not.toMatch(/<input\b[^>]*\bchecked/);
+    expect(picker(ok(available), [clean.answerId])).not.toContain("data-clear-baselines");
+  });
+
+  it("shows a removed publication as unavailable even when the capture query is disabled", () => {
+    const field = picker(
+      { ...ok({}), data: undefined, isSuccess: false, isPending: true, isFetching: false },
+      [clean.answerId],
+      [ROW],
+      true,
+    );
+    expect(field).toContain('data-baseline-status="unavailable"');
+    noOptions(field);
+  });
+  it("withholds the picker if a clean record was omitted from the snapshot", () => {
+    const field = picker(ok({ ...available, captures: [] }));
+    expect(field).toContain('data-baseline-status="unavailable"');
+    noOptions(field);
   });
 });

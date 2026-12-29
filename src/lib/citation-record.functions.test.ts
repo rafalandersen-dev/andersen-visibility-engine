@@ -18,6 +18,7 @@ const h = vi.hoisted(() => ({
   removeF: vi.fn(),
   readI: vi.fn(),
   saveI: vi.fn(),
+  confirm: vi.fn().mockResolvedValue(undefined),
   getI: vi.fn(),
   removeI: vi.fn(),
 }));
@@ -41,6 +42,7 @@ vi.mock("@tanstack/react-start", () => ({
   },
 }));
 vi.mock("./answer-evidence.server", () => ({ readAnswerEvidence: h.answers }));
+vi.mock("./study-baselines.server", () => ({ confirmStudyBaselines: h.confirm }));
 vi.mock("./citation-record.server", () => ({
   readCitationFindings: h.readF,
   saveCitationFinding: h.saveF,
@@ -110,6 +112,134 @@ const improvement = {
 };
 const call = (fn: unknown, data: unknown) =>
   (fn as (v: unknown) => Promise<unknown>)({ data, context: { userId: owner } });
+describe("study baseline checks on improvement saves", () => {
+  const target = { ownerId: owner, projectId: "study-test" };
+  const reviewed = Object.freeze({
+    ...panelScope,
+    client: Object.freeze({ ...panelScope.client, name: "  Acme  " }),
+  });
+  const rows = Object.freeze([
+    "60000000-0000-4000-8000-0000000000bb",
+    "60000000-0000-4000-8000-0000000000aa",
+  ]);
+  const request = Object.freeze({
+    expectedOwnerId: owner,
+    projectId: target.projectId,
+    scope: reviewed,
+    improvement: {
+      ...improvement,
+      findingIds: [finding.findingId, "60000000-0000-4000-8000-000000000002"],
+    },
+    binding: {
+      publicationId: "80000000-0000-4000-8000-000000000001",
+      assetId: "test-asset",
+      versionHash: "a".repeat(64),
+      ownerInspection: null,
+    },
+    changeBinding: null,
+    expectedVersion: 0,
+    expectedHeadId: null,
+    expectedFindingRowIds: rows,
+  });
+
+  it("rejects account switches and invalid records before checking baselines or saving", async () => {
+    const checks = h.confirm.mock.calls.length,
+      writes = h.saveI.mock.calls.length;
+    await expect(
+      call(saveCitationImprovementFn, { ...request, expectedOwnerId: other }),
+    ).rejects.toThrow("evidence_owner_changed");
+    expect(() => call(saveCitationImprovementFn, { ...request, expectedVersion: 1 })).toThrow();
+    expect(() =>
+      call(saveCitationImprovementFn, {
+        ...request,
+        improvement: { ...request.improvement, baselineCaptureIds: [] },
+      }),
+    ).toThrow();
+    expect(h.confirm).toHaveBeenCalledTimes(checks);
+    expect(h.saveI).toHaveBeenCalledTimes(writes);
+  });
+
+  it("rechecks the same reviewed action on retry and saves exactly the input that passed", async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const checks = h.confirm.mock.calls.length,
+        writes = h.saveI.mock.calls.length;
+      await call(saveCitationImprovementFn, request);
+      expect(h.confirm).toHaveBeenCalledTimes(checks + 1);
+      expect(h.saveI).toHaveBeenCalledTimes(writes + 1);
+      expect(h.confirm.mock.invocationCallOrder[checks]).toBeLessThan(
+        h.saveI.mock.invocationCallOrder[writes],
+      );
+      const checked = h.confirm.mock.calls[checks];
+      expect(checked).toStrictEqual([
+        target,
+        {
+          scope: panelScope,
+          improvement: request.improvement,
+          binding: request.binding,
+          changeBinding: null,
+          expectedVersion: 0,
+          expectedHeadId: null,
+          expectedFindingRowIds: rows,
+        },
+      ]);
+      expect(h.saveI.mock.calls[writes]).toStrictEqual(checked);
+      expect(h.saveI.mock.calls[writes][1]).toBe(checked[1]);
+    }
+  });
+
+  it("waits for the baseline decision and never saves a rejected edit", async () => {
+    const checks = h.confirm.mock.calls.length,
+      writes = h.saveI.mock.calls.length;
+    let refuse!: (error: Error) => void;
+    h.confirm.mockReturnValueOnce(
+      new Promise<void>((_, reject) => {
+        refuse = reject;
+      }),
+    );
+    const edit = {
+      ...request,
+      expectedVersion: 2,
+      expectedHeadId: "70000000-0000-4000-8000-0000000000aa",
+    };
+    const pending = call(saveCitationImprovementFn, edit);
+    await vi.waitFor(() => expect(h.confirm).toHaveBeenCalledTimes(checks + 1));
+    expect(h.confirm).toHaveBeenLastCalledWith(
+      target,
+      expect.objectContaining({
+        scope: panelScope,
+        expectedVersion: edit.expectedVersion,
+        expectedHeadId: edit.expectedHeadId,
+        expectedFindingRowIds: rows,
+      }),
+    );
+    expect(h.saveI).toHaveBeenCalledTimes(writes);
+    const rejected = expect(pending).rejects.toThrow("citation_improvement_baseline_unresolved");
+    refuse(Error("citation_improvement_baseline_unresolved"));
+    await rejected;
+    expect(h.saveI).toHaveBeenCalledTimes(writes);
+  });
+
+  it("also passes an unverified draft through the guard with normalized missing head fields", async () => {
+    const draft = { ...improvement, baselineCaptureIds: [], verification: null };
+    const checks = h.confirm.mock.calls.length,
+      writes = h.saveI.mock.calls.length;
+    await call(saveCitationImprovementFn, { ...scope, scope: panelScope, improvement: draft });
+    expect(h.confirm).toHaveBeenCalledTimes(checks + 1);
+    expect(h.confirm).toHaveBeenLastCalledWith(
+      { ownerId: owner, projectId: "p" },
+      {
+        scope: panelScope,
+        improvement: draft,
+        expectedVersion: null,
+        expectedHeadId: null,
+        expectedFindingRowIds: null,
+      },
+    );
+    expect(h.saveI).toHaveBeenCalledTimes(writes + 1);
+    expect(h.saveI.mock.calls[writes][1]).toBe(h.confirm.mock.calls[checks][1]);
+  });
+});
+
 describe("citation record endpoint authentication", () => {
   it("requires auth on all eight endpoints", () => {
     expect(h.registered).toHaveLength(8);
