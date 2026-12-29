@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { AI_USAGE_LOOKUP_TIMEOUT_MS, claimAiUsage } from "./ai-usage.server";
+import { AI_USAGE_LOOKUP_TIMEOUT_MS, claimAiUsage, usageLimitEnforced } from "./ai-usage.server";
 import type { NativeExpenseContext } from "./ai-provider-expense.server";
 
 type GenerationUsage = {
@@ -54,20 +54,27 @@ async function settle(id: string, userId: string, outcome: "completed" | "releas
  */
 export async function withGenerationUsage<T>(
   args: GenerationUsage,
-  work: (attempt: NonNullable<NativeExpenseContext["attempt"]>, receiptId: string) => Promise<T>,
+  work: (
+    attempt: NonNullable<NativeExpenseContext["attempt"]>,
+    receiptId: string,
+    enforcedUsed: number | undefined,
+  ) => Promise<T>,
   retain?: (result: T) => Promise<void>,
 ): Promise<T> {
   const id = randomUUID();
   const attempt = args.attempt ?? { requestId: randomUUID(), jobId: id };
-  await claimAiUsage({
+  const enforce = usageLimitEnforced(args.enforceLimit);
+  const claim = await claimAiUsage({
     userId: args.userId,
     bucket: args.bucket,
-    enforceLimit: args.enforceLimit,
+    enforceLimit: enforce,
     generationReceipt: { id, operation: args.operation, nativeAttemptId: attempt.requestId },
   });
   let result: T;
   try {
-    result = await work(attempt, id);
+    // Thread the actual post-claim count through server code. A later plan
+    // check must neither claim twice nor widen an enforced allowance.
+    result = await work(attempt, id, enforce ? claim.used : undefined);
   } catch (error) {
     await settle(id, args.userId, "released");
     throw error;

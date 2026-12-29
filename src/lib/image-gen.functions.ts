@@ -16,7 +16,12 @@ import { createServerFn, createServerOnlyFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import { z } from "zod";
 import type { Project } from "./types";
-import { assertImageGenerationAllowed } from "./ai-usage.server";
+import {
+  assertImageGenerationAllowed,
+  ImageGenerationGateError,
+  UsageLimitError,
+  UsageUnavailableError,
+} from "./ai-usage.server";
 import { withGenerationUsage } from "./generation-usage.server";
 import { imageRecoveryTarget, retainImageGeneration } from "./generation-result.server";
 import { ImageGenError } from "./image-gen.server";
@@ -54,6 +59,9 @@ async function generateArticleImageCoreImpl(
   // `signal`/`beforeDispatch` are TRUSTED server-runner options, exactly like
   // the content core's: they are never accepted from the browser handler below.
   execution: {
+    // Weekly work must honor the account ceiling even in record-only beta.
+    // Interactive callers do not supply these server-only options.
+    enforceLimit?: true;
     attempt?: NativeExpenseContext["attempt"];
     imageId?: string;
     expectedKnowledgeHash?: string;
@@ -70,9 +78,10 @@ async function generateArticleImageCoreImpl(
       userId,
       bucket: "imageGeneration",
       operation: "generateArticleImageCore",
+      enforceLimit: execution.enforceLimit,
       attempt: execution.attempt,
     },
-    async (attempt, receiptId) => {
+    async (attempt, receiptId, enforcedUsed) => {
       target = imageRecoveryTarget({
         projectId: args.projectId,
         assetId: args.assetId,
@@ -87,11 +96,19 @@ async function generateArticleImageCoreImpl(
         undefined,
         5500,
       );
-      if (execution.expectedKnowledgeHash && await (await import("./weekly-executor")).weeklyInputHash(knowledge) !== execution.expectedKnowledgeHash) throw new Error("weekly_context_changed");
+      if (
+        execution.expectedKnowledgeHash &&
+        (await (await import("./weekly-executor")).weeklyInputHash(knowledge)) !==
+          execution.expectedKnowledgeHash
+      )
+        throw new Error("weekly_context_changed");
       const basePrompt = buildImagePrompt({
         concept: args.concept,
         ...(args.articleTitle ? { articleTitle: args.articleTitle } : {}),
-        project: knowledge.toneOfVoice !== undefined ? { ...args.project, toneOfVoice: knowledge.toneOfVoice.slice(0, 400) } : args.project,
+        project:
+          knowledge.toneOfVoice !== undefined
+            ? { ...args.project, toneOfVoice: knowledge.toneOfVoice.slice(0, 400) }
+            : args.project,
       });
       const prompt = [basePrompt, knowledge.context].filter(Boolean).join("\n\n");
       let bytes: Uint8Array;
@@ -105,8 +122,15 @@ async function generateArticleImageCoreImpl(
             ...(execution.beforeDispatch ? { beforeDispatch: execution.beforeDispatch } : {}),
           },
           prompt,
+          enforcedUsed,
         );
       } catch (e) {
+        if (
+          e instanceof ImageGenerationGateError ||
+          e instanceof UsageLimitError ||
+          e instanceof UsageUnavailableError
+        )
+          throw e;
         if (
           e instanceof ImageGenError ||
           e instanceof AiExpenseUnavailableError ||

@@ -785,3 +785,99 @@ describe("BL: termination evidence through the real SDK adapter and the budget p
     expect(await generateBudgetedText(context, "source", 3000)).toBe('{"ok":true}');
   });
 });
+describe("image permission at the provider boundary", () => {
+  it.each(["starter", "growth", "freePreview"])(
+    "cannot spend a text or manual budget on %s images",
+    async (planId) => {
+      mocks.entitledPlan.mockResolvedValue({ ok: true, planId });
+      await expect(
+        generateBudgetedImage({ ...context, operation: "generateContentCore" }, "synthetic prompt"),
+      ).rejects.toMatchObject({ code: "feature_gate" });
+      expect(mocks.rpc).not.toHaveBeenCalled();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+  it.each([{}, [], { role: "editor" }, { role: true }])(
+    "never treats malformed role evidence as ownership · %j",
+    async (data) => {
+      mocks.entitledPlan.mockResolvedValue({ ok: true, planId: "growth" });
+      mocks.rolesRead.mockResolvedValue({ data, error: null });
+      await expect(generateBudgetedImage(context, "synthetic prompt")).rejects.toMatchObject({
+        code: "usage_unavailable",
+      });
+      expect(mocks.rpc).not.toHaveBeenCalled();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+  it.each([0, -1, 0.5, Number.NaN, Number.MAX_SAFE_INTEGER + 1])(
+    "rejects invalid enforced post-claim count %s",
+    async (used) => {
+      await expect(generateBudgetedImage(context, "synthetic prompt", used)).rejects.toMatchObject({
+        code: "usage_unavailable",
+      });
+      expect(mocks.rpc).not.toHaveBeenCalled();
+      expect(mocks.fetch).not.toHaveBeenCalled();
+    },
+  );
+  it("requires a known raised ceiling for work above the ordinary cap", async () => {
+    mocks.rolesRead.mockResolvedValue({ data: null, error: { message: "unavailable" } });
+    await expect(generateBudgetedImage(context, "synthetic prompt", 121)).rejects.toMatchObject({
+      code: "usage_unavailable",
+    });
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+  it("leaves an uncertain monetary hold if the effective auto budget falls while reserving", async () => {
+    mocks.entitledPlan
+      .mockResolvedValueOnce({ ok: true, planId: "agency" })
+      .mockResolvedValue({ ok: true, planId: "pro" });
+    const beforeDispatch = vi.fn();
+    await expect(
+      generateBudgetedImage({ ...context, beforeDispatch }, "synthetic prompt", 1),
+    ).rejects.toMatchObject({ code: "usage_unavailable" });
+    expect(mocks.rpc.mock.calls.map(([n]) => n)).toEqual([
+      "reserve_ai_expense",
+      "reconcile_ai_expense",
+    ]);
+    expect(mocks.rpc.mock.calls[1][1]).toMatchObject({ p_actual: null, p_outcome: "uncertain" });
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(beforeDispatch).not.toHaveBeenCalled();
+  });
+  it("prevents a late second lookup from starting a supplier after timeout", async () => {
+    vi.useFakeTimers();
+    let finish!: (value: { ok: true; planId: "pro" }) => void;
+    mocks.entitledPlan.mockResolvedValueOnce({ ok: true, planId: "pro" }).mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          finish = resolve;
+        }),
+    );
+    const beforeDispatch = vi.fn();
+    const refused = expect(
+      generateBudgetedImage({ ...context, beforeDispatch }, "synthetic prompt", 1),
+    ).rejects.toMatchObject({ reason: "entitlement_timeout" });
+    await vi.advanceTimersByTimeAsync(AI_ENTITLEMENT_LOOKUP_TIMEOUT_MS + 1);
+    await refused;
+    finish({ ok: true, planId: "pro" });
+    await vi.advanceTimersByTimeAsync(5);
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(beforeDispatch).not.toHaveBeenCalled();
+    expect(mocks.rpc.mock.calls.map(([n]) => n)).toEqual([
+      "reserve_ai_expense",
+      "reconcile_ai_expense",
+    ]);
+    expect(mocks.rpc.mock.calls[1][1]).toMatchObject({ p_actual: null, p_outcome: "uncertain" });
+  });
+  it("honors cancellation during the first lookup before reserving", async () => {
+    const controller = new AbortController();
+    mocks.entitledPlan.mockImplementation(async () => {
+      controller.abort();
+      return { ok: true, planId: "pro" };
+    });
+    await expect(
+      generateBudgetedImage({ ...context, signal: controller.signal }, "synthetic prompt", 1),
+    ).rejects.toThrow();
+    expect(mocks.rpc).not.toHaveBeenCalled();
+    expect(mocks.fetch).not.toHaveBeenCalled();
+  });
+});
