@@ -1,3 +1,4 @@
+import { marketBinding } from "./panel-market";
 import { z } from "zod";
 import { PG_UUID_RE, canonicalUuid, canonicalRun } from "./pg-uuid";
 import {
@@ -355,6 +356,8 @@ export interface StoredCaptureAnswer {
   status: AnswerEvidence["status"];
   promptId: string;
   promptRevision: number;
+  /** Observed only on the stored prompt. Never inferred from collection location. */
+  promptMarket?: string;
   captureContext: unknown;
   supersedesId?: string | null;
 }
@@ -681,8 +684,14 @@ export function resolveStoredCaptures(
     // or off-schedule capture without rewriting raw history. Brand captures are unscheduled → no gate.
     const scheduleDeviations = discoveryScheduleDeviations(panel, context);
     const scheduleOk = scheduleDeviations.length === 0;
+    const market = marketBinding(answer.promptMarket, panel.client.market);
     const eligible =
-      approvedBeforeCapture && consumerSurface && gridValid && baselineOk && scheduleOk;
+      approvedBeforeCapture &&
+      consumerSurface &&
+      gridValid &&
+      baselineOk &&
+      scheduleOk &&
+      market === "match";
     out.push({
       answerId: answer.id,
       panelId: panel.panelId,
@@ -696,6 +705,7 @@ export function resolveStoredCaptures(
         ...(gridValid ? [] : ["panel_grid_invalid"]),
         ...(baselineOk ? [] : ["discovery_baseline_ambiguous"]),
         ...scheduleDeviations,
+        ...(market === "match" ? [] : ["prompt_market_" + market]),
       ],
       panelResolved: true,
       brandRunResolved:
@@ -774,7 +784,31 @@ export function resolveStoredCaptures(
       liveDuplicateExtras: liveDuplicate ? (slotCount.get(key) ?? 1) - 1 : 0,
     });
   }
-  return deduped;
+  // A national panel can match each local question separately while the
+  // questions themselves refer to different cities. Compare only provisional
+  // completions from the same immutable version and run, after reconciliation.
+  // The project snapshot is capped at 100 answers. Never expose the labels.
+  const markets = new Map(answers.map((a) => [canonicalUuid(a.id), a.promptMarket]));
+  const complete = deduped.filter((c) => c.outcome === "complete");
+  return deduped.map((c) => {
+    if (c.outcome !== "complete") return c;
+    const own = markets.get(canonicalUuid(c.answerId));
+    const mixed = complete.some(
+      (other) =>
+        other !== c &&
+        other.panelId === c.panelId &&
+        other.panelVersion === c.panelVersion &&
+        other.brandRunId === c.brandRunId &&
+        marketBinding(own, markets.get(canonicalUuid(other.answerId))) !== "match",
+    );
+    return mixed
+      ? {
+          ...c,
+          outcome: "protocol_deviant" as const,
+          deviations: [...c.deviations, "prompt_market_unverified"],
+        }
+      : c;
+  });
 }
 
 /** A resolved erased slot: the content-free fact that a slot was observed and then erased, re-derived

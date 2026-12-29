@@ -53,6 +53,7 @@ import {
   PanelQuestionFields,
 } from "./CitationPanelProtocolPanel";
 import { resolvePanelQuestions, type PromptChoice } from "@/lib/citation-panel-ui";
+import { panelMarketCopy } from "@/i18n/panel-market";
 import { panelQuestionCopy } from "@/i18n/panel-questions";
 
 const OWNER = "00000000-0000-4000-8000-000000000001";
@@ -117,19 +118,52 @@ describe("panel question editor", () => {
     revision: 3,
     text: "Synthetic question " + (i + 1),
     language: "en",
+    market: "NO",
   }));
   const keys = prompts.map((p) => p.id + ":3");
   const renderChoices = (questionKeys: string[], library: PromptChoice[] = prompts) =>
     renderToStaticMarkup(
       createElement(PanelQuestionFields, {
         bindings: resolvePanelQuestions(
-          { kind: "discovery", questionKeys, questionLanguage: "en" },
+          {
+            kind: "discovery",
+            questionKeys,
+            questionLanguage: "en",
+            client: { name: "Shop", market: "NO" },
+          },
           library,
         ),
         busy: false,
         onChange: vi.fn(),
       }),
     );
+  it("shows the saved market unaltered and describes a conflict on just that row", () => {
+    const html = renderChoices(
+      keys,
+      prompts.map((p, i) => (i === 4 ? { ...p, market: "US — Portland" } : p)),
+    );
+    const fifth = html.split('data-panel-prompt="5"')[1].split("</li>")[0];
+    expect(html.match(/data-panel-binding-issue="market"/g)).toHaveLength(1);
+    expect(fifth).toContain('aria-invalid="true"');
+    expect(fifth).toContain("aria-describedby=");
+    expect(fifth).toContain("Synthetic question 5 · r3 · en · US — Portland");
+    expect(fifth).toContain(panelMarketCopy.en.conflict);
+    expect(html).not.toContain(panelMarketCopy.en.unverified);
+    expect(fns.saveCitationPanelDraftFn).not.toHaveBeenCalled();
+  });
+  it("associates one nonblocking warning with the marked questions", () => {
+    const html = renderChoices(
+      keys,
+      prompts.map((p, i) => (i < 2 ? { ...p, market: "Area " + i } : p)),
+    );
+    expect(html.match(/data-panel-market="unverified"/g)).toHaveLength(2);
+    expect(html.split(panelMarketCopy.en.unverified)).toHaveLength(2);
+    expect(html).not.toContain("aria-invalid");
+    const id = html.match(/role="status" id="([^"]+)"/)?.[1];
+    expect(id).toBeTruthy();
+    expect(html.split('aria-describedby="' + id + '"')).toHaveLength(3);
+    expect(renderChoices(["", keys[3]])).not.toContain(panelMarketCopy.en.unverified);
+  });
   it("points out the specific question in a different language", () => {
     const html = renderChoices(
       keys,

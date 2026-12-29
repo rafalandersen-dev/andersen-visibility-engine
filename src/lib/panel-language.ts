@@ -1,3 +1,4 @@
+import { marketBinding } from "./panel-market";
 import type { PanelProtocol } from "./citation-panel";
 import { canonicalUuid } from "./pg-uuid";
 
@@ -23,19 +24,20 @@ export function sameQuestionLanguage(saved: string, panel: string): boolean {
   return !!key && key === languageKey(panel);
 }
 
-type Prompt = { id: string; revision: number; text: string; language: string };
+type Prompt = { id: string; revision: number; text: string; language: string; market: string };
 // The read is bounded to 200 immutable revisions. Ambiguity is a failed
 // binding even if one of the returned rows happens to have the expected text.
 export function panelBindingIssue(
-  panel: Pick<PanelProtocol, "questions" | "questionLanguage">,
+  panel: Pick<PanelProtocol, "questions" | "questionLanguage" | "client">,
   prompts: readonly Prompt[],
-): "unavailable" | "language" | null {
+): "unavailable" | "language" | "market" | null {
   for (const q of panel.questions) {
     const matches = prompts.filter(
       (p) => canonicalUuid(p.id) === canonicalUuid(q.promptId) && p.revision === q.promptRevision,
     );
     if (matches.length !== 1 || matches[0].text !== q.text) return "unavailable";
     if (!sameQuestionLanguage(matches[0].language, panel.questionLanguage)) return "language";
+    if (marketBinding(matches[0].market, panel.client.market) === "conflict") return "market";
   }
   return null;
 }

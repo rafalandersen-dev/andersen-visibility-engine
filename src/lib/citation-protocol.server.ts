@@ -1,3 +1,4 @@
+import { marketBinding } from "./panel-market";
 import { panelBindingIssue } from "./panel-language";
 import { z } from "zod";
 import { evidenceProjectId } from "./answer-evidence";
@@ -76,6 +77,7 @@ async function assertQuestionBindings(
       revision,
       text: data.prompt,
       language: data.language,
+      market: data.market,
     })),
   );
   if (issue) throw Error("citation_panel_prompt_" + issue);
@@ -205,18 +207,29 @@ export async function importManualCapture(
   rpc?: KnowledgeRpc,
 ) {
   const s = scope.parse(raw);
-  const { input } = parseManualCaptureInput(value);
+  const { input, captureContext } = parseManualCaptureInput(value);
   const state = await readAnswerEvidence(s, rpc);
   // Bind the prompt by SEMANTIC uuid identity: the stored prompt id is canonical lowercase while the
   // capture's `input.promptId` keeps the client's spelling (possibly UPPERCASE), so a raw-string find
   // would miss it and reject a valid capture. Revision is an integer compare.
-  const prompt = state.prompts.find(
+  const matches = state.prompts.filter(
     (p) =>
       canonicalUuid(p.id) === canonicalUuid(input.promptId) && p.revision === input.promptRevision,
   );
-  if (!prompt) throw Error("evidence_prompt_missing");
+  if (matches.length !== 1) throw Error("evidence_prompt_missing");
+  const [prompt] = matches;
   const document = manualCaptureDocument(input, prompt);
   if (!document) throw Error("answer_evidence_too_large");
+
+  // A legacy lock might contain a cross-market revision. The capture supplies no
+  // market. Compare only the immutable prompt and the exact stored panel version.
+  const { panels } = await readCitationProtocol(s, rpc);
+  const panelKey = panelVersionKey(captureContext.panelId, captureContext.panelVersion);
+  const bound = panels.filter((row) => panelVersionKey(row.panelId, row.version) === panelKey);
+  if (bound.length !== 1 || bound[0].status !== "locked" || !bound[0].approval)
+    throw Error("citation_panel_unavailable");
+  if (marketBinding(prompt.data.market, bound[0].client.market) === "conflict")
+    throw Error("citation_panel_prompt_market");
   return z
     .string()
     .uuid()
@@ -297,6 +310,12 @@ export async function readResolvedCaptures(raw: z.infer<typeof scope>, rpc?: Kno
       status: a.input.status,
       promptId: a.input.promptId,
       promptRevision: a.input.promptRevision,
+      // Read the embedded snapshot, never today's mutable project settings.
+      promptMarket:
+        canonicalUuid(a.prompt.id) === canonicalUuid(a.input.promptId) &&
+        a.prompt.revision === a.input.promptRevision
+          ? a.prompt.data.market
+          : undefined,
       captureContext: a.input.captureContext,
       // Carry the correction link so the resolver keeps only active chain leaves (raw history stays).
       supersedesId: a.input.supersedesId,

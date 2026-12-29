@@ -714,6 +714,7 @@ describe("CI-2 manual capture resolution and binding", () => {
         status: a.input.status,
         promptId: a.input.promptId,
         promptRevision: a.input.promptRevision,
+        promptMarket: a.prompt.data.market,
         captureContext: a.input.captureContext,
         supersedesId: a.input.supersedesId,
       })),

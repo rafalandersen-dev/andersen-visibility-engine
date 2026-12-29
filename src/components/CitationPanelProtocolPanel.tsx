@@ -14,6 +14,7 @@ import {
   saveCitationPanelDraftFn,
 } from "@/lib/citation-protocol.functions";
 import type { PanelProtocol } from "@/lib/citation-panel";
+import { panelMarketCopy } from "@/i18n/panel-market";
 import { usePanelQuestionCopy } from "@/i18n/panel-questions";
 import {
   MAX_QUESTIONS,
@@ -185,8 +186,10 @@ export function PanelQuestionFields({
 }) {
   const t = useT();
   const copy = usePanelQuestionCopy();
+  const marketCopy = panelMarketCopy[useAppLanguage()];
   const prefix = useId();
-  const { rows, options } = bindings;
+  const { rows, options, unverified } = bindings;
+  const warningId = prefix + "-market-warning";
   const keys = rows.map((row) => row.key);
   return (
     <>
@@ -197,7 +200,8 @@ export function PanelQuestionFields({
         <p className="text-xs text-amber-600">{t("citationAuthoring.panels.noPrompts")}</p>
       )}
       <ol className="space-y-2">
-        {rows.map(({ key, issue }, i) => {
+        {rows.map(({ key, issue, prompt }, i) => {
+          const checkMarket = unverified.includes(i);
           const messageId = `${prefix}-issue-${i}`;
           return (
             <li key={i} className="flex flex-wrap items-center gap-2">
@@ -206,7 +210,7 @@ export function PanelQuestionFields({
                 data-panel-prompt={i + 1}
                 aria-label={`${t("citationAuthoring.panels.questions")} ${i + 1}`}
                 aria-invalid={issue ? true : undefined}
-                aria-describedby={issue ? messageId : undefined}
+                aria-describedby={issue ? messageId : checkMarket ? warningId : undefined}
                 value={key}
                 disabled={busy || !options.length}
                 onChange={(e) => {
@@ -230,7 +234,8 @@ export function PanelQuestionFields({
                 )}
                 {options.map(({ key: optionKey, prompt }) => (
                   <option key={optionKey} value={optionKey}>
-                    {prompt.text.slice(0, 90)} · r{prompt.revision} · {prompt.language}
+                    {prompt.text.slice(0, 90)} · r{prompt.revision} · {prompt.language} ·{" "}
+                    {prompt.market ?? "—"}
                   </option>
                 ))}
               </select>
@@ -243,6 +248,14 @@ export function PanelQuestionFields({
               >
                 {t("citationAuthoring.common.remove")}
               </Button>
+              {(checkMarket || issue === "market") && (
+                <span
+                  data-panel-market={checkMarket ? "unverified" : "conflict"}
+                  className="basis-full text-xs font-medium [overflow-wrap:anywhere]"
+                >
+                  {marketCopy.label} · <bdi>{prompt?.market || "—"}</bdi>
+                </span>
+              )}
               {issue && (
                 <p
                   id={messageId}
@@ -250,13 +263,18 @@ export function PanelQuestionFields({
                   role="alert"
                   className="basis-full text-xs text-destructive"
                 >
-                  {copy[issue]}
+                  {issue === "market" ? marketCopy.conflict : copy[issue]}
                 </p>
               )}
             </li>
           );
         })}
       </ol>
+      {unverified.length > 0 && (
+        <p role="status" id={warningId} className="text-sm text-amber-800 dark:text-amber-300">
+          {marketCopy.unverified}
+        </p>
+      )}
       <Button
         type="button"
         size="sm"
@@ -324,20 +342,62 @@ export function CitationPanelProtocolPanel({
   // newer result from either read rules out a second lock even during refresh.
   const discoveryLocked = hasDiscoveryLock(panels) || hasDiscoveryLock(coverage.data?.panels ?? []);
   const blocked = (panel: PanelProtocol) => panel.kind === "discovery" && discoveryLocked;
-  const prompts: PromptChoice[] = useMemo(
+  const prompts = useMemo(
     () =>
       (evidence.data?.prompts ?? []).map((p) => ({
         id: p.id,
         revision: p.revision,
         text: p.data.prompt,
         language: p.data.language,
-      })),
+        market: p.data.market,
+      })) satisfies PromptChoice[],
     [evidence.data],
   );
   const bindingCopy = usePanelQuestionCopy();
+  const marketCopy = panelMarketCopy[locale];
   const waitingForPrompts = !evidence.data || evidence.isFetching || evidence.isError;
   const storedIssue = (p: PanelProtocol) =>
     waitingForPrompts ? null : panelBindingIssue(p, prompts);
+  // Keep library checks separate from the immutable text of the reviewed draft.
+  function reviewMarkets(panel: PanelProtocol) {
+    if (waitingForPrompts) return null;
+    const issue = storedIssue(panel);
+    if (issue && issue !== "market") return null;
+    const { rows, unverified } = resolvePanelQuestions(
+      {
+        kind: panel.kind,
+        client: panel.client,
+        questionLanguage: panel.questionLanguage,
+        questionKeys: panel.questions.map((q) => q.promptId + ":" + q.promptRevision),
+      },
+      prompts,
+    );
+    const flagged = rows.flatMap((row, i) =>
+      row.issue === "market" || unverified.includes(i)
+        ? [
+            <li key={i}>
+              {panel.questions[i].id} · {marketCopy.label} · <bdi>{row.prompt?.market || "—"}</bdi>
+            </li>,
+          ]
+        : [],
+    );
+    if (!flagged.length) return null;
+    return (
+      <div className="space-y-1 text-sm [overflow-wrap:anywhere]" data-panel-market-review>
+        {issue === "market" && (
+          <p role="alert" className="text-destructive">
+            {marketCopy.conflict}
+          </p>
+        )}
+        {unverified.length > 0 && (
+          <p role="status" className="text-amber-800 dark:text-amber-300">
+            {marketCopy.unverified}
+          </p>
+        )}
+        <ul>{flagged}</ul>
+      </div>
+    );
+  }
   // Draft form and lock candidate are bound to the owner+project identity they were started in: after the
   // AppShell project picker swaps the active project in place, a previous project's draft is neither shown nor
   // saved/locked under the new one.
@@ -604,11 +664,12 @@ export function CitationPanelProtocolPanel({
                     {inspectKey === panelKey(p) ? (
                       <div className="mt-2 rounded border border-border p-3">
                         <PanelDetailView panel={p} />
+                        {reviewMarkets(p)}
                       </div>
                     ) : null}
                     {problem && (
                       <p role="alert" className="mt-2 text-sm text-destructive">
-                        {bindingCopy[problem]}
+                        {problem === "market" ? marketCopy.conflict : bindingCopy[problem]}
                       </p>
                     )}
                     {why.length ? (
@@ -653,6 +714,7 @@ export function CitationPanelProtocolPanel({
                 })}
               </p>
               <PanelDetailView panel={lockCandidate} />
+              {reviewMarkets(lockCandidate)}
               <div className="flex flex-wrap gap-2">
                 <Button
                   size="sm"

@@ -66,7 +66,7 @@ const promptData = {
   competitorUrls: [] as string[],
   active: true,
 };
-const client = { name: "Acme", market: "US" };
+const client = { name: "Acme", market: "SE" };
 const lockedScope = { panelId: PANEL, panelVersion: 2, client }; // draft v1 → locked v2 (lock appends)
 const finding = (
   findingId: string,
@@ -136,7 +136,7 @@ const rowCount = async (table: string) =>
   Number((await db.query<{ n: number }>(`SELECT count(*)::int n FROM ${table}`)).rows[0].n);
 const insertLegacyFinding = async (id: string, projectId = "p") =>
   db.query(
-    "INSERT INTO ai_citation_findings(user_id,project_id,id,finding_id,version,family,decision,record,record_sha256,panel_id,panel_version,client_name,client_market,actor_id,reviewer_id) VALUES($1,$2,$3,$3,1,'citation_source','needs_second_review',$4::jsonb,$5,$6,1,'Acme','US',$1,$1)",
+    "INSERT INTO ai_citation_findings(user_id,project_id,id,finding_id,version,family,decision,record,record_sha256,panel_id,panel_version,client_name,client_market,actor_id,reviewer_id) VALUES($1,$2,$3,$3,1,'citation_source','needs_second_review',$4::jsonb,$5,$6,1,'Acme','SE',$1,$1)",
     [
       user,
       projectId,
@@ -321,6 +321,16 @@ describe("after the candidate: enforced writes, provenance, conflicts", () => {
     const draftOnly = { ...draft, panelId: DRAFT_ONLY };
     await saveCitationPanelDraft(scope, DRAFT_ONLY, 0, draftOnly, rpc);
   });
+  it("refuses a Swedish question on a US revision without replacing the Swedish draft", async () => {
+    const protocol = await readCitationProtocol(scope, rpc);
+    const prior = protocol.panels.find((p) => p.panelId === DRAFT_ONLY && p.version === 1)!;
+    expect(prior.client).toEqual({ name: "Acme", market: "SE" });
+    const conflicting = { ...prior, version: 2, client: { ...prior.client, market: "US" } };
+    await expect(saveCitationPanelDraft(scope, DRAFT_ONLY, 1, conflicting, rpc)).rejects.toThrow(
+      "citation_panel_prompt_market",
+    );
+    expect((await readCitationProtocol(scope, rpc)).panels).toEqual(protocol.panels);
+  });
   it("accepts a finding whose scope is the stored LOCKED version with the same client and stamps provenance", async () => {
     const saved = await saveF(finding("62000000-0000-4000-8000-000000000001"));
     expect(saved.version).toBe(1);
@@ -344,9 +354,9 @@ describe("after the candidate: enforced writes, provenance, conflicts", () => {
     ["a never-locked version number", { panelId: PANEL, panelVersion: 3, client }],
     [
       "a renamed client",
-      { panelId: PANEL, panelVersion: 2, client: { name: "Rival", market: "US" } },
+      { panelId: PANEL, panelVersion: 2, client: { name: "Rival", market: "SE" } },
     ],
-    ["another market", { panelId: PANEL, panelVersion: 2, client: { name: "Acme", market: "SE" } }],
+    ["another market", { panelId: PANEL, panelVersion: 2, client: { name: "Acme", market: "US" } }],
   ])("refuses a finding whose scope is %s and writes nothing", async (_label, sc) => {
     await expect(saveF(finding("62000000-0000-4000-8000-000000000002"), null, sc)).rejects.toThrow(
       "citation_panel_scope_unauthenticated",
@@ -567,7 +577,7 @@ describe("after the candidate: enforced writes, provenance, conflicts", () => {
     // A direct improvement insert under a draft-only scope is refused the same way (trigger, not the RPC).
     await expect(
       db.query(
-        "INSERT INTO ai_citation_improvements(user_id,project_id,id,improvement_id,version,record,record_sha256,panel_id,panel_version,client_name,client_market,actor_id) VALUES($1,'p',$2,$2,1,'{}'::jsonb,$3,$4,1,'Acme','US',$1)",
+        "INSERT INTO ai_citation_improvements(user_id,project_id,id,improvement_id,version,record,record_sha256,panel_id,panel_version,client_name,client_market,actor_id) VALUES($1,'p',$2,$2,1,'{}'::jsonb,$3,$4,1,'Acme','SE',$1)",
         [user, "70000000-0000-4000-8000-000000000009", "9".repeat(64), DRAFT_ONLY],
       ),
     ).rejects.toThrow("citation_panel_scope_unauthenticated");

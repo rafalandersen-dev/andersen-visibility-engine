@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { manualCaptureCopy } from "./manual-capture";
+import { captureMarketDeviation, manualCaptureMarketCopy } from "./manual-capture-market";
 import { UI_LANGUAGE_CODES } from "./catalogs";
 import { translate } from "./translate";
 import {
@@ -61,6 +62,7 @@ describe("manualCapture copy", () => {
       "erased",
       "occupancyUnknown",
       "promptMissing",
+      "marketConflict",
       "readsUnavailable",
     ];
     const issues = keys
@@ -69,9 +71,15 @@ describe("manualCapture copy", () => {
     for (const locale of UI_LANGUAGE_CODES) {
       const copy = copyOf(locale);
       for (const s of states)
-        expect(copy[`manualCapture.slot.${s}`], `${locale}:${s}`).toBeTruthy();
+        expect(
+          s === "marketConflict"
+            ? manualCaptureMarketCopy[locale].slot
+            : copy[`manualCapture.slot.${s}`],
+          `${locale}:${s}`,
+        ).toBeTruthy();
       for (const code of MANUAL_CAPTURE_DEVIATION_CODES) {
-        const label = copy[`manualCapture.deviation.${code}`];
+        const label =
+          captureMarketDeviation(locale, code) ?? copy[`manualCapture.deviation.${code}`];
         expect(label, `${locale}:${code}`).toBeTruthy();
         expect(label).not.toContain(code); // a label, not the internal code
       }
@@ -85,6 +93,18 @@ describe("manualCapture copy", () => {
     expect(copyOf("en")["manualCapture.questionOption"]).toBe("Question {n}: {text}");
     expect(copyOf("en")["manualCapture.savedRecord"]).toMatch(/^Record ID: \{id\}$/);
   });
+  it.each(UI_LANGUAGE_CODES)(
+    "localizes both market deviations outside the frozen %s catalog",
+    (locale) => {
+      for (const code of ["prompt_market_conflict", "prompt_market_unverified"]) {
+        expect(MANUAL_CAPTURE_DEVIATION_CODES.has(code)).toBe(true);
+        const label = captureMarketDeviation(locale, code);
+        expect(label).toBeTruthy();
+        if (locale !== "en") expect(label).not.toBe(captureMarketDeviation("en", code));
+      }
+      expect(captureMarketDeviation(locale, "other")).toBeNull();
+    },
+  );
   it("never states that an unknown or unrecorded setting actually differed", () => {
     // Codes the resolver also emits when the observed value is unknown against a planned value.
     const gapCodes = [
@@ -106,7 +126,10 @@ describe("manualCapture copy", () => {
     for (const code of gapCodes)
       expect(en[`manualCapture.deviation.${code}`], code).toMatch(/recorded details.*not recorded/);
     for (const code of MANUAL_CAPTURE_DEVIATION_CODES)
-      expect(en[`manualCapture.deviation.${code}`], code).not.toMatch(/\bdiffered\b/);
+      expect(
+        captureMarketDeviation("en", code) ?? en[`manualCapture.deviation.${code}`],
+        code,
+      ).not.toMatch(/\bdiffered\b/);
     expect(en["manualCapture.noDeviations"]).toMatch(/found in the recorded details/);
   });
 });

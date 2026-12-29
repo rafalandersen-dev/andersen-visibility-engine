@@ -328,6 +328,56 @@ describe("authoritative eligibility for a NEW original", () => {
     expect(states(v, "NO-D01")).toEqual(["available", "available", "available", "notDue"]);
   });
 
+  const choiceForMarket = (market: string) =>
+    choicesFor([panel(1)], {
+      prompts: [
+        { ...promptRows[0], data: { ...promptRows[0].data, market } },
+        ...promptRows.slice(1),
+      ],
+    })[0];
+
+  it("holds only the conflicting question, including a stale selection and a bypassed first send", () => {
+    const version = choiceForMarket("Sweden");
+    expect(states(version, "NO-D01")).toEqual(Array(4).fill("marketConflict"));
+    expect(states(version, "NO-D02")[0]).toBe("available");
+    const slot = version.slots[1];
+    const pick = { key: version.key, questionId: slot.questionId, round: slot.round };
+    const blocked = { ok: false, issues: ["marketConflict"] };
+    const valid = choiceForMarket("Norway");
+    const bypass = { ...slot, state: "available" as const };
+    const forged = { ...version, slots: [bypass] };
+    const args = { form: form({ collectionCountry: "Sweden" }), answerCount: 0, nowMs: NOW };
+    expect(buildManualCapture({ ...args, version, slot: valid.slots[1] })).toEqual(blocked);
+    expect(buildManualCapture({ ...args, version: valid, slot: bypass })).toEqual(blocked);
+    expect(buildManualCapture({ ...args, version: forged, slot: bypass })).toEqual(blocked);
+    expect(firstSendIssues({ choices: [forged], pick, answerCount: 0 })).toEqual(blocked.issues);
+    expect(issueStep("marketConflict")).toBe(1);
+  });
+
+  it("retains free-form market labels without changing capture input or inferring a target from location", () => {
+    const take = (market: string) => {
+      const version = choiceForMarket(market);
+      const slot = version.slots[1];
+      expect(slot.prompt?.data.market).toBe(market);
+      expect(slot.state).toBe("available");
+      const out = buildManualCapture({
+        version,
+        slot,
+        form: form({ collectionCountry: "Sweden", collectionCity: "Malmö" }),
+        answerCount: 0,
+        nowMs: NOW,
+      });
+      if (!out.ok) throw Error(out.issues.join(","));
+      return out.frozen;
+    };
+    const agreed = take("Norway");
+    expect(take("Nordic coastal areas")).toEqual(agreed);
+    expect(agreed).not.toHaveProperty("market");
+    expect(agreed.captureContext).toMatchObject({
+      location: { collectionCountry: "Sweden", collectionCity: "Malmö" },
+    });
+  });
+
   it("refuses a new original with the specific reason, before anything is sent", () => {
     const reason = (extra: Partial<Parameters<typeof manualCaptureChoices>[0]>) => {
       const [v] = choicesFor([panel(1)], extra);
@@ -450,6 +500,19 @@ describe("R2: first-send capacity, status recovery, field limits and truthful la
     const rpc = async (name: string, args: Record<string, unknown>) => {
       if (name === "read_ai_answer_evidence")
         return { data: { prompts: promptRows, answers: [] }, error: null };
+      if (name === "read_citation_protocol")
+        return {
+          data: {
+            answers: [],
+            panels: [panel(1)],
+            brandRuns: [],
+            tombstones: [],
+            runConsumed: [],
+            erasureByVersion: [],
+            erasureOverflow: 0,
+          },
+          error: null,
+        };
       if (name !== "save_citation_capture") throw Error("unexpected call");
       writes.push(args.p_document);
       return { data: "5a5a5a5a-0000-4000-8000-000000000009", error: null };

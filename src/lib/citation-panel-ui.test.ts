@@ -32,6 +32,7 @@ const prompts = Array.from({ length: 10 }, (_, i) => ({
   revision: 1,
   text: `Question ${i + 1} about massage in Malmö?`,
   language: "sv-SE",
+  market: "SE",
 }));
 const form = (over: Partial<ReturnType<typeof emptyPanelDraftForm>> = {}) => ({
   ...emptyPanelDraftForm({ clientName: "Acme Massage", market: "SE", language: "sv-SE" }),
@@ -563,4 +564,54 @@ describe("saved question language binding", () => {
       expect(build.draft.interfaceLanguage).toBe("de");
     },
   );
+});
+
+describe("saved question market binding", () => {
+  it.each(["brand", "discovery"] as const)(
+    "blocks a single same-language conflict in a %s draft",
+    (kind) => {
+      const selection = form({ kind, questionLanguage: "en" });
+      const library = prompts.map((p, i) => ({
+        ...p,
+        language: "English",
+        market: i === 9 ? "USA" : "Sweden",
+      }));
+      const comparison = resolvePanelQuestions(selection, library);
+      expect(comparison.valid).toBe(false);
+      expect(comparison.rows[9].issue).toBe("market");
+      expect(comparison.unverified).toEqual([]);
+      expect(buildPanelDraft(selection, PANEL, 0, library)).toEqual({
+        ok: false,
+        issues: ["questions.9: market"],
+      });
+      expect(library[9].market).toBe("USA");
+    },
+  );
+  it("ignores unselected revisions, respects exact binding and preserves the submitted market", () => {
+    const selection = form({ client: { name: "Shop", market: "Sweden — Malmö/Limhamn" } });
+    const newer = { ...prompts[0], revision: 2, market: "US" };
+    const library = [newer, ...prompts];
+    const original = JSON.stringify(library);
+    expect(resolvePanelQuestions(selection, library).unverified).toEqual([]);
+    const result = buildPanelDraft(selection, PANEL, 0, library);
+    if (!result.ok) throw Error(result.issues.join(","));
+    expect(result.draft.client.market).toBe(selection.client.market);
+    expect(result.draft.questions[0].promptRevision).toBe(1);
+    expect(JSON.stringify(library)).toBe(original);
+  });
+  it("flags different cities within one country, a regional market and unknown labels without blocking drafts", () => {
+    const labels = ["SE — Malmö", "Sweden — Stockholm", "EU", "Regional"];
+    const library = prompts.map((p, i) => ({ ...p, market: labels[i] ?? p.market }));
+    const result = resolvePanelQuestions(form(), library);
+    expect(result.unverified).toEqual([0, 1, 2, 3]);
+    expect(result.valid).toBe(true);
+    expect(buildPanelDraft(form(), PANEL, 0, library).ok).toBe(true);
+  });
+  it("keeps duplicate and language errors ahead of country conflicts", () => {
+    const market = { ...prompts[0], market: "US", language: "pl" };
+    const selected = [market.id + ":1", market.id + ":1"];
+    const result = resolvePanelQuestions(form({ kind: "brand", questionKeys: selected }), [market]);
+    expect(result.rows.map((r) => r.issue)).toEqual(["language", "duplicate"]);
+    expect(result.unverified).toEqual([]);
+  });
 });

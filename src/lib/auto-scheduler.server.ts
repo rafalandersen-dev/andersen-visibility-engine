@@ -759,18 +759,46 @@ async function runForProject(
             throw new SchedulerPartialFailure(report, error);
           }
         };
-        let confirmed = false;
+        let ack: { result: boolean; rev: number } | undefined;
         await assertMarkerLease();
         try {
-          confirmed = (await mutateWorkspace<boolean>(userId, markExhausted)).result;
+          ack = await mutateWorkspace<boolean>(userId, markExhausted);
         } catch {
-          // One retry of this mutation only, covering a transient save failure or a lost
-          // acknowledgement (a committed marker then reads as spent and nothing is rewritten).
+          // One retry of this idempotent mutation only, after a fresh lease check.
           await assertMarkerLease();
           try {
-            confirmed = (await mutateWorkspace<boolean>(userId, markExhausted)).result;
+            ack = await mutateWorkspace<boolean>(userId, markExhausted);
           } catch {
             // Second exception: stays unconfirmed, no further attempts.
+          }
+        }
+        // An acknowledgement is not proof of storage: confirm from a fresh row, read-only from here on.
+        let confirmed = false;
+        if (ack?.result === true && Number.isSafeInteger(ack.rev) && ack.rev >= 0) {
+          for (let attempt = 0; attempt < 2; attempt += 1) {
+            await assertMarkerLease();
+            let row: { data: WorkspaceData; rev: number } | null = null;
+            try {
+              row = await readWorkspaceRow(userId);
+            } catch {
+              continue;
+            }
+            // Missing, unsafe or stale revision is not authoritative: one more read at most.
+            if (!row || !Number.isSafeInteger(row.rev) || row.rev < ack.rev) continue;
+            // Fresh authoritative row: decide once, fail closed on anything but a valid stored marker.
+            const projects: unknown = row.data?.projects;
+            const matches = Array.isArray(projects)
+              ? (projects as Project[]).filter((p) => p?.id === projectId)
+              : [];
+            const target = matches.length === 1 ? matches[0] : undefined;
+            const marker: unknown = target?.monthlyDiscoveryExhaustedFor;
+            confirmed =
+              target !== undefined &&
+              sameTarget(target) &&
+              typeof marker === "string" &&
+              /^\d{4}-(0[1-9]|1[0-2])$/.test(marker) &&
+              marker >= plannedKey;
+            break;
           }
         }
         if (confirmed !== true) {

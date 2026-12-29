@@ -265,6 +265,7 @@ describe("citation protocol pure contract", () => {
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context(),
         },
       ],
@@ -287,6 +288,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     };
@@ -305,6 +307,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     };
@@ -324,6 +327,7 @@ describe("citation protocol pure contract", () => {
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context({
             time: {
               capturedAt: "2026-08-15T10:00:00Z",
@@ -347,6 +351,7 @@ describe("citation protocol pure contract", () => {
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context(),
         },
       ],
@@ -372,6 +377,7 @@ describe("citation protocol pure contract", () => {
         status: "complete" as const,
         promptId: uuid(201),
         promptRevision: 1,
+        promptMarket: "SE",
         captureContext: brandContext,
       },
     ];
@@ -399,6 +405,7 @@ describe("citation protocol pure contract", () => {
         status: "complete" as const,
         promptId: uuid(201),
         promptRevision: 1,
+        promptMarket: "SE",
         supersedesId: null,
         captureContext: context({
           panelId: panelLower.toUpperCase(),
@@ -438,6 +445,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     };
@@ -446,6 +454,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: origLower.toUpperCase(),
       captureContext: context(),
     };
@@ -467,6 +476,7 @@ describe("citation protocol pure contract", () => {
         status: "complete" as const,
         promptId: uuid(201),
         promptRevision: 1,
+        promptMarket: "SE",
         supersedesId: null,
         captureContext: context({
           panelId: panelLower.toUpperCase(),
@@ -487,6 +497,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       captureContext: context(over),
       supersedesId,
     });
@@ -525,6 +536,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       captureContext: context(),
       supersedesId: null,
     };
@@ -537,6 +549,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       captureContext: undefined,
       supersedesId: "cap",
     };
@@ -545,6 +558,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       captureContext: { not: "a valid capture context" },
       supersedesId: "cap",
     };
@@ -560,6 +574,7 @@ describe("citation protocol pure contract", () => {
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       captureContext: context(),
       supersedesId: null,
     });
@@ -616,6 +631,7 @@ describe("citation protocol pure contract", () => {
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context({ surface: apiSurface }),
           supersedesId: null,
         },
@@ -655,6 +671,7 @@ describe("citation protocol pure contract", () => {
       id: `SY-D${String(i + 1).padStart(2, "0")}`,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       text: discoveryText,
     }));
     expect(lockedPanelSchema.safeParse(discoveryPanel({ questions: oneBinding })).success).toBe(
@@ -679,6 +696,7 @@ describe("citation protocol pure contract", () => {
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context(),
           supersedesId: null,
         },
@@ -715,6 +733,7 @@ describe("citation protocol pure contract", () => {
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context(),
           supersedesId: null,
         },
@@ -733,6 +752,7 @@ describe("weekly discovery schedule at lock and resolve (spec §§5.1 Frequency,
     status: "complete" as const,
     promptId: uuid(101),
     promptRevision: 1,
+    promptMarket: "SE",
     supersedesId: null,
     captureContext: context({ slot: { round, questionId: "SY-D01" }, ...over }),
   });
@@ -930,6 +950,7 @@ describe("citation protocol erased-slot resolution (content-free tombstones)", (
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context(),
           supersedesId: null,
         },
@@ -994,6 +1015,7 @@ describe("citation canonical report folds live + trusted erasure facts (final co
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: context(),
           supersedesId: null,
         },
@@ -1178,6 +1200,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
     status: "complete" as const,
     promptId: uuid(101),
     promptRevision: 1,
+    promptMarket: "SE",
     supersedesId: null,
     captureContext: {
       panelId: uuid(1),
@@ -1255,6 +1278,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           captureContext: undefined, // legacy Answer-panel row: ordinary evidence, never a capture
           supersedesId: null,
         },
@@ -1273,6 +1297,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(201),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: {
         panelId: uuid(2),
@@ -1310,6 +1335,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(201),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: {
         panelId: uuid(2),
@@ -1344,6 +1370,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     };
@@ -1352,6 +1379,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: uuid(600), // claims to correct the original, but its context is malformed
       captureContext: {
         panelId: uuid(1),
@@ -1380,6 +1408,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     };
@@ -1388,6 +1417,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null, // INDEPENDENT — not a correction of `valid`
       captureContext: {
         panelId: uuid(1),
@@ -1427,6 +1457,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     });
@@ -1457,6 +1488,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: null,
       captureContext: context(),
     };
@@ -1465,6 +1497,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
       status: "complete" as const,
       promptId: uuid(101),
       promptRevision: 1,
+      promptMarket: "SE",
       supersedesId: uuid(600),
       captureContext: context(),
     };
@@ -1487,6 +1520,7 @@ describe("resolveStoredCaptures surfaces a malformed-present captureContext as e
           status: "complete",
           promptId: uuid(101),
           promptRevision: 1,
+          promptMarket: "SE",
           supersedesId: null,
           captureContext: {
             panelId: uuid(1),
@@ -1794,13 +1828,18 @@ describe("citation protocol server, no provider or URL calls", () => {
     const rpc = vi
       .fn()
       .mockResolvedValueOnce({ data: { prompts: [promptRow], answers: [] }, error: null })
+      .mockResolvedValueOnce({
+        data: { panels: [discoveryPanel()], answers: [], brandRuns: [] },
+        error: null,
+      })
       .mockResolvedValueOnce({ data: uuid(500), error: null });
     await importManualCapture(scope, answer(), rpc);
     expect(rpc.mock.calls.map((c) => c[0])).toEqual([
       "read_ai_answer_evidence",
+      "read_citation_protocol",
       "save_citation_capture",
     ]);
-    const document = (rpc.mock.calls[1][1] as { p_document: Record<string, unknown> }).p_document;
+    const document = (rpc.mock.calls[2][1] as { p_document: Record<string, unknown> }).p_document;
     expect(document).toMatchObject({
       prompt: { id: uuid(101), revision: 1 },
       analysis: { verified: false },
@@ -1863,6 +1902,203 @@ describe("citation protocol server, no provider or URL calls", () => {
         error: null,
       }),
     );
+  it.each([
+    ["GB", "United States"],
+    ["USA", "United Kingdom"],
+    ["US", "SE"],
+    ["PL", "DK"],
+  ] as const)(
+    "blocks a %s prompt in a %s study even when every question uses English",
+    async (foreign, market) => {
+      const draft = {
+        ...bindingDraft,
+        client: { ...bindingDraft.client, market },
+        questionLanguage: "en",
+        questions: bindingDraft.questions.map((q) => ({ ...q, language: "en" })),
+      };
+      const prompts = savedQuestions.map((p, i) => ({
+        ...p,
+        data: { ...p.data, language: "English", market: i === 9 ? foreign : market },
+      }));
+      const rpc = vi.fn(async (name: string) => ({
+        data:
+          name === "read_citation_protocol"
+            ? { panels: [draft], brandRuns: [], answers: [] }
+            : { answers: [], prompts },
+        error: null,
+      }));
+      await expect(saveCitationPanelDraft(scope, uuid(1), 0, draft, rpc)).rejects.toThrow(
+        "citation_panel_prompt_market",
+      );
+      await expect(lockCitationPanel(scope, uuid(1), 1, rpc)).rejects.toThrow(
+        "citation_panel_prompt_market",
+      );
+      expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+        "read_ai_answer_evidence",
+        "read_citation_protocol",
+        "read_ai_answer_evidence",
+      ]);
+    },
+  );
+  it.each([
+    "conflict",
+    "missing panel",
+    "wrong version",
+    "draft",
+    "duplicate panel",
+    "duplicate prompt",
+  ] as const)("stops %s before a manual capture can write", async (reason) => {
+    const prompt = structuredClone(promptRow);
+    if (reason === "conflict") prompt.data.market = "US";
+    const panel = discoveryPanel();
+    const panels =
+      reason === "missing panel"
+        ? []
+        : reason === "wrong version"
+          ? [{ ...panel, version: 2 }]
+          : reason === "draft"
+            ? [bindingDraft]
+            : reason === "duplicate panel"
+              ? [panel, panel]
+              : [panel];
+    const rpc = vi.fn(async (name: string) => ({
+      data:
+        name === "read_citation_protocol"
+          ? { panels, brandRuns: [], answers: [] }
+          : { answers: [], prompts: reason === "duplicate prompt" ? [prompt, prompt] : [prompt] },
+      error: null,
+    }));
+    await expect(importManualCapture(scope, answer(), rpc)).rejects.toThrow(
+      reason === "conflict"
+        ? "citation_panel_prompt_market"
+        : reason === "duplicate prompt"
+          ? "evidence_prompt_missing"
+          : "citation_panel_unavailable",
+    );
+    expect(rpc.mock.calls.map(([name]) => name)).toEqual(
+      reason === "duplicate prompt"
+        ? ["read_ai_answer_evidence"]
+        : ["read_ai_answer_evidence", "read_citation_protocol"],
+    );
+  });
+  it.each([
+    ["US", "prompt_market_conflict"],
+    ["Other", "prompt_market_unverified"],
+    ["SE — Stockholm", "prompt_market_unverified"],
+    ["EU", "prompt_market_unverified"],
+    ["not recorded", "prompt_market_unverified"],
+  ] as const)(
+    "keeps the occupied slot but withholds eligibility for %s",
+    async (market, reason) => {
+      const row = structuredClone(answerRow(uuid(500)));
+      row.prompt.data.market = market;
+      const original = structuredClone(row);
+      const rpc = snapshotRpc([row]);
+      const result = await readResolvedCaptures(scope, rpc);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(row).toEqual(original);
+      expect(result.captures[0]).toMatchObject({
+        answerId: row.id,
+        panelResolved: true,
+        outcome: "protocol_deviant",
+        deviations: [reason],
+      });
+      expect(result.captures[0]).not.toHaveProperty("promptMarket");
+      expect(result.reports[0]).toMatchObject({
+        planned: 40,
+        observed: 1,
+        recorded: 1,
+        neverObserved: 39,
+        outcomes: { complete: 0, protocol_deviant: 1 },
+      });
+    },
+  );
+  it.each(["failed", "truncated"] as const)(
+    "preserves a %s result in a cross-market record",
+    (status) => {
+      const [row] = resolveStoredCaptures(
+        [
+          {
+            id: "A",
+            promptId: uuid(101),
+            promptRevision: 1,
+            promptMarket: "US",
+            status,
+            captureContext: context(),
+          },
+        ],
+        [discoveryPanel()],
+        [],
+      );
+      expect(row).toMatchObject({ outcome: status, deviations: ["prompt_market_conflict"] });
+    },
+  );
+  it("never treats an absent prompt market as a matched observation", () => {
+    const [row] = resolveStoredCaptures(
+      [
+        {
+          id: "A",
+          promptId: uuid(101),
+          promptRevision: 1,
+          status: "complete",
+          captureContext: context(),
+        },
+      ],
+      [discoveryPanel()],
+      [],
+    );
+    expect(row).toMatchObject({
+      outcome: "protocol_deviant",
+      deviations: ["prompt_market_unverified"],
+    });
+  });
+  it.each(["wrong id", "wrong revision"] as const)(
+    "requires a bound snapshot even when its country matches (%s)",
+    async (reason) => {
+      const row = structuredClone(answerRow(uuid(500)));
+      if (reason === "wrong id") row.prompt.id = uuid(102);
+      else row.prompt.revision = 2;
+      const { captures } = await readResolvedCaptures(scope, snapshotRpc([row]));
+      expect(captures[0]).toMatchObject({
+        outcome: "protocol_deviant",
+        deviations: ["prompt_market_unverified"],
+      });
+    },
+  );
+  it("checks locality across eligible answers only within the same version and run, in either order", () => {
+    const panel = discoveryPanel({ client: { name: "Swedish shop", market: "Sweden" } });
+    const captures = discoveryQuestions.slice(0, 2).map((q, i) => ({
+      id: uuid(501 + i),
+      promptId: q.promptId,
+      promptRevision: 1,
+      status: "complete" as const,
+      promptMarket: i === 0 ? "SE — Stockholm" : "Sweden — Malmö",
+      captureContext: context({
+        slot: { round: 1, questionId: q.id },
+        instructions: { questionText: q.text, extraInstruction: null, priorMessages: 0 },
+      }),
+    }));
+    for (const order of [captures, [...captures].reverse()]) {
+      expect(
+        resolveStoredCaptures(order, [panel], []).map((c) => [c.outcome, c.deviations]),
+      ).toEqual([
+        ["protocol_deviant", ["prompt_market_unverified"]],
+        ["protocol_deviant", ["prompt_market_unverified"]],
+      ]);
+    }
+    const [earlier, later] = captures;
+    expect(
+      resolveStoredCaptures([earlier, { ...later, status: "failed" }], [panel], []).map(
+        (c) => c.outcome,
+      ),
+    ).toEqual(["complete", "failed"]);
+    expect(
+      resolveStoredCaptures([earlier, { ...later, promptMarket: "Sweden" }], [panel], []).map(
+        (c) => c.outcome,
+      ),
+    ).toEqual(["complete", "complete"]);
+  });
+
   it("reads the whole report from a SINGLE database snapshot (one RPC), never a second evidence read", async () => {
     // A capture and (would-be) consumption come from ONE payload, so consumed budget can never be
     // exposed without its evidence row via a second snapshot. Exactly one RPC is issued.
