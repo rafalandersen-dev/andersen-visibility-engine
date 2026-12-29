@@ -1,3 +1,4 @@
+import { setupBudgetReady } from "./setup-budget";
 import { DEFAULT_MODEL_ID } from "./ai-router";
 import { PLAN_LIMITS, type PlanId } from "./billing";
 import {
@@ -352,4 +353,49 @@ export async function generateBudgetedImage(
     120_000,
   );
   return result.value;
+}
+
+/** A read-only check for the optional setup action. Never reserve or expose
+ * ledger rows in the browser. The atomic provider admission still runs. */
+export async function setupTextAvailable(userId: string): Promise<boolean> {
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const period = new Date().toISOString().slice(0, 7);
+    const [caps, response] = await Promise.all([
+      defaultCaps(userId),
+      boundedPlanLookup(
+        supabaseAdmin
+          .from("ai_expense_budgets")
+          .select(
+            "scope,period,provenance,cap_microusd,spent_microusd,reserved_microusd,paused,requires_permit",
+          )
+          .eq("period", period)
+          .in("scope", ["global", "user:" + userId]),
+      ),
+    ]);
+    if (response.error !== null || period !== new Date().toISOString().slice(0, 7)) return false;
+    return setupBudgetReady({
+      ...caps,
+      userId,
+      period,
+      rows: response.data,
+      reserve: NATIVE_TEXT_RESERVE_MICROUSD,
+    });
+  } catch {
+    return false;
+  }
+}
+
+/** Bind setup generation to the revision acknowledged by this browser. */
+export async function setupRevisionMatches(userId: string, rev: number): Promise<boolean> {
+  try {
+    if (!Number.isSafeInteger(rev) || rev < 0) return false;
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const response = await boundedPlanLookup(
+      supabaseAdmin.from("workspace_meta").select("rev").eq("user_id", userId).maybeSingle(),
+    );
+    return response.error === null && response.data?.rev === rev;
+  } catch {
+    return false;
+  }
 }
