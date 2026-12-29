@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { claimAtOrAfterSlot as verifiedAtOrAfterApproval } from "./schedule-instant";
 /**
  * Citation Intelligence v1, CI-2 record design (product/CITATION_INTELLIGENCE_SPEC.md §4, §7).
  *
@@ -416,14 +417,14 @@ export type Improvement = z.infer<typeof improvementSchema>;
 /**
  * An improvement paired with its AUTHORITATIVE LIVE verification status — the server-derived delivery ladder
  * (citation-record `CITATION_VERIFICATION_STATUSES`), re-derived on every read from live dependencies. The
- * status is NOT a field of the immutable record and is never a caller boolean; only `owner_attested` is a
- * proven owner before/after. Downstream verified counts and experiment comparisons consume THIS shape — never
+ * status is derived separately from the immutable record. Current projections also support independent
+ * inspection. Downstream verified counts and experiment comparisons consume THIS shape — never
  * a bare record — so an approval revoke / baseline delete / finding dismissal or dissent / source forget that
  * downgrades the live status (while the immutable record is unchanged) drops the improvement from those counts.
  */
 export interface LiveVerifiedImprovement {
-  /** Server-derived live status. Anything other than "owner_attested" — including a missing/unknown value —
-   * fails closed (not a verified before/after). Typed as `string` so it accepts the citation-record enum
+  /** Legacy proof requires the server-derived status "owner_attested".
+   * Typed as `string` so it accepts the citation-record enum
    * without a circular import; the server read boundary validates it against that enum. */
   verificationStatus: string;
   /** The immutable owner-authored record — audit history, never accepted as live verification on its own. */
@@ -436,7 +437,6 @@ export interface LiveVerifiedImprovement {
   /** The proof instant (owner verification, or the effective positive independent inspection). */
   verifiedAt?: string | null;
 }
-/** The instant a live-verified improvement's proof was recorded, for chronology gates. */
 /** The proof instant chronology (readiness, comparable pairs) orders by. For a CURRENT v4 projection
  * (`verifiedEligible` is a boolean) the server's `verifiedAt` is authoritative — the immutable record may keep
  * an older owner observation that the live ladder no longer honours (e.g. an approval revoked and re-granted,
@@ -444,41 +444,20 @@ export interface LiveVerifiedImprovement {
  * (null → not verified, never a resurrected historical time). Only a released legacy read (no live
  * projection) falls back to the record's own owner verification. */
 export function liveVerifiedAt(i: LiveVerifiedImprovement): string | null {
-  if (typeof i.verifiedEligible === "boolean") {
-    if (!i.verifiedEligible) return null;
-    const at = i.verifiedAt ?? null;
-    return at !== null && Number.isFinite(Date.parse(at)) ? at : null;
-  }
-  return i.record.verification?.verifiedAt ?? null;
+  if (i.verifiedEligible === false || i.independentStatus === "disputed") return null;
+  // Only legacy owner attestations can use the immutable record's proof.
+  const at =
+    i.verifiedEligible === true
+      ? i.verifiedAt
+      : i.verificationStatus === "owner_attested"
+        ? i.record.verification?.verifiedAt
+        : null;
+  // Both timestamps must be real zoned instants. Preserve SQL microseconds
+  // so a check just before approval cannot appear to be simultaneous.
+  return at && verifiedAtOrAfterApproval(i.record.change.approvedAt, at) ? at : null;
 }
 export function isVerifiedImprovement(i: LiveVerifiedImprovement) {
-  // Candidate v2 projection: the server's single eligibility predicate (product decision, spec §7 — owner
-  // attestation stays eligible; a positive independent inspection qualifies under the same gates; ACTIVE
-  // negative independent evidence excludes the change). Defence in depth: baselines and an orderable instant.
-  if (typeof i.verifiedEligible === "boolean") {
-    if (!i.verifiedEligible || i.independentStatus === "disputed") return false;
-    const at = liveVerifiedAt(i);
-    return (
-      i.record.baselineCaptureIds.length > 0 &&
-      at !== null &&
-      Date.parse(at) >= Date.parse(i.record.change.approvedAt)
-    );
-  }
-  // AUTHORITATIVE gate (finding 4063851250): the LIVE status must be owner_attested — the only status that is
-  // a proven owner before/after (current approval + a positive structured owner inspection + a resolving
-  // scoped baseline, all re-derived server-side). A bare/immutable record NEVER qualifies on its own: after an
-  // approval revoke, a baseline delete, a finding dismissal, an independent dissent, or a source forget the
-  // stored record.verification is unchanged yet the live status downgrades, and that downgrade MUST remove the
-  // improvement from verified counts and comparisons. A missing/unknown status fails closed here.
-  if (i.verificationStatus !== "owner_attested") return false;
-  const record = i.record;
-  // Defence in depth on the immutable record (owner_attested already implies these server-side): a recorded
-  // verification block, the baseline captures it improves on, and a retest on/after the approval.
-  return (
-    record.verification !== null &&
-    record.baselineCaptureIds.length > 0 &&
-    Date.parse(record.verification.verifiedAt) >= Date.parse(record.change.approvedAt)
-  );
+  return liveVerifiedAt(i) !== null && i.record.baselineCaptureIds.length > 0;
 }
 /**
  * Canonical identity of an improvement's destination, so two records that point at the *same*

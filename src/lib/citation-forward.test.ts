@@ -35,7 +35,11 @@ import {
   TASK_ID_PATTERN,
   type Improvement,
 } from "./citation-finding";
-import type { CitationFindingSummary, CitationImprovementSummary } from "./citation-record";
+import {
+  citationImprovementSummarySchema,
+  type CitationFindingSummary,
+  type CitationImprovementSummary,
+} from "./citation-record";
 import type { Opportunity } from "./types";
 import {
   buildImprovementPayload,
@@ -675,6 +679,25 @@ const detailOf = (
   record: r,
 });
 describe("retest evidence belongs to one study", () => {
+  it.each(["2026-09-31T12:00:00Z", "2026-09-27T13:00:00", "2026-09-27"])(
+    "keeps the historical inspection readable but excludes invalid proof time %s",
+    (verifiedAt) => {
+      const inspected = citationImprovementSummarySchema.parse(
+        summary({
+          verificationStatus: "receipt_recorded",
+          independentStatus: "independently_inspected",
+          verifiedEligible: true,
+          verifiedAt,
+        }),
+      );
+      const details = new Map([[inspected.id, detailOf(inspected, record())]]);
+      expect(retestReadiness([inspected], details)).toMatchObject({
+        independentlyInspected: 1,
+        distinctVerified: 0,
+      });
+      expect(details.get(inspected.id)?.verifiedAt).toBe(verifiedAt);
+    },
+  );
   const first = summary({
     verificationStatus: "owner_attested",
     evidenceStatus: "baseline_recorded",

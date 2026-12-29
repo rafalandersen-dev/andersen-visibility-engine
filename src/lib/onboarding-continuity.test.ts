@@ -7,6 +7,7 @@ import {
   billingHandoffReview,
   checkoutMode,
   firstUsefulStep,
+  onboardingWebsiteHost,
   paidPlanInterest,
 } from "./onboarding-continuity";
 
@@ -109,6 +110,76 @@ describe("first useful step uses only what the customer entered", () => {
       ]),
     ).toEqual({ kind: "connectSite", subject: "example.com" });
   });
+  it.each([
+    [" HTTPS://WWW.Example.COM:443/path?source=private#item ", "example.com"],
+    ["hTtP://www.Shop.Example.se:80/about", "shop.example.se"],
+    ["httpstudio.se", "httpstudio.se"],
+    ["https-help.example.org/contact", "https-help.example.org"],
+    ["www.bücher.de/angebote", "xn--bcher-kva.de"],
+    ["studio.example.com/about/@team", "studio.example.com"],
+  ])("uses only the supplied website hostname for %s", (websiteUrl, subject) => {
+    expect(onboardingWebsiteHost(websiteUrl)).toBe(subject);
+    expect(
+      firstUsefulStep({ websiteUrl, targetAudience: "Runners" }, [service("Massage")]),
+    ).toEqual({ kind: "connectSite", subject });
+  });
+  it.each([
+    "http",
+    "https://",
+    "https:example.com",
+    "https:///example.com",
+    "https://https://example.com",
+    "//example.com",
+    "ftp://example.com",
+    "mailto:studio@example.com",
+    "https:\\\\example.com",
+    "example.com\\@other.example",
+    "https://@example.com",
+    "https://person:pass@example.com",
+    "person@example.com",
+    "https://%65xample.com",
+    "https://example.com:8080",
+    "https://example.com:",
+    "https://127.0.0.1",
+    "http://[::1]",
+    "\thttps://example.com",
+    "https://exa\nmple.com",
+    "example.com\r",
+    "ex\u0000ample.com",
+    "exam\u007fple.com",
+    "exa\u200bmple.com",
+    "example.com/a b",
+    "localhost",
+    "intranet",
+    "site.local",
+    "site.internal",
+    "www.se",
+    "www.",
+    "studio..se",
+    "-studio.se",
+    "studio-.se",
+    "my_studio.se",
+    "studio.s",
+    "studio.123",
+    "a".repeat(64) + ".se",
+    ("a".repeat(63) + ".").repeat(4) + "se",
+    "example.com/" + "x".repeat(2048),
+  ])("returns to website setup for unusable input %#", (websiteUrl) => {
+    expect(onboardingWebsiteHost(websiteUrl)).toBe("");
+    expect(
+      firstUsefulStep({ websiteUrl, targetAudience: "Runners" }, [service("Massage")]),
+    ).toEqual({ kind: "addWebsite" });
+  });
+  it("keeps service and website gaps ahead of audience suggestions", () => {
+    expect(onboardingWebsiteHost(null)).toBe("");
+    expect(onboardingWebsiteHost(42)).toBe("");
+    expect(firstUsefulStep({ websiteUrl: "https:///example.com" }, [])).toEqual({
+      kind: "addService",
+    });
+    expect(firstUsefulStep({ websiteUrl: "https:///example.com" }, [service("Massage")])).toEqual({
+      kind: "addWebsite",
+    });
+  });
 });
 
 describe("continuity copy", () => {
@@ -148,6 +219,11 @@ describe("continuity copy", () => {
 
 describe("the routes wire the decisions the way they are tested", () => {
   const onboarding = route("app.onboarding.tsx");
+  it("uses the same host for the default project name and the suggested first step", () => {
+    expect(onboarding).toContain("onboardingWebsiteHost(w.websiteUrl)");
+    expect(onboarding).not.toContain("hostFromUrl");
+    expect(onboarding).toContain("firstUsefulStep(completedProject, savedSetup.services)");
+  });
   const billing = route("app.billing.tsx");
   it("onboarding starts the website scan only from its own control", () => {
     expect(onboarding.match(/runScan\(\)/g)).toHaveLength(2); // the definition and one button
