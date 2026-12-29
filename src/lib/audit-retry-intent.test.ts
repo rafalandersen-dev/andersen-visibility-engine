@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+const id = "00000000-0000-4000-8000-000000000001";
+const replacement = "00000000-0000-4000-8000-000000000002";
+let subject = id;
+let anonymous = false;
 const h = vi.hoisted(() => ({ text: vi.fn(), page: vi.fn(), usage: vi.fn() }));
 vi.mock("@/integrations/supabase/auth-middleware", () => ({ requireSupabaseAuth: {} }));
 vi.mock("@tanstack/react-start", () => ({
@@ -14,7 +18,10 @@ vi.mock("@tanstack/react-start", () => ({
         return builder;
       },
       handler: (fn: (value: unknown) => unknown) => async (args: { data: unknown }) =>
-        fn({ context: { userId: "signed-in" }, data: parse(args.data) }),
+        fn({
+          context: { userId: id, claims: { sub: subject, is_anonymous: anonymous } },
+          data: parse(args.data),
+        }),
     };
     return builder;
   },
@@ -32,12 +39,15 @@ const run = (extra: Record<string, unknown> = {}) =>
       websiteUrl: "https://site.example/",
       operation: "forged",
       userId: "forged",
+      expectedUserId: id,
       maxOutputTokens: 12345,
       ...extra,
     },
   });
 beforeEach(() => {
   vi.resetAllMocks();
+  subject = id;
+  anonymous = false;
   vi.stubGlobal("fetch", vi.fn().mockRejectedValue(new Error("no network")));
   vi.spyOn(console, "info").mockImplementation(() => {});
   h.page.mockResolvedValue(null);
@@ -55,16 +65,49 @@ describe("explicit website audit retry intent", () => {
     [{ retryIntent: true }, "generateAuditFn.retry"],
   ] as const)("uses the usual audit quota and token bound for %o", async (data, operation) => {
     await run(data);
-    expect(h.usage).toHaveBeenCalledExactlyOnceWith({ userId: "signed-in", bucket: "audit" });
+    expect(h.usage).toHaveBeenCalledExactlyOnceWith({ userId: id, bucket: "audit" });
     expect(h.usage).toHaveBeenCalledBefore(h.text);
     expect(h.text).toHaveBeenCalledExactlyOnceWith(
-      { userId: "signed-in", operation },
+      { userId: id, operation },
       expect.any(String),
       7000,
       undefined,
     );
     expect(fetch).not.toHaveBeenCalled();
   });
+
+  it.each([true, false])(
+    "stops an account change before claiming an audit, retry %s",
+    async (retryIntent) => {
+      await expect(run({ expectedUserId: replacement, retryIntent })).rejects.toThrow(
+        "session changed",
+      );
+      expect(h.usage).not.toHaveBeenCalled();
+      expect(h.page).not.toHaveBeenCalled();
+      expect(h.text).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    },
+  );
+  it.each([undefined, null, "", "invalid", 23])(
+    "refuses a missing or malformed workspace identity %s",
+    async (expectedUserId) => {
+      await expect(run({ expectedUserId })).rejects.toThrow();
+      expect(h.usage).not.toHaveBeenCalled();
+      expect(h.page).not.toHaveBeenCalled();
+      expect(h.text).not.toHaveBeenCalled();
+    },
+  );
+  it.each(["changed subject", "anonymous"])(
+    "stops an unverified session before the claim for %s",
+    async (reason) => {
+      if (reason === "changed subject") subject = replacement;
+      else anonymous = true;
+      await expect(run()).rejects.toThrow("session changed");
+      expect(h.usage).not.toHaveBeenCalled();
+      expect(h.page).not.toHaveBeenCalled();
+      expect(h.text).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["true", 1, null, {}])(
     "rejects malformed intent %o before the claim",

@@ -1374,12 +1374,21 @@ export const generateAuditFn = createServerFn({ method: "POST" })
         project: z.any(),
         services: z.array(z.any()).default([]),
         websiteUrl: z.string().default(""),
+        expectedUserId: z.string().uuid(),
         retryIntent: z.boolean().optional(),
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
-    // Spend limit, claimed before any model call so a refusal costs nothing.
+    // The bearer token is attached asynchronously. Reject a retired workspace
+    // before the usage claim, website read or provider request. Only the
+    // authenticated subject can be charged, never the supplied expectation.
+    if (
+      data.expectedUserId !== context.userId ||
+      context.claims.sub !== context.userId ||
+      context.claims.is_anonymous === true
+    )
+      throw new Error("Your session changed. Reload the project before running a review.");
     await claimAiUsage({ userId: context.userId as string, bucket: "audit" });
     const project = data.project as Project;
     const services = data.services as ServiceItem[];

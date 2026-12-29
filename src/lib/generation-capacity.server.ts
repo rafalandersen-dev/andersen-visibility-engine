@@ -41,6 +41,21 @@ export async function readGenerationCapacity(
   db: CapacityReader,
   signal?: AbortSignal,
 ): Promise<GenerationCapacity> {
+  const result = await readUsageCapacity(userId, "contentGeneration", now, db, signal);
+  if (result.status === "unavailable") return result;
+  const { status, remaining, usagePeriod } = result;
+  return { status, remaining, usagePeriod };
+}
+
+/** Read the same server-owned plan, role and counter for a fixed action.
+ * Only the claim itself is authoritative at the instant of use. */
+export async function readUsageCapacity(
+  userId: string,
+  bucket: "contentGeneration" | "audit",
+  now: Date,
+  db: CapacityReader,
+  signal?: AbortSignal,
+) {
   const period = usagePeriod(now);
   const read = (query: Query) => {
     if (!signal) return query;
@@ -63,25 +78,33 @@ export async function readGenerationCapacity(
           .select("used")
           .eq("user_id", userId)
           .eq("period", period)
-          .eq("bucket", "contentGeneration")
+          .eq("bucket", bucket)
           .limit(2),
       ),
     ]);
-    if (entitlement.error || owner.error || usage.error) throw new Error("capacity_unavailable");
+    if (
+      entitlement.error !== null ||
+      owner.error !== null ||
+      usage.error !== null ||
+      signal?.aborted
+    )
+      throw new Error("capacity_unavailable");
     const plan = effectivePlanId(
       entitlementFromRow(entitlementSchema.parse(entitlement.data)[0]),
       now,
     );
     const isOwner = ownerSchema.parse(owner.data).length === 1;
     const used = usageSchema.parse(usage.data)[0]?.used ?? 0;
-    const cap = capFor(plan, "contentGeneration", isOwner);
+    const cap = capFor(plan, bucket, isOwner);
     return {
-      status: "verified",
+      status: "verified" as const,
+      cap,
+      used,
       remaining: cap < 0 ? -1 : Math.max(0, cap - used),
       usagePeriod: period,
     };
   } catch {
     // Other operational notifications must remain available during metering outages.
-    return { status: "unavailable", usagePeriod: period };
+    return { status: "unavailable" as const, usagePeriod: period };
   }
 }

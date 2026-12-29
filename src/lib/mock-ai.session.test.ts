@@ -234,6 +234,7 @@ describe("website audit retry transport", () => {
       await flush();
       const request = vi.mocked(generateAuditFn).mock.calls.at(-1)?.[0]?.data;
       expect(request).toEqual({
+        expectedUserId: "user1",
         project: expect.objectContaining({ id: "p1" }),
         services: [],
         websiteUrl: url,

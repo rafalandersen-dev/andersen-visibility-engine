@@ -1,3 +1,5 @@
+import { useAuditAllowance } from "@/lib/use-audit-allowance";
+import { AuditAllowanceNotice } from "@/components/AuditAllowance";
 import { TechnicalPerformancePanel } from "@/components/TechnicalPerformancePanel";
 import { GoogleIndexPanel } from "@/components/GoogleIndexPanel";
 import { TechnicalCrawlPanel } from "@/components/TechnicalCrawlPanel";
@@ -65,6 +67,7 @@ function ProjectAudit({ projectId }: { projectId: string }) {
   const [editedWebsite, setEditedWebsite] = useState<string>();
   const websiteUrl = editedWebsite ?? project?.websiteUrl ?? "";
   const [running, setRunning] = useState(false);
+  const allowance = useAuditAllowance(Boolean(project), running);
   const [failure, setFailure] = useState<{ target: string; message: string } | null>(null);
   const target = websiteUrl.trim() || project?.websiteUrl?.trim() || "";
   const error = failure?.target === target ? failure.message : null;
@@ -96,7 +99,7 @@ function ProjectAudit({ projectId }: { projectId: string }) {
   );
 
   async function runAudit(retryIntent = false) {
-    if (!project || running || (retryIntent && !error)) return;
+    if (!project || running || allowance.disabled || (retryIntent && !error)) return;
     setRunning(true);
     setFailure(null);
     try {
@@ -107,6 +110,7 @@ function ProjectAudit({ projectId }: { projectId: string }) {
       setFailure({ target, message: msg });
       toast.error(msg);
     } finally {
+      allowance.refresh();
       setRunning(false);
     }
   }
@@ -185,7 +189,13 @@ function ProjectAudit({ projectId }: { projectId: string }) {
               })}
             </p>
           </div>
-          <Button onClick={() => runAudit()} disabled={running}>
+          <Button
+            data-audit-run=""
+            aria-describedby="audit-allowance"
+            onClick={() => runAudit()}
+            disabled={allowance.disabled}
+            className="whitespace-normal h-auto min-h-9"
+          >
             {running ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : audit ? (
@@ -196,6 +206,7 @@ function ProjectAudit({ projectId }: { projectId: string }) {
             {t(running ? "auditScreen.running" : audit ? "auditScreen.rerun" : "auditScreen.run")}
           </Button>
         </div>
+        <AuditAllowanceNotice snapshot={allowance.snapshot} refresh={allowance.refresh} />
       </div>
 
       {/* Error state */}
@@ -204,7 +215,14 @@ function ProjectAudit({ projectId }: { projectId: string }) {
           <AlertTriangle className="mx-auto h-7 w-7 text-amber-500" strokeWidth={1.5} />
           <div className="mt-2 font-display text-lg">{t("auditScreen.incomplete")}</div>
           <p className="mt-1 text-sm text-muted-foreground max-w-md mx-auto">{error}</p>
-          <Button className="mt-4" variant="outline" onClick={() => runAudit(true)}>
+          <Button
+            data-audit-retry=""
+            className="mt-4"
+            variant="outline"
+            aria-describedby="audit-allowance"
+            disabled={allowance.disabled}
+            onClick={() => runAudit(true)}
+          >
             <RefreshCw className="h-4 w-4" /> {t("evidenceScreen.retry")}
           </Button>
         </div>
