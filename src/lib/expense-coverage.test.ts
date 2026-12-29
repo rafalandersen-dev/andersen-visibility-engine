@@ -42,6 +42,7 @@ it("reconciles usage by UTC day and model without assigning any invoice cost", (
     succeeded: 17,
     matched: 17,
     unknown: 17,
+    settled: 0,
     days: [
       {
         day: "2026-12-01",
@@ -55,6 +56,7 @@ it("reconciles usage by UTC day and model without assigning any invoice cost", (
         outputTokens: 53,
         reserved: 2_000_000,
         spent: 0,
+        settled: 0,
       },
       {
         day: "2026-12-25",
@@ -68,6 +70,7 @@ it("reconciles usage by UTC day and model without assigning any invoice cost", (
         outputTokens: 71,
         reserved: 6_000_000,
         spent: 0,
+        settled: 0,
       },
       {
         day: "2026-12-25",
@@ -81,6 +84,7 @@ it("reconciles usage by UTC day and model without assigning any invoice cost", (
         outputTokens: 220,
         reserved: 100_000,
         spent: 0,
+        settled: 0,
       },
     ],
   });
@@ -121,23 +125,115 @@ it("distinguishes explicit zero usage from missing usage", () => {
   });
 });
 
+const pending: ExpenseCoverageRow = {
+  ...row,
+  state: "reserved",
+  outcome: null,
+  provider_request_id: null,
+  input_tokens: null,
+  output_tokens: null,
+};
+
+it("keeps a pending-only day separate from settled zero and unknown outcomes", () => {
+  expect(summarize([pending], 1, period, budget)).toMatchObject({
+    balanced: true,
+    requests: 1,
+    settled: 0,
+    unknown: 0,
+    days: [{ requests: 1, settled: 0, spent: 0, reserved: 500_000 }],
+  });
+});
+
+it("counts an explicit zero price alongside outstanding attempts regardless of outcome", () => {
+  const free: ExpenseCoverageRow = {
+    ...row,
+    state: "settled",
+    outcome: "failed",
+    provider_request_id: null,
+    actual_microusd: 0,
+  };
+  expect(
+    summarize([pending, row, free], 3, period, { spent: 0, reserved: 1_000_000 }),
+  ).toMatchObject({
+    balanced: true,
+    requests: 3,
+    settled: 1,
+    succeeded: 1,
+    unknown: 1,
+    days: [{ requests: 3, settled: 1, spent: 0, reserved: 1_000_000 }],
+  });
+});
+
+it("groups priced attempts by UTC day and provider and includes later activity in the month", () => {
+  const paid: ExpenseCoverageRow = {
+    ...row,
+    state: "settled",
+    provider_request_id: "paid",
+    actual_microusd: 17,
+    created_at: "2026-12-02T00:15:00+01:00",
+  };
+  const research: ExpenseCoverageRow = {
+    ...paid,
+    provider: "dataforseo",
+    model: "backlinks-live",
+    provider_request_id: null,
+    input_tokens: null,
+    output_tokens: null,
+    actual_microusd: 937,
+  };
+  const later = {
+    ...paid,
+    provider_request_id: "later",
+    created_at: "2026-12-02T00:00:00Z",
+    actual_microusd: 1,
+  };
+  expect(
+    summarize([later, row, paid, research], 4, period, { spent: 955, reserved: 500_000 }),
+  ).toMatchObject({
+    balanced: true,
+    requests: 4,
+    settled: 3,
+    unknown: 1,
+    days: [
+      { day: "2026-12-01", provider: "dataforseo", settled: 1, spent: 937, reserved: 0 },
+      {
+        day: "2026-12-01",
+        provider: "openai",
+        requests: 2,
+        settled: 1,
+        spent: 17,
+        reserved: 500_000,
+      },
+      { day: "2026-12-02", provider: "openai", settled: 1, spent: 1, reserved: 0 },
+    ],
+  });
+});
+
+it("rejects monetary overflow across UTC days even if each day's charges are safe", () => {
+  const paid: ExpenseCoverageRow = {
+    ...row,
+    state: "settled",
+    actual_microusd: Number.MAX_SAFE_INTEGER,
+  };
+  const next = {
+    ...paid,
+    created_at: "2026-12-02T00:00:00Z",
+    provider_request_id: "next",
+    actual_microusd: 1,
+  };
+  expect(
+    summarize([paid, next], 2, period, { spent: Number.MAX_SAFE_INTEGER, reserved: 0 }),
+  ).toBeNull();
+});
+
 it("counts only actual charges for settled rows and verifies each balance independently", () => {
-  const rows = [
-    { ...row, state: "settled", actual_microusd: 27 },
-    {
-      ...row,
-      state: "reserved",
-      outcome: null,
-      provider_request_id: null,
-      input_tokens: null,
-      output_tokens: null,
-    },
-  ];
+  const rows = [{ ...row, state: "settled", actual_microusd: 27 }, pending];
   expect(summarize(rows, 2, period, { ...budget, spent: 27 })).toMatchObject({
     unknown: 0,
     matched: 1,
     balanced: true,
-    days: [{ reserved: 500_000, spent: 27 }],
+    settled: 1,
+    days: [{ settled: 1, reserved: 500_000, spent: 27 }],
   });
   expect(summarize(rows, 2, period, { reserved: 500_027, spent: 0 })?.balanced).toBe(false);
   expect(summarize(rows, 2, period, budget)?.balanced).toBe(false);
@@ -166,6 +262,7 @@ it("distinguishes a complete empty period from incomplete or missing data", () =
     balanced: true,
     days: [],
     requests: 0,
+    settled: 0,
     unknown: 0,
   });
   expect(summarize(null, 0, period, budget)).toBeNull();

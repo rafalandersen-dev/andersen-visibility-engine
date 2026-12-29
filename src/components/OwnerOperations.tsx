@@ -1,3 +1,4 @@
+import { compareScope, settlement } from "@/lib/expense-scope";
 import { useEffect, useState } from "react";
 import { useAppLanguage } from "@/i18n";
 import { getOwnerOperationsFn } from "@/lib/operations-monitor.functions";
@@ -83,6 +84,42 @@ const labels = {
   ],
 } as const;
 type Summary = Awaited<ReturnType<typeof getOwnerOperationsFn>>;
+const comparisonLabels = {
+  en: {
+    inclusive: "inclusive",
+    later: "Later OpenAI attempts excluded",
+    other: "Other providers’ attempts excluded",
+    round: "The provider total is rounded to cents.",
+    attempts:
+      "Attempts use the time Milo reserved the budget. The provider may record a different time.",
+    partial: "Settled attempts",
+  },
+  pl: {
+    inclusive: "włącznie",
+    later: "Pominięte późniejsze próby OpenAI",
+    other: "Pominięte próby innych dostawców",
+    round: "Dostawca zaokrągla sumę do centów.",
+    attempts: "Milo podaje czas rezerwacji budżetu. Dostawca może zarejestrować inny czas.",
+    partial: "Rozliczone próby",
+  },
+  sv: {
+    inclusive: "till och med sluttiden",
+    later: "Senare OpenAI-försök utanför jämförelsen",
+    other: "Försök hos andra leverantörer utanför jämförelsen",
+    round: "Leverantörens belopp är avrundat till cent.",
+    attempts: "Tiden avser när Milo reserverade beloppet. Leverantören kan ange en annan tid.",
+    partial: "Avräknade försök",
+  },
+  da: {
+    inclusive: "til og med sluttidspunktet",
+    later: "Senere OpenAI-forsøg uden for sammenligningen",
+    other: "Forsøg hos andre udbydere uden for sammenligningen",
+    round: "Udbyderens beløb er afrundet til cent.",
+    attempts:
+      "Tidspunktet er det, hvor Milo reserverede beløbet. Udbyderen kan angive et andet tidspunkt.",
+    partial: "Afregnede forsøg",
+  },
+};
 const activityLabels = {
   en: {
     title: "Daily AI usage",
@@ -233,7 +270,17 @@ export function ExpenseActivity({
   lang: keyof typeof activityLabels;
 }) {
   const c = data.coverage;
-  const bill = data.statement;
+  const scope = compareScope(c, data.statement, data.period);
+  const bill = scope ? data.statement : null;
+  const comparison = comparisonLabels[lang];
+  function settledAmount(spent: number, requests?: number, settled?: number) {
+    const status = settlement(c, spent, requests, settled);
+    return status === "none"
+      ? taskLabels[lang].none
+      : status === "missing"
+        ? labels[lang][15]
+        : amount.format(spent / 1e6);
+  }
   const l = activityLabels[lang];
   const amount = new Intl.NumberFormat(lang, {
     style: "currency",
@@ -244,16 +291,26 @@ export function ExpenseActivity({
   if (!c) return <p className="mt-3 text-muted-foreground">{l.incomplete}</p>;
   return (
     <div className="mt-4 rounded-xl border border-border px-4 py-3">
-      {bill && (
+      {bill && scope && (
         <div className="mb-3 border-b border-border pb-3">
           <div className="flex flex-wrap items-baseline justify-between gap-2">
             <h3 className="font-semibold">{l.reported}</h3>
             <strong className="text-xl tabular-nums">{amount.format(bill.cents / 100)}</strong>
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {bill.asOf.replace("T", " ")} UTC · {l.compared} · {bill.requests} / {c.requests}
+            {scope.from} – {scope.through} UTC ({comparison.inclusive}) · {l.compared} ·{" "}
+            {bill.requests} / {scope.compared}
           </p>
-          {bill.reserved > 0 && <p className="mt-2 text-muted-foreground">{l.held}</p>}
+          {(scope.laterOpenAI > 0 || scope.otherProviders > 0) && (
+            <p className="mt-1 text-xs text-muted-foreground">
+              {comparison.later} · {n.format(scope.laterOpenAI)}
+              <br />
+              {comparison.other} · {n.format(scope.otherProviders)}
+            </p>
+          )}
+          <p className="mt-2 text-muted-foreground">
+            {bill.reserved > 0 ? l.held : comparison.round}
+          </p>
         </div>
       )}
       <p className="font-medium" role={c.balanced ? undefined : "alert"}>
@@ -261,6 +318,7 @@ export function ExpenseActivity({
       </p>
       <dl className="mt-2 space-y-1">
         {[
+          [comparison.partial, c.settled],
           [l.success, c.succeeded],
           [l.receipts, c.matched],
         ].map(([label, count]) => (
@@ -278,7 +336,9 @@ export function ExpenseActivity({
           <summary className="cursor-pointer rounded-sm font-medium focus-visible:outline focus-visible:outline-2">
             {l.title} · UTC
           </summary>
-          <p className="mt-2 text-muted-foreground">{l.hint}</p>
+          <p className="mt-2 text-muted-foreground">
+            {l.hint} {comparison.attempts}
+          </p>
           <ul className="divide-y divide-border">
             {c.days.map((row) => (
               <li
@@ -294,7 +354,10 @@ export function ExpenseActivity({
                       .filter((g) => g.day === row.day && g.model === row.model)
                       .map((g) => (
                         <span className="tabular-nums text-xs" key={g.model}>
-                          {l.reported} · {amount.format(g.cents / 100)}
+                          {l.reported} · {amount.format(g.cents / 100)} · {row.day}
+                          {scope?.through.startsWith(row.day + " ")
+                            ? ` 00:00 – ${scope.through.slice(11)} UTC (${comparison.inclusive})`
+                            : " UTC"}
                         </span>
                       ))}
                 </div>
@@ -303,8 +366,17 @@ export function ExpenseActivity({
                     [l.calls, row.requests],
                     [l.inputs, row.tokensComplete ? row.inputTokens : labels[lang][15]],
                     [l.outputs, row.tokensComplete ? row.outputTokens : labels[lang][15]],
-                    [labels[lang][3], amount.format(row.reserved / 1e6)],
-                    [labels[lang][2], amount.format(row.spent / 1e6)],
+                    [
+                      labels[lang][3],
+                      c.balanced ? amount.format(row.reserved / 1e6) : labels[lang][15],
+                    ],
+                    [
+                      comparison.partial,
+                      c.balanced
+                        ? n.format(row.settled) + " / " + n.format(row.requests)
+                        : labels[lang][15],
+                    ],
+                    [labels[lang][2], settledAmount(row.spent, row.requests, row.settled)],
                   ].map(([label, value]) => (
                     <div className="min-w-0" key={label}>
                       <dt className="break-words text-xs text-muted-foreground">{label}</dt>
@@ -349,6 +421,7 @@ export function OwnerOperations() {
     maximumFractionDigits: 6,
   });
   const balance = data?.summary;
+  const priced = balance ? settlement(data?.coverage ?? null, balance.spent) : "missing";
   return (
     <section
       className="mb-6 rounded-2xl border border-border bg-card p-5"
@@ -377,7 +450,11 @@ export function OwnerOperations() {
                     <div key={i} className="min-w-0">
                       <dt className="text-muted-foreground">{t[2 + i]}</dt>
                       <dd className="mt-1 text-lg font-semibold tabular-nums break-words">
-                        {fmt.format(n / 1e6)}
+                        {i === 0 && priced !== "priced"
+                          ? priced === "none"
+                            ? taskLabels[lang].none
+                            : t[15]
+                          : fmt.format(n / 1e6)}
                       </dd>
                     </div>
                   ))}

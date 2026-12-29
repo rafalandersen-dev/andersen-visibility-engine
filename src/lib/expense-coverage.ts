@@ -11,7 +11,7 @@ export type ExpenseCoverageRow = {
   actual_microusd: number | null;
 };
 
-type Counts = { requests: number; succeeded: number; matched: number };
+type Counts = { settled: number; requests: number; succeeded: number; matched: number };
 export type ExpenseCoverageDay = Counts & {
   day: string;
   provider: string;
@@ -87,6 +87,7 @@ export function summarizeExpenseCoverage(
     reserved = 0,
     succeeded = 0,
     matched = 0,
+    settled = 0,
     unknown = 0;
   for (const row of rows) {
     const { state, outcome, reserved_microusd: hold, actual_microusd: actual } = row;
@@ -120,6 +121,7 @@ export function summarizeExpenseCoverage(
       provider,
       model,
       requests: 0,
+      settled: 0,
       succeeded: 0,
       matched: 0,
       inputTokens: 0,
@@ -145,6 +147,8 @@ export function summarizeExpenseCoverage(
       reserved += hold;
       group.reserved += hold;
     } else {
+      settled++;
+      group.settled++;
       spent += actual;
       group.spent += actual;
     }
@@ -156,6 +160,7 @@ export function summarizeExpenseCoverage(
     days: Array.from(groups.keys())
       .sort()
       .map((key) => groups.get(key)!),
+    settled,
     requests: count,
     succeeded,
     matched,
