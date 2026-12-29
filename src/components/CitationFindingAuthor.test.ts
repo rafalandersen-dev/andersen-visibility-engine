@@ -32,7 +32,10 @@ const h = vi.hoisted(() => ({
 // draft in these static renders; the retired-session masking is an async race proven in the browser harness.
 vi.mock("@/lib/store", () => ({
   getWorkspaceSaveContext: () => h.session,
-  useStore: () => undefined,
+  getActiveProjectRevision: () => 1,
+  getState: () => ({ ...h.session, activeProjectId: "p", projects: [{ id: "p" }] }),
+  useStore: (read: (s: unknown) => unknown) =>
+    read({ ...h.session, activeProjectId: "p", projects: [{ id: "p" }] }),
 }));
 // The key is echoed, followed by the interpolation values so raw stored data (instants, versions) can be asserted.
 vi.mock("@/i18n", () => ({
@@ -84,7 +87,15 @@ vi.mock("@/lib/project-team.functions", () => ({
 vi.mock("@/lib/native-ai-artifact.functions", () => ({ readNativeArtifactsFn: vi.fn() }));
 vi.mock("@/lib/native-google-intake.functions", () => ({ readNativeReportBindingFn: vi.fn() }));
 vi.mock("@/lib/auth", () => ({
-  useAuth: () => ({ user: { id: "00000000-0000-4000-8000-000000000001" } }),
+  useAuth: () => {
+    const user = { id: "00000000-0000-4000-8000-000000000001" };
+    return {
+      user,
+      session: { user, expires_at: Math.floor(Date.now() / 1000) + 3600 },
+      loading: false,
+      isCurrentSession: () => true,
+    };
+  },
 }));
 vi.mock("./ui/select", async () => {
   const { createElement: el } = await import("react");

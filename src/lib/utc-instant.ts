@@ -16,7 +16,9 @@ export function instantToUtcInput(iso: string): string {
 /** The draft value after a control change: the ORIGINAL stored string when the visible UTC wall-clock did not
  * change (no silent rewrite of offset/precision), else the edited wall-clock as a `Z` instant. */
 export function instantFromUtcInput(input: string, original: string): string {
-  if (input === instantToUtcInput(original)) return original;
+  const visible = instantToUtcInput(original);
+  // Native controls can omit zero seconds even when the user has not changed them.
+  if (input === visible || (input.length === 16 && input + ":00" === visible)) return original;
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input)) return `${input}:00Z`;
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(input)) return `${input}Z`;
   return input;

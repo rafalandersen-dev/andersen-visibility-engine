@@ -1,6 +1,19 @@
-import { useMemo, useRef, useState } from "react";
+import { getActiveProjectRevision, getState, getWorkspaceSaveContext, useStore } from "@/lib/store";
+import { useAuth } from "@/lib/auth";
+import { factReviewCopy } from "@/i18n/fact-review";
+import type { BusinessFact } from "@/lib/citation-finding";
+import type { CitationBusinessFactSummary as Version } from "@/lib/citation-business-fact";
+import { exactFactTime } from "@/lib/citation-fact-time";
+import {
+  inspectFact,
+  resolveFactAttempt,
+  sameFact,
+  type FactProposal,
+  type FactAttempt,
+} from "@/lib/citation-fact-review";
+import { useId, useEffect, useReducer, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useT } from "@/i18n";
+import { useAppLanguage, useT } from "@/i18n";
 import { Button } from "./ui/button";
 import {
   readCitationBusinessFactsFn,
@@ -12,133 +25,397 @@ import {
   correctionDraftFrom,
   factChains,
   factDraftToRecord,
-  factErrorKey,
   instantDisplayDiffers,
   instantFromUtcInput,
   instantToUtcInput,
   newFactDraft,
-  utcLabel,
   type FactDraft,
   type FactIssue,
 } from "@/lib/citation-business-fact-ui";
 
-const field = "mt-1 h-9 w-full rounded border border-border bg-background px-2 text-sm";
+const field = "mt-1 h-10 min-w-0 w-full rounded border border-border bg-background px-2 text-sm";
 const chip =
   "text-[10px] uppercase tracking-[0.12em] px-2 py-0.5 rounded-full border border-border text-muted-foreground";
 
-/** Owner list / create / correct (new version) / delete of dated business facts over the released P3 fact
- * functions with the additive expected-head guard (inspected version + immutable head row id). The server stamps
- * confirmer and time; the owner declares the validity interval. A failed save keeps the form exactly as typed.
- * The draft is bound to the owner+project identity it was started in: after a project switch it is neither
- * displayed nor submitted under the new project. */
-export function CitationBusinessFactsPanel({
-  projectId,
-  ownerId,
-  initialDraft,
-}: {
+type Props = {
   projectId: string;
   ownerId: string;
-  /** Test seam only: render the form with this draft on first render (static assertions). */
   initialDraft?: FactDraft;
+};
+
+function Details({
+  title,
+  record,
+  version,
+}: {
+  title: string;
+  record: BusinessFact;
+  version?: number;
 }) {
   const t = useT();
+  return (
+    <div className="min-w-0 rounded-lg border p-3 text-sm space-y-2 [overflow-wrap:anywhere]">
+      <p className="font-medium">
+        {title}
+        {version ? " · " + t("citationAuthoring.facts.version", { version }) : null}
+      </p>
+      <p className="text-muted-foreground">{t(`citationAuthoring.kind.${record.kind}`)}</p>
+      <p className="font-medium whitespace-pre-wrap">{record.value}</p>
+      <dl className="text-xs space-y-1">
+        <dt className="text-muted-foreground">{t("citationAuthoring.facts.validFrom")}</dt>
+        <dd>{exactFactTime(record.validFrom)}</dd>
+        <dt className="text-muted-foreground">{t("citationAuthoring.facts.validUntil")}</dt>
+        <dd>
+          {record.validUntil
+            ? exactFactTime(record.validUntil)
+            : t("citationAuthoring.facts.openEnded")}
+        </dd>
+      </dl>
+    </div>
+  );
+}
+
+type Notice =
+  | "removed"
+  | "unconfirmed"
+  | "historical"
+  | "unchanged"
+  | "conflict"
+  | "observed"
+  | "saved"
+  | "capacity";
+
+type Gate = {
+  epoch: number;
+  selection: number;
+  expires: number;
+  current: () => boolean;
+};
+
+function storeValid({ ownerId, projectId }: Props) {
+  const s = getState(),
+    ctx = getWorkspaceSaveContext();
+  return (
+    ctx.hydrated &&
+    ctx.userId === ownerId &&
+    s.hydrated &&
+    !s.hydrationFailed &&
+    s.userId === ownerId &&
+    s.activeProjectId === projectId &&
+    s.projects.filter((p) => p.id === projectId).length === 1
+  );
+}
+
+export function CitationBusinessFactsPanel(props: Props) {
+  const { loading, user, session, isCurrentSession } = useAuth();
+  const epoch = useStore(() => getWorkspaceSaveContext().epoch);
+  const selection = useStore(() => getActiveProjectRevision());
+  const valid = useStore(() => storeValid(props));
+  const expires = session?.expires_at ?? 0;
+  const [, recheck] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => {
+    if (!Number.isSafeInteger(expires) || expires * 1000 <= Date.now()) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function arm() {
+      const remaining = expires * 1000 - Date.now();
+      if (remaining <= 0) recheck();
+      else timer = setTimeout(arm, Math.min(remaining, 2147483647));
+    }
+    arm();
+    return () => clearTimeout(timer);
+  }, [expires]);
+  if (
+    !valid ||
+    loading ||
+    !props.ownerId ||
+    !props.projectId ||
+    !user ||
+    user.id !== props.ownerId ||
+    user.is_anonymous ||
+    session?.user.id !== user.id ||
+    session.user.is_anonymous ||
+    !Number.isSafeInteger(expires) ||
+    expires * 1000 <= Date.now() ||
+    !isCurrentSession()
+  )
+    return null;
+  const gate = { epoch, selection, expires, current: isCurrentSession };
+  return (
+    <FactDraftScope
+      key={JSON.stringify([props.ownerId, props.projectId, epoch, selection])}
+      {...props}
+      gate={gate}
+    />
+  );
+}
+
+// A refreshed login can have the same owner and expiry. Keep typed fields,
+// but retire the entire review, its cached reads and any outstanding callbacks.
+function FactDraftScope({ gate, ...props }: Props & { gate: Gate }) {
+  const [draft, setDraft] = useState<FactDraft | null>(props.initialDraft ?? null);
+  const [bound, bind] = useState({ gate, generation: 0 });
+  if (!bound.gate.current() || bound.gate.expires !== gate.expires) {
+    bind({ gate, generation: bound.generation + 1 });
+    return null;
+  }
+  return (
+    <FactEditor
+      key={bound.generation}
+      ownerId={props.ownerId}
+      projectId={props.projectId}
+      gate={bound.gate}
+      draft={draft}
+      setDraft={setDraft}
+    />
+  );
+}
+
+function FactEditor({
+  projectId,
+  ownerId,
+  gate,
+  draft,
+  setDraft,
+}: Props & { gate: Gate; draft: FactDraft | null; setDraft: (value: FactDraft | null) => void }) {
+  const { epoch, selection, expires } = gate;
+  const instance = useId();
+  const t = useT(),
+    copy = factReviewCopy[useAppLanguage()];
   const qc = useQueryClient();
   const scope = { projectId, expectedOwnerId: ownerId };
-  const identity = `${ownerId.toLowerCase()}:${projectId}`;
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const current = () => {
+    const ctx = getWorkspaceSaveContext();
+    return (
+      mounted.current &&
+      gate.current() &&
+      Date.now() < expires * 1000 &&
+      ctx.epoch === epoch &&
+      getActiveProjectRevision() === selection &&
+      storeValid({ ownerId, projectId })
+    );
+  };
   const facts = useQuery({
-    queryKey: ["citation-business-facts", ownerId, projectId],
-    queryFn: () => readCitationBusinessFactsFn({ data: scope }),
+    queryKey: ["citation-business-facts", ownerId, projectId, epoch, "editor", instance],
+    queryFn: async () => {
+      if (!current()) throw Error("retired_session");
+      const result = await readCitationBusinessFactsFn({ data: scope });
+      if (
+        !current() ||
+        result.facts.some((v) => v.record.confirmedBy.toLowerCase() !== ownerId.toLowerCase())
+      )
+        throw Error("retired_session");
+      return result;
+    },
     staleTime: 0,
     retry: false,
+    gcTime: 0,
   });
   const chains = useMemo(() => factChains(facts.data?.facts ?? []), [facts.data]);
-  const [draftState, setDraftState] = useState<{ identity: string; draft: FactDraft | null }>({
-    identity,
-    draft: initialDraft ?? null,
-  });
-  const draft = draftState.identity === identity ? draftState.draft : null;
-  const setDraft = (next: FactDraft | null) => setDraftState({ identity, draft: next });
-  // LIVE identity for async continuations (the route-level key remount is the production guard; this is the
-  // in-instance fallback the save closure compares against, not its own captured props).
-  const liveIdentity = useRef(identity);
-  liveIdentity.current = identity;
+  const [review, setReview] = useState<FactProposal | null>(null);
+  const [pending, setPending] = useState<FactAttempt | null>(null);
+  const [removal, setRemoval] = useState<Version | null>(null);
   const [issues, setIssues] = useState<FactIssue[]>([]);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{
-    tone: "ok" | "error";
-    key: string;
-    vars?: Record<string, string | number>;
-  } | null>(null);
+  const [saving, setSaving] = useState(false);
+  const inFlight = useRef(false);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [verified, setVerified] = useState<Version | null>(null);
   const [openHistory, setOpenHistory] = useState<string | null>(null);
-  const refresh = () =>
-    qc.invalidateQueries({ queryKey: ["citation-business-facts", ownerId, projectId] });
-
-  async function save() {
-    if (!draft || busy) return;
+  const busy = saving || facts.isFetching || facts.isPaused;
+  const locked = busy || !!draft || !!removal;
+  const readable = facts.isSuccess && !facts.isPaused && !!facts.data;
+  const inspection =
+    review && readable && facts.data ? inspectFact(review, facts.data.facts) : null;
+  const blocked = inspection && inspection.status !== "ready" ? inspection.status : null;
+  const stillVerified =
+    verified &&
+    readable &&
+    chains.some((c) => c.head.id === verified.id && c.head.version === verified.version);
+  const message =
+    blocked ?? ((notice === "saved" || notice === "observed") && !stillVerified ? null : notice);
+  const start = (next: FactDraft | null) => {
+    if (!current() || inFlight.current) return;
+    setDraft(next);
+    setReview(null);
+    setIssues([]);
+    setPending(null);
+    setNotice(null);
+    setVerified(null);
+  };
+  const upd = (patch: Partial<FactDraft>) => {
+    if (current() && !review && draft && !inFlight.current) {
+      setDraft({ ...draft, ...patch });
+      setIssues([]);
+      setNotice(null);
+    }
+  };
+  async function run(fn: () => Promise<void>) {
+    if (!current() || busy || inFlight.current) return;
+    inFlight.current = true;
+    setSaving(true);
+    setNotice(null);
+    try {
+      await fn();
+    } catch {
+      if (current()) setNotice("unconfirmed");
+    } finally {
+      inFlight.current = false;
+      if (current()) setSaving(false);
+    }
+  }
+  async function readLatest() {
+    if (!current()) throw Error("retired_session");
+    const result = await facts.refetch({ cancelRefetch: true });
+    if (!current() || !result.isSuccess || result.fetchStatus !== "idle")
+      throw Error("read_unavailable");
+    return result.data.facts;
+  }
+  function refreshFindings() {
+    // A write can finish after the editor has retired. Invalidate this
+    // project's other readers, including a replacement editor. A first read
+    // without cached data can otherwise settle with the pre-write snapshot.
+    const others = {
+      queryKey: ["citation-business-facts", ownerId, projectId],
+      predicate: (query: { queryKey: readonly unknown[] }) => query.queryKey[5] !== instance,
+    };
+    void qc
+      .cancelQueries(others)
+      .then(() =>
+        qc.invalidateQueries({
+          ...others,
+          refetchType: storeValid({ ownerId, projectId }) ? "active" : "none",
+        }),
+      )
+      .catch(() => undefined);
+    for (const key of ["citation-findings", "citation-finding", "citation-improvements"]) {
+      void qc
+        .invalidateQueries({
+          queryKey: [key, ownerId, projectId],
+          refetchType: storeValid({ ownerId, projectId }) ? "active" : "none",
+        })
+        .catch(() => undefined);
+    }
+  }
+  function preview() {
+    if (!draft || review || !readable || busy || inFlight.current) return;
     const built = factDraftToRecord(draft, ownerId, new Date().toISOString());
     if (!built.ok) {
       setIssues(built.issues);
       return;
     }
-    setBusy(true);
-    setIssues([]);
-    setMsg(null);
-    const startedFor = identity;
-    try {
-      const saved = await saveCitationBusinessFactFn({
-        data: {
-          ...scope,
-          fact: built.fact,
-          expectedVersion: draft.expectedVersion,
-          expectedHeadId: draft.expectedHeadId,
-        },
+    void run(async () => {
+      await readLatest();
+      if (!current()) return;
+      setIssues([]);
+      setReview({
+        fact: built.fact,
+        expectedVersion: draft.expectedVersion,
+        expectedHeadId: draft.expectedHeadId,
       });
-      if (liveIdentity.current !== startedFor) return; // late result from a previous scope
-      setMsg({
-        tone: "ok",
-        key: "citationAuthoring.facts.saved",
-        vars: { version: saved.version },
-      });
+    });
+  }
+  async function verify(attempt: FactAttempt, capacity = false) {
+    const rows = await readLatest();
+    if (!current()) return;
+    const result = resolveFactAttempt(attempt, rows);
+    if (result === "saved" || result === "observed") {
+      setVerified(inspectFact(attempt.proposal, rows).head ?? null);
       setDraft(null);
-      await refresh();
-    } catch (e) {
-      if (liveIdentity.current !== startedFor) return;
-      // The draft stays as typed; the server outcome is worded, never the raw code.
-      setMsg({
-        tone: "error",
-        key: `citationAuthoring.factError.${factErrorKey(e instanceof Error ? e.message : "")}`,
-      });
-    } finally {
-      setBusy(false);
+      setReview(null);
     }
+    setPending(null);
+    setNotice(capacity && result === "unconfirmed" ? "capacity" : result);
   }
-  async function remove(id: string) {
-    if (busy) return;
-    setBusy(true);
-    setMsg(null);
-    try {
-      await removeCitationBusinessFactFn({ data: { ...scope, id } });
-      await refresh();
-    } catch {
-      setMsg({ tone: "error", key: "citationAuthoring.factError.unavailable" });
-    } finally {
-      setBusy(false);
-    }
+  function save() {
+    if (!draft || !review || pending || notice || inspection?.status !== "ready") return;
+    void run(async () => {
+      let receipt: Version | null = null,
+        capacity = false;
+      try {
+        receipt = await saveCitationBusinessFactFn({ data: { ...scope, ...review } });
+      } catch (e) {
+        capacity = e instanceof Error && e.message === "citation_business_fact_capacity";
+      }
+      refreshFindings();
+      if (!current()) return;
+      const attempt = { proposal: review, receipt };
+      setPending(attempt);
+      await verify(attempt, capacity);
+    });
   }
-  const upd = (patch: Partial<FactDraft>) =>
-    setDraftState((s) =>
-      s.identity === identity && s.draft ? { identity, draft: { ...s.draft, ...patch } } : s,
-    );
+  function refresh() {
+    void run(async () => {
+      if (pending) {
+        await verify(pending);
+        return;
+      }
+      await readLatest();
+      if (current()) {
+        setReview(null);
+        setRemoval(null);
+      }
+    });
+  }
+  function remove() {
+    if (!removal || draft) return;
+    void run(async () => {
+      const rows = await readLatest();
+      if (!current()) return;
+      const head = factChains(rows).find((c) => c.head.id === removal.id)?.head;
+      if (!head || head.version !== removal.version || !sameFact(head.record, removal.record)) {
+        setRemoval(null);
+        setNotice("unconfirmed");
+        return;
+      }
+      // Only the immutable row shown in the confirmation can be removed.
+      setRemoval(null);
+      let accepted = false;
+      try {
+        accepted = await removeCitationBusinessFactFn({ data: { ...scope, id: removal.id } });
+      } catch {
+        // A lost reply can leave the old row visible in cache. Read without replaying removal.
+      }
+      refreshFindings();
+      if (!current()) return;
+      const fresh = await readLatest();
+      if (current())
+        setNotice(accepted && !fresh.some((v) => v.id === removal.id) ? "removed" : "unconfirmed");
+    });
+  }
 
   return (
-    <section className="rounded-xl border border-border bg-card p-5 space-y-4">
+    <section
+      data-facts
+      className="min-w-0 rounded-xl border border-border bg-card p-4 sm:p-5 space-y-4 [overflow-wrap:anywhere] [&_button]:h-auto [&_button]:min-h-10 [&_button]:max-w-full [&_button]:whitespace-normal"
+    >
       <header className="space-y-1">
         <h3 className="font-display text-lg">{t("citationAuthoring.facts.title")}</h3>
         <p className="text-xs text-muted-foreground max-w-3xl">
           {t("citationAuthoring.facts.intro")}
         </p>
+        <Button
+          data-refresh
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          type="button"
+          onClick={refresh}
+        >
+          {copy.refresh}
+        </Button>
+        {saving && (
+          <p role="status" className="text-sm">
+            {copy.busy}
+          </p>
+        )}
       </header>
-      {facts.isError ? (
+      {facts.isError || facts.isPaused ? (
         <p className="text-sm text-destructive">{t("citationAuthoring.facts.error")}</p>
       ) : facts.isPending ? (
         <p className="text-sm text-muted-foreground">{t("citationAuthoring.common.loading")}</p>
@@ -155,9 +432,9 @@ export function CitationBusinessFactsPanel({
                   {t("citationAuthoring.facts.version", { version: c.head.version })}
                 </span>
                 <span className="text-xs text-muted-foreground">
-                  {utcLabel(c.head.record.validFrom)} →{" "}
+                  {exactFactTime(c.head.record.validFrom)} →{" "}
                   {c.head.record.validUntil
-                    ? utcLabel(c.head.record.validUntil)
+                    ? exactFactTime(c.head.record.validUntil)
                     : t("citationAuthoring.facts.openEnded")}
                 </span>
                 <span className="text-[11px] text-muted-foreground">
@@ -170,16 +447,24 @@ export function CitationBusinessFactsPanel({
                 <Button
                   size="sm"
                   variant="outline"
-                  disabled={busy}
-                  onClick={() => {
-                    setIssues([]);
-                    setMsg(null);
-                    setDraft(correctionDraftFrom(c.head));
-                  }}
+                  disabled={locked}
+                  data-correct
+                  type="button"
+                  onClick={() => start(correctionDraftFrom(c.head))}
                 >
                   {t("citationAuthoring.facts.correct")}
                 </Button>
-                <Button size="sm" variant="ghost" disabled={busy} onClick={() => remove(c.head.id)}>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  type="button"
+                  disabled={locked}
+                  data-request-removal
+                  onClick={() => {
+                    setNotice(null);
+                    setRemoval(c.head);
+                  }}
+                >
                   {t("citationAuthoring.facts.removeVersion")}
                 </Button>
                 {c.versions.length > 1 ? (
@@ -198,9 +483,9 @@ export function CitationBusinessFactsPanel({
                   {c.versions.slice(1).map((v) => (
                     <li key={v.id}>
                       {t("citationAuthoring.facts.version", { version: v.version })} ·{" "}
-                      {v.record.value} · {utcLabel(v.record.validFrom)} →{" "}
+                      {v.record.value} · {exactFactTime(v.record.validFrom)} →{" "}
                       {v.record.validUntil
-                        ? utcLabel(v.record.validUntil)
+                        ? exactFactTime(v.record.validUntil)
                         : t("citationAuthoring.facts.openEnded")}
                     </li>
                   ))}
@@ -210,16 +495,40 @@ export function CitationBusinessFactsPanel({
           ))}
         </ul>
       )}
+      {removal && (
+        <div data-removal className="space-y-2 rounded-lg border border-destructive/40 p-3">
+          <p className="text-sm font-medium">{copy.removal}</p>
+          <Details title={copy.latest} record={removal.record} version={removal.version} />
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={busy}
+              data-dismiss-removal
+              onClick={() => setRemoval(null)}
+            >
+              {t("citationAuthoring.common.cancel")}
+            </Button>
+            <Button
+              type="button"
+              data-confirm-removal
+              variant="destructive"
+              disabled={busy || !readable}
+              onClick={remove}
+            >
+              {copy.remove}
+            </Button>
+          </div>
+        </div>
+      )}
       {!draft ? (
         <Button
           size="sm"
           variant="outline"
-          disabled={busy || facts.isPending}
-          onClick={() => {
-            setIssues([]);
-            setMsg(null);
-            setDraft(newFactDraft(crypto.randomUUID()));
-          }}
+          data-new
+          type="button"
+          disabled={locked || !readable}
+          onClick={() => start(newFactDraft(crypto.randomUUID()))}
         >
           {t("citationAuthoring.facts.new")}
         </Button>
@@ -228,11 +537,11 @@ export function CitationBusinessFactsPanel({
           className="space-y-3"
           onSubmit={(e) => {
             e.preventDefault();
-            void save();
+            preview();
           }}
         >
-          <fieldset className="grid gap-3 sm:grid-cols-4" disabled={busy}>
-            <label className="text-sm">
+          <fieldset className="grid min-w-0 gap-3 sm:grid-cols-4" disabled={busy || !!review}>
+            <label className="min-w-0 text-sm">
               {t("citationAuthoring.facts.kind")}
               <select
                 className={field}
@@ -247,10 +556,11 @@ export function CitationBusinessFactsPanel({
                 ))}
               </select>
             </label>
-            <label className="text-sm sm:col-span-3">
+            <label className="min-w-0 text-sm sm:col-span-3">
               {t("citationAuthoring.facts.value")}
               <input
                 className={field}
+                data-value
                 maxLength={1000}
                 required
                 value={draft.value}
@@ -261,11 +571,13 @@ export function CitationBusinessFactsPanel({
               {t("citationAuthoring.facts.validityUtc")}
             </p>
             {(["validFrom", "validUntil"] as const).map((k) => (
-              <label key={k} className="text-sm sm:col-span-2">
+              <label key={k} className="min-w-0 text-sm sm:col-span-2">
                 {t(`citationAuthoring.facts.${k}`)}
                 {/* UTC wall-clock view; the draft keeps the exact instant string until the visible value changes. */}
                 <input
                   className={field}
+                  data-validfrom={k === "validFrom" ? true : undefined}
+                  data-validuntil={k === "validUntil" ? true : undefined}
                   type="datetime-local"
                   step={1}
                   required={k === "validFrom"}
@@ -288,31 +600,76 @@ export function CitationBusinessFactsPanel({
               ))}
             </ul>
           ) : null}
+
+          {review && (
+            <div data-comparison className="space-y-3">
+              <p className="text-sm">{copy.purpose}</p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                {inspection?.head && (
+                  <Details
+                    title={copy.latest}
+                    version={inspection.head.version}
+                    record={inspection.head.record}
+                  />
+                )}
+                <Details title={copy.proposed} record={review.fact} />
+              </div>
+            </div>
+          )}
           <div className="flex flex-wrap gap-2">
-            <Button size="sm" type="submit" disabled={busy}>
-              {draft.expectedVersion > 0
-                ? t("citationAuthoring.facts.saveCorrection", {
-                    version: draft.expectedVersion + 1,
-                  })
-                : t("citationAuthoring.facts.save")}
-            </Button>
+            {review ? (
+              <>
+                <Button
+                  data-edit
+                  size="sm"
+                  type="button"
+                  variant="outline"
+                  disabled={busy || !!pending}
+                  onClick={() => start(draft)}
+                >
+                  {copy.edit}
+                </Button>
+                {inspection?.status === "ready" && !pending && !notice && (
+                  <Button data-confirm size="sm" type="button" disabled={busy} onClick={save}>
+                    {copy.confirm}
+                  </Button>
+                )}
+              </>
+            ) : (
+              <Button data-preview size="sm" type="submit" disabled={busy || !readable}>
+                {copy.preview}
+              </Button>
+            )}
             <Button
+              data-cancel
               size="sm"
               type="button"
               variant="ghost"
               disabled={busy}
-              onClick={() => setDraft(null)}
+              onClick={() => start(null)}
             >
               {t("citationAuthoring.common.cancel")}
             </Button>
           </div>
         </form>
       )}
-      {msg ? (
-        <p className={`text-xs ${msg.tone === "ok" ? "text-emerald-600" : "text-destructive"}`}>
-          {t(msg.key, msg.vars)}
+      {message && !saving && (
+        <p
+          data-fact-notice={message}
+          role={
+            ["saved", "observed", "removed", "unchanged"].includes(message) ? "status" : "alert"
+          }
+          className="text-sm rounded-lg border p-3"
+        >
+          {message === "saved" && verified
+            ? t("citationAuthoring.facts.saved", { version: verified.version })
+            : message === "capacity"
+              ? t("citationAuthoring.factError.capacity")
+              : message === "saved"
+                ? null
+                : copy[message]}
         </p>
-      ) : null}
+      )}
     </section>
   );
 }

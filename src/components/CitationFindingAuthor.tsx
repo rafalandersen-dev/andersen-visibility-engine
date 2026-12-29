@@ -1,3 +1,4 @@
+import { exactFactTime } from "@/lib/citation-fact-time";
 import { useEffect, useMemo, useReducer, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useT } from "@/i18n";
@@ -1381,7 +1382,7 @@ export function CitationFindingAuthor({
                                 <option key={v.id} value={v.id}>
                                   {t(`citationAuthoring.kind.${v.record.kind}`)} ·{" "}
                                   {v.record.value.slice(0, 50)} · v{v.version} ·{" "}
-                                  {v.record.validFrom.slice(0, 10)}
+                                  {exactFactTime(v.record.validFrom)}
                                 </option>
                               )),
                             )}
