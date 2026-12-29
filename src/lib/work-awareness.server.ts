@@ -1,3 +1,4 @@
+import { relevantSchedule } from "./saved-work";
 import { z } from "zod";
 import { readWorkspaceRow } from "./workspace.server";
 import { readPublicationApproval } from "./publication-approval.server";
@@ -40,13 +41,20 @@ export async function readWorkAwareness(
   z.string().uuid().parse(ownerId);
   const input = awarenessInput.parse(raw);
   const row = await readWorkspaceRow(ownerId);
-  const project = (row?.data.projects as Project[] | undefined)?.find(
+  const projects = (row?.data.projects as Project[] | undefined)?.filter(
     (p) => p.id === input.projectId,
   );
-  if (!row || !project) throw new Error("awareness_unavailable");
-  const assets = ((row.data.content ?? []) as ContentAsset[]).filter(
-    (a) => a.projectId === project.id,
-  );
+  if (!row || projects?.length !== 1) throw new Error("awareness_unavailable");
+  const project = projects[0];
+  const content = (row.data.content ?? []) as ContentAsset[];
+  const byId = new Map<string, ContentAsset>();
+  for (const asset of content)
+    if (asset.projectId === project.id) {
+      if (byId.has(asset.id)) throw new Error("awareness_unavailable");
+      byId.set(asset.id, asset);
+    }
+  if (content.some((a) => a.projectId !== project.id && byId.has(a.id)))
+    throw new Error("awareness_unavailable");
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const result = await supabaseAdmin
     .from("scheduled_publishes")
@@ -66,13 +74,11 @@ export async function readWorkAwareness(
   )
     throw new Error("awareness_unavailable");
   const queue = queueSchema.parse(result.data);
+  if (new Set(queue.map((q) => q.id)).size !== queue.length)
+    throw new Error("awareness_unavailable");
   const candidates = queue.filter((q) => {
-    const asset = assets.find((a) => a.id === q.asset_id);
-    if (!asset || asset.livePublishStatus === "published") return false;
-    return (
-      q.status === "review_required" ||
-      (q.status === "pending" && Date.parse(q.publish_at) <= now.getTime() + 86400000)
-    );
+    const asset = byId.get(q.asset_id);
+    return asset && relevantSchedule(asset, q, now.getTime() + 86400000);
   });
   const scope = { ownerId, projectId: project.id };
   const control = await readSchedulerControl(scope);
@@ -89,13 +95,14 @@ export async function readWorkAwareness(
     title: string;
     publishAt: string;
     state: "approval" | "resume";
+    held: boolean;
     late: boolean;
   }> = [];
   // Bound parallel read work; re-use the exact saved snapshot used for the list.
   for (let index = 0; index < selected.length; index += 10) {
     const group = await Promise.all(
       selected.slice(index, index + 10).map(async (q) => {
-        const asset = assets.find((a) => a.id === q.asset_id)!;
+        const asset = byId.get(q.asset_id)!;
         const approval = await readPublicationApproval(
           { ...scope, assetId: asset.id },
           { read: async () => row },
@@ -107,6 +114,7 @@ export async function readWorkAwareness(
           title: asset.title,
           publishAt: q.publish_at,
           state: approval.approved ? ("resume" as const) : ("approval" as const),
+          held: q.status === "review_required",
           late: Date.parse(q.publish_at) < now.getTime(),
         };
       }),
@@ -127,6 +135,8 @@ export async function readWorkAwareness(
   const latest = await readWorkspaceRow(ownerId);
   if (!latest || latest.rev !== row.rev) throw new Error("awareness_changed");
   return {
+    ownerId,
+    requestedPage: input.page,
     projectId: project.id,
     checkedAt: now.toISOString(),
     timeZone: schedule.timeZone,

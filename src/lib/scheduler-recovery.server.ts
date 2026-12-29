@@ -50,9 +50,9 @@ const workspaceSchema = z.object({
     .max(5000)
     .default([]),
 });
-type Response = { data: unknown; error: unknown };
+type Response = { data: unknown; error: unknown; count?: number | null };
 interface Query extends PromiseLike<Response> {
-  select(columns: string): Query;
+  select(columns: string, options?: { count: "exact" }): Query;
   eq(column: string, value: unknown): Query;
   limit(n: number): Query;
 }
@@ -74,8 +74,14 @@ export async function inspectSchedulerRecovery(
   const row = await deps.workspace(userId);
   if (!row) throw new Error("recovery_source_unavailable");
   const workspace = workspaceSchema.parse(row.data);
-  const project = workspace.projects.find((p) => p.id === projectId);
+  const projects = workspace.projects.filter((p) => p.id === projectId);
+  const project = projects.length === 1 ? projects[0] : undefined;
   if (!project) throw new Error("recovery_project_unavailable");
+  if (!Number.isSafeInteger(row.rev) || row.rev < 0) throw new Error("recovery_source_unavailable");
+  const checkWorkspace = async () => {
+    const fresh = await deps.workspace(userId);
+    if (!fresh || fresh.rev !== row.rev) throw new Error("recovery_source_unavailable");
+  };
   // Ownership is established from the authenticated account's workspace before
   // the service-role query, and every independent table read remains scoped.
   const leaseResult = await deps.db
@@ -86,20 +92,37 @@ export async function inspectSchedulerRecovery(
     .limit(2);
   if (leaseResult.error) throw new Error("recovery_source_unavailable");
   const lease = leaseSchema.parse(leaseResult.data)[0];
-  if (!lease) return { state: "absent" as const, checkedAt: now.toISOString() };
+  if (!lease) {
+    await checkWorkspace();
+    return { state: "absent" as const, checkedAt: now.toISOString() };
+  }
   const queueResult = await deps.db
     .from("scheduled_publishes")
-    .select("asset_id,status")
+    .select("asset_id,status", { count: "exact" })
     .eq("user_id", userId)
     .eq("project_id", projectId)
     .limit(1001);
-  if (queueResult.error) throw new Error("recovery_source_unavailable");
+  // A response can stop at the provider's page limit even if 1,001 were requested.
+  if (
+    queueResult.error ||
+    !Number.isSafeInteger(queueResult.count) ||
+    (queueResult.count ?? -1) < 0 ||
+    (queueResult.count ?? 1001) > 1000 ||
+    !Array.isArray(queueResult.data) ||
+    queueResult.data.length !== queueResult.count
+  )
+    throw new Error("recovery_source_unavailable");
   const queue = queueSchema.parse(queueResult.data);
   const saved = workspace.content.filter(
     (asset) => asset.projectId === projectId && asset.autoScheduledFor === lease.planned_period,
   );
   const savedIds = new Set(saved.map((asset) => asset.id));
-  if (savedIds.size !== saved.length) throw new Error("recovery_source_unavailable");
+  if (
+    savedIds.size !== saved.length ||
+    workspace.content.filter((a) => savedIds.has(a.id)).length !== saved.length
+  )
+    throw new Error("recovery_source_unavailable");
+  await checkWorkspace();
   const counts = {
     saved: saved.length,
     pending: 0,

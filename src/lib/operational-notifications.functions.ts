@@ -43,7 +43,9 @@ export const getSchedulerRecoveryFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ context, data }) => {
     try {
-      return await inspectSchedulerRecovery(context.userId as string, data.projectId);
+      const ownerId = context.userId as string;
+      const snapshot = await inspectSchedulerRecovery(ownerId, data.projectId);
+      return { ...snapshot, ownerId, projectId: data.projectId };
     } catch {
       throw new Error("Saved automation records are temporarily unavailable.");
     }

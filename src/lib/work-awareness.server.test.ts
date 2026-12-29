@@ -41,6 +41,8 @@ vi.mock("@/integrations/supabase/client.server", () => ({
   },
 }));
 import { readWorkAwareness } from "./work-awareness.server";
+import { scheduledUpdateIntent } from "./scheduled-published-updates";
+import type { ContentAsset } from "./types";
 const owner = "00000000-0000-4000-8000-000000000001";
 const now = new Date("2026-09-10T12:00:00Z");
 const asset = { id: "a", projectId: "p", title: "Saved draft", status: "Approved" };
@@ -56,6 +58,21 @@ const qrow = (status = "review_required", day = "01") => ({
   asset_id: "a",
   publish_at: `2026-09-${day}T12:00:00Z`,
   status,
+});
+const live = {
+  ...asset,
+  livePublishStatus: "published",
+  publishPlatform: "custom",
+  liveUrl: "https://site.invalid/saved",
+} as ContentAsset;
+const oldQueueId = "00000000-0000-4000-8000-000000000003";
+const update = {
+  ...live,
+  scheduledPublishedUpdate: scheduledUpdateIntent(live, qrow().id, "a".repeat(64)),
+};
+const withArticle = (article: ContentAsset) => ({
+  ...row(),
+  data: { ...row().data, content: [article] },
 });
 beforeEach(() => {
   vi.clearAllMocks();
@@ -107,7 +124,9 @@ describe("private live awareness", () => {
 
   it("includes old review holds despite browser Approved and reads exact saved approval", async () => {
     const result = await readWorkAwareness(owner, { projectId: "p", page: 0 }, now);
-    expect(result.approvals).toMatchObject([{ assetId: "a", state: "approval", late: true }]);
+    expect(result.approvals).toMatchObject([
+      { assetId: "a", state: "approval", held: true, late: true },
+    ]);
     expect(m.eq).toHaveBeenCalledWith("user_id", owner);
     expect(m.eq).toHaveBeenCalledWith("project_id", "p");
     const [scope, deps] = m.approval.mock.calls[0];
@@ -124,6 +143,83 @@ describe("private live awareness", () => {
       [],
     );
   });
+  it.each([true, false])(
+    "keeps the exact held update visible while paused, with saved approval %s",
+    async (approved) => {
+      m.workspace.mockResolvedValue(withArticle(update));
+      m.approval.mockResolvedValue({ approved });
+      m.control.mockResolvedValue({ engine: "paused" });
+      const stale = { ...qrow(), id: oldQueueId };
+      m.query.mockResolvedValue({ data: [stale, qrow()], count: 2, error: null });
+      const result = await readWorkAwareness(owner, { projectId: "p", page: 0 }, now);
+      expect(result.engine).toBe("paused");
+      expect(result.approvals).toEqual([
+        {
+          id: qrow().id,
+          assetId: update.id,
+          title: update.title,
+          publishAt: qrow().publish_at,
+          state: approved ? "resume" : "approval",
+          held: true,
+          late: true,
+        },
+      ]);
+      expect(m.approval).toHaveBeenCalledExactlyOnceWith(
+        { ownerId: owner, projectId: "p", assetId: update.id },
+        expect.objectContaining({ read: expect.any(Function) }),
+      );
+      expect(m.weekly).not.toHaveBeenCalled();
+    },
+  );
+  it("shows a pending live update at the 24-hour boundary only after approval is withdrawn", async () => {
+    m.workspace.mockResolvedValue(withArticle(update));
+    const pending = qrow("pending", "11");
+    m.query.mockResolvedValue({ data: [pending], count: 1, error: null });
+    m.approval.mockResolvedValueOnce({ approved: true }).mockResolvedValueOnce({ approved: false });
+    const read = () => readWorkAwareness(owner, { projectId: "p", page: 0 }, now);
+    expect((await read()).approvals).toEqual([]);
+    expect((await read()).approvals).toMatchObject([
+      { id: pending.id, assetId: update.id, state: "approval", held: false, late: false },
+    ]);
+    expect(m.approval).toHaveBeenCalledTimes(2);
+  });
+  it.each([
+    { reason: "missing intent", article: live, queue: [qrow()] },
+    {
+      reason: "an earlier live URL and a failed edit without update intent",
+      article: { ...live, livePublishStatus: "failed" as const },
+      queue: [qrow()],
+    },
+    { reason: "missing queue", article: update, queue: [] },
+    { reason: "other project", article: { ...update, projectId: "other" }, queue: [qrow()] },
+    { reason: "other article", article: update, queue: [{ ...qrow(), asset_id: "other" }] },
+    { reason: "distant update", article: update, queue: [qrow("pending", "12")] },
+    {
+      reason: "old booking",
+      article: update,
+      queue: [{ ...qrow("pending", "11"), id: oldQueueId }],
+    },
+  ])("excludes a live article with $reason before approval lookup", async ({ article, queue }) => {
+    m.workspace.mockResolvedValue(withArticle(article));
+    m.query.mockResolvedValue({ data: queue, count: queue.length, error: null });
+    const result = await readWorkAwareness(owner, { projectId: "p", page: 0 }, now);
+    expect(result.approvals).toEqual([]);
+    expect(m.approval).not.toHaveBeenCalled();
+  });
+  it.each(["project", "article"])(
+    "rejects a duplicate %s before checking approval",
+    async (kind) => {
+      const saved = row();
+      if (kind === "project") saved.data.projects.push({ ...saved.data.projects[0] });
+      else saved.data.content.push({ ...asset, title: "Conflicting saved title" });
+      m.workspace.mockResolvedValue(saved);
+      await expect(readWorkAwareness(owner, { projectId: "p", page: 0 }, now)).rejects.toThrow(
+        "awareness_unavailable",
+      );
+      expect(m.approval).not.toHaveBeenCalled();
+      if (kind === "project") expect(m.query).not.toHaveBeenCalled();
+    },
+  );
   it.each(["cancelled", "published", "publishing", "failed"])(
     "does not turn %s into an approval demand",
     async (status) => {

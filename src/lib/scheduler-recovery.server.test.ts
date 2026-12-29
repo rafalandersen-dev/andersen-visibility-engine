@@ -2,10 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { inspectSchedulerRecovery } from "./scheduler-recovery.server";
 const now = new Date("2026-09-07T10:00:00Z");
 let workspace: ReturnType<typeof vi.fn>, db: ReturnType<typeof makeDb>;
-let replies: Record<string, { data: unknown; error: unknown }>;
+let replies: Record<string, { data: unknown; error: unknown; count?: unknown }>;
 const queries: Array<{
   table: string;
   select?: string;
+  options?: { count: "exact" };
   filters: Array<[string, unknown]>;
   limit?: number;
 }> = [];
@@ -25,8 +26,9 @@ function makeDb() {
       const record = { table, filters: [] as Array<[string, unknown]> } as (typeof queries)[number];
       queries.push(record);
       const q = {
-        select(columns: string) {
+        select(columns: string, options?: { count: "exact" }) {
           record.select = columns;
+          record.options = options;
           return q;
         },
         eq(column: string, value: unknown) {
@@ -48,16 +50,17 @@ const run = (projectId = "p") =>
   inspectSchedulerRecovery("owner", projectId, now, { workspace, db } as Parameters<
     typeof inspectSchedulerRecovery
   >[3]);
+const freshWorkspace = () => ({
+  rev: 7,
+  data: {
+    projects: [{ id: "p", name: "Project", businessName: "Business" }],
+    content: [asset("saved"), asset("foreign", "other"), asset("earlier", "p", "2026-09")],
+  },
+});
 beforeEach(() => {
   queries.length = 0;
   db = makeDb();
-  workspace = vi.fn(async () => ({
-    rev: 7,
-    data: {
-      projects: [{ id: "p", name: "Project", businessName: "Business" }],
-      content: [asset("saved"), asset("foreign", "other"), asset("earlier", "p", "2026-09")],
-    },
-  }));
+  workspace = vi.fn(async () => freshWorkspace());
   replies = {
     auto_scheduler_leases: {
       error: null,
@@ -73,6 +76,7 @@ beforeEach(() => {
     },
     scheduled_publishes: {
       error: null,
+      count: 3,
       data: [
         { asset_id: "saved", status: "failed", last_error: "private provider response" },
         { asset_id: "foreign", status: "published" },
@@ -91,6 +95,11 @@ describe("read-only scheduler recovery inspection", () => {
         ["project_id", "p"],
       ]);
     expect(queries.map((q) => q.limit)).toEqual([2, 1001]);
+    expect(queries[1]).toMatchObject({
+      table: "scheduled_publishes",
+      select: "asset_id,status",
+      options: { count: "exact" },
+    });
     expect(report).toMatchObject({
       state: "review_required",
       plannedPeriod: "2026-10",
@@ -152,9 +161,45 @@ describe("read-only scheduler recovery inspection", () => {
       await expect(run()).rejects.toThrow("recovery_source_unavailable");
     },
   );
-  it("refuses a truncated queue snapshot instead of undercounting", async () => {
+  it("refuses a complete queue snapshot over the supported limit", async () => {
     replies.scheduled_publishes.data = Array(1001).fill({ asset_id: "saved", status: "pending" });
+    replies.scheduled_publishes.count = 1001;
     await expect(run()).rejects.toThrow();
+  });
+  it.each([
+    { rows: 1000, count: 1001 },
+    { rows: 0, count: 1 },
+    { rows: 2, count: 3 },
+    { rows: 2, count: 1 },
+    { rows: 0, count: null },
+    { rows: 0, count: undefined },
+    { rows: 2, count: "2" },
+    { rows: 2, count: 2.5 },
+    { rows: 0, count: -1 },
+  ])("rejects $rows returned queue rows with count $count", async ({ rows, count }) => {
+    replies.scheduled_publishes = {
+      error: null,
+      count,
+      data: Array(rows).fill({ asset_id: "saved", status: "pending" }),
+    };
+    await expect(run()).rejects.toThrow("recovery_source_unavailable");
+  });
+  it("does not mistake missing queue data for a verified zero", async () => {
+    replies.scheduled_publishes = { error: null, count: 0, data: null };
+    await expect(run()).rejects.toThrow("recovery_source_unavailable");
+  });
+  it.each([0, 1000])("accepts exactly %i queue rows and checks the final row", async (count) => {
+    replies.scheduled_publishes = {
+      error: null,
+      count,
+      data: Array.from({ length: count }, (_, i) => ({
+        asset_id: i === count - 1 ? "saved" : `earlier-${i}`,
+        status: "review_required",
+      })),
+    };
+    expect(await run()).toMatchObject({
+      counts: { saved: 1, review_required: count === 0 ? 0 : 1, failed: 0 },
+    });
   });
   it("refuses ambiguous duplicate leases", async () => {
     replies.auto_scheduler_leases.data = Array(2).fill(
@@ -185,3 +230,33 @@ describe("read-only scheduler recovery inspection", () => {
     await expect(run()).rejects.toThrow("recovery_source_unavailable");
   });
 });
+
+it.each(["changed", "gone", "empty"] as const)(
+  "rejects an inspection whose workspace changed during the reads (%s)",
+  async (mode) => {
+    if (mode === "empty") replies.auto_scheduler_leases.data = [];
+    const current = freshWorkspace();
+    workspace
+      .mockResolvedValueOnce(current)
+      .mockResolvedValueOnce(mode === "gone" ? null : { ...current, rev: 8 });
+    await expect(run()).rejects.toThrow("recovery_source_unavailable");
+  },
+);
+it("refuses duplicate projects before querying", async () => {
+  const current = freshWorkspace();
+  current.data.projects.push({ ...current.data.projects[0] });
+  workspace.mockResolvedValue(current);
+  await expect(run()).rejects.toThrow("recovery_project_unavailable");
+  expect(queries).toHaveLength(0);
+});
+it.each(["another-project", "earlier-month"])(
+  "rejects ambiguous targets even outside the selected period (%s)",
+  async (scope) => {
+    const current = freshWorkspace();
+    current.data.content.push(
+      scope === "another-project" ? asset("saved", "other") : asset("saved", "p", "2026-09"),
+    );
+    workspace.mockResolvedValue(current);
+    await expect(run()).rejects.toThrow("recovery_source_unavailable");
+  },
+);
