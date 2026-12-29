@@ -7,7 +7,8 @@ import {
   saveProjectKnowledgeDocument,
   revertProjectKnowledgeRecord,
 } from "./project-knowledge.server";
-import type { KnowledgeSource } from "./project-knowledge";
+import type { KnowledgeSource, KnowledgeRecord } from "./project-knowledge";
+import { knowledgeRestoreHash } from "./knowledge-restore";
 const scope = { ownerId: "00000000-0000-4000-8000-000000000001", projectId: "p" };
 const source: KnowledgeSource = {
   ...scope,
@@ -57,8 +58,8 @@ describe("server project-knowledge boundary", () => {
     ).rejects.toThrow("format");
     expect(rpc).toHaveBeenCalledTimes(1);
   });
-  it("does not restore a record whose source was replaced", async () => {
-    const record = {
+  describe("restore checks at the final server read", () => {
+    const older: KnowledgeRecord = {
       ...scope,
       id: "00000000-0000-4000-8000-000000000003",
       revision: 1,
@@ -73,17 +74,87 @@ describe("server project-knowledge boundary", () => {
       updatedAt: source.observedAt,
       reviewedAt: source.observedAt,
     };
-    const rpc = vi
-      .fn()
-      .mockResolvedValueOnce({
-        data: { sources: [{ ...source, revision: 2 }], records: [{ ...record, revision: 2 }] },
-        error: null,
-      })
-      .mockResolvedValueOnce({ data: [record], error: null });
-    await expect(revertProjectKnowledgeRecord(scope, record.id, 2, 1, rpc)).rejects.toThrow(
-      "could not be confirmed",
-    );
-    expect(rpc).toHaveBeenCalledTimes(2);
+    const current = { ...older, revision: 2, value: "Direct" };
+    const checked = { current, source, target: older };
+    const state = { sources: [source], records: [current] };
+    const rpcFor = (latest: unknown, history: unknown = [older]) =>
+      vi.fn(async (name: string, args: Record<string, unknown>) => {
+        if (name === "read_project_knowledge_history") return { data: history, error: null };
+        if (name === "read_project_knowledge") return { data: latest, error: null };
+        if (name === "save_project_knowledge") return { data: args.p_payload, error: null };
+        throw Error("unexpected operation");
+      });
+    it.each([
+      ["source replacement", { ...state, sources: [{ ...source, revision: 2 }] }],
+      ["revocation", { ...state, sources: [{ ...source, status: "revoked" }] }],
+      ["changed source", { ...state, sources: [{ ...source, fingerprint: "b".repeat(64) }] }],
+      ["changed current", { ...state, records: [{ ...current, value: "Changed" }] }],
+      ["newer revision", { ...state, records: [{ ...current, revision: 3 }] }],
+      ["missing record", { ...state, records: [] }],
+      [
+        "conflicting record",
+        {
+          ...state,
+          records: [
+            current,
+            { ...older, id: "00000000-0000-4000-8000-000000000004", value: "Conflicting" },
+          ],
+        },
+      ],
+    ] as const)("refuses %s without attempting a write", async (_name, latest) => {
+      const rpc = rpcFor(latest);
+      await expect(
+        revertProjectKnowledgeRecord(
+          scope,
+          older.id,
+          2,
+          1,
+          await knowledgeRestoreHash(checked),
+          rpc,
+        ),
+      ).rejects.toThrow("could not be confirmed");
+      expect(rpc.mock.calls.map(([name]) => name)).toEqual([
+        "read_project_knowledge_history",
+        "read_project_knowledge",
+      ]);
+    });
+    it("refuses an altered historical payload under the inspected revision", async () => {
+      const rpc = rpcFor(state, [{ ...older, locator: "Different evidence" }]);
+      await expect(
+        revertProjectKnowledgeRecord(
+          scope,
+          older.id,
+          2,
+          1,
+          await knowledgeRestoreHash(checked),
+          rpc,
+        ),
+      ).rejects.toThrow("could not be confirmed");
+      expect(rpc).toHaveBeenCalledTimes(2);
+    });
+    it("checks source eligibility and expiration against the server clock even for a matching hash", async () => {
+      vi.useFakeTimers();
+      vi.setSystemTime(new Date("2026-12-29T10:00:00Z"));
+      for (const pair of [
+        { ...checked, source: { ...source, status: "revoked" as const } },
+        { ...checked, source: { ...source, revision: 2 } },
+        { ...checked, source: { ...source, observedAt: "2027-01-01T00:00:00Z" } },
+        { ...checked, target: { ...older, validUntil: "2026-12-29T10:00:00Z" } },
+      ]) {
+        const rpc = rpcFor({ records: [current], sources: [pair.source] }, [pair.target]);
+        await expect(
+          revertProjectKnowledgeRecord(
+            scope,
+            older.id,
+            2,
+            1,
+            await knowledgeRestoreHash(pair),
+            rpc,
+          ),
+        ).rejects.toThrow("could not be confirmed");
+        expect(rpc).toHaveBeenCalledTimes(2);
+      }
+    });
   });
   it("always forwards the authenticated scope and refuses mismatched stored records", async () => {
     const rpc = vi

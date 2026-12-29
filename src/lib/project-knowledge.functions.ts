@@ -91,8 +91,12 @@ export const readKnowledgeDocumentFn = createServerFn({ method: "POST" })
 
 export const readProjectKnowledgeFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((v: unknown) => project.parse(v))
+  .inputValidator((v: unknown) =>
+    project.extend({ expectedOwnerId: z.string().uuid().optional() }).parse(v),
+  )
   .handler(async ({ data, context }) => {
+    if (data.expectedOwnerId !== undefined && data.expectedOwnerId !== context.userId)
+      throw Error("knowledge_owner_changed");
     const { readProjectKnowledge } = await import("./project-knowledge.server");
     return readProjectKnowledge({ ownerId: context.userId, projectId: data.projectId });
   });
@@ -275,10 +279,13 @@ export const knowledgeHistoryFn = createServerFn({ method: "POST" })
         id: z.string().uuid(),
         kind: z.enum(["source", "record"]),
         before: revision.optional(),
+        expectedOwnerId: z.string().uuid().optional(),
       })
       .parse(v),
   )
   .handler(async ({ data, context }) => {
+    if (data.expectedOwnerId !== undefined && data.expectedOwnerId !== context.userId)
+      throw Error("knowledge_owner_changed");
     const { readProjectKnowledgeHistory } = await import("./project-knowledge.server");
     return readProjectKnowledgeHistory(
       { ownerId: context.userId, projectId: data.projectId },
@@ -290,13 +297,24 @@ export const knowledgeHistoryFn = createServerFn({ method: "POST" })
 
 export const revertProjectKnowledgeFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((v: unknown) => item.extend({ restoreRevision: revision }).parse(v))
+  .inputValidator((v: unknown) =>
+    item
+      .extend({
+        restoreRevision: revision,
+        expectedOwnerId: z.string().uuid(),
+        expectedReviewHash: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .parse(v),
+  )
   .handler(async ({ data, context }) => {
-    const { revertProjectKnowledgeRecord } = await import("./project-knowledge.server");
+    const { revertProjectKnowledgeRecord, KnowledgeUnavailableError } =
+      await import("./project-knowledge.server");
+    if (data.expectedOwnerId !== context.userId) throw new KnowledgeUnavailableError();
     return revertProjectKnowledgeRecord(
       { ownerId: context.userId, projectId: data.projectId },
       data.id,
       data.expectedRevision,
       data.restoreRevision,
+      data.expectedReviewHash,
     );
   });
