@@ -23,6 +23,7 @@ import {
   saveWorkspaceNow,
 } from "@/lib/store";
 import { useAppLanguage, useT } from "@/i18n";
+import { planBaseLabel, planCopy } from "@/i18n/owner-allowance";
 import {
   billingCountryLabel,
   billingFeatureLabel,
@@ -788,7 +789,7 @@ function BillingPage() {
           </div>
           <div>
             <div className="font-display text-lg">{t("billing.owner.title")}</div>
-            <p className="text-sm text-muted-foreground">{t("billing.owner.desc")}</p>
+            <p className="text-sm text-muted-foreground">{planCopy[locale].owner}</p>
           </div>
         </div>
       ) : null}
@@ -832,11 +833,7 @@ function BillingPage() {
                   : "billingScreen.publishingOff",
               )}
             </Tag>
-            <Tag>
-              {t("billingScreen.contentMonthly", {
-                n: PLAN_LIMITS[limitsPlanId].monthlyContentGenerations,
-              })}
-            </Tag>
+            <Tag>{planBaseLabel(locale, verifiedPlanId)}</Tag>
           </div>
         ) : null}
         {summary && !verifiedPaid ? (
