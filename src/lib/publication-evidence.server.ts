@@ -8,6 +8,7 @@ import {
   outcomeDataSchema,
   evidenceRowSchema,
   observationFromImport,
+  observationImportHash,
   type OutcomeData,
 } from "./publication-evidence";
 import {
@@ -231,19 +232,31 @@ export async function readPublicationSnapshot(target: Scope, id: string, rpc?: K
     .parse(result);
   return { markdown: parsed.markdown, json: JSON.stringify(result) };
 }
-export async function linkPublicationObservation(target: Scope, id: string, importId: string) {
+export async function linkPublicationObservation(
+  target: Scope,
+  id: string,
+  importId: string,
+  expectedImportHash: string,
+) {
   const s = scopeSchema.parse(target);
   z.string().uuid().parse(id);
-  z.string().max(100).parse(importId);
-  const publication = (await readPublicationEvidence(s, 0, undefined, id)).items[0];
-  if (!publication) throw Error("publication_evidence_missing");
+  z.string().max(100).regex(/\S/).parse(importId);
+  const { items } = await readPublicationEvidence(s, 0, undefined, id);
+  if (items.length !== 1 || items[0].id.toLowerCase() !== id.toLowerCase())
+    throw Error("publication_evidence_missing");
+  const publication = items[0];
   const { readWorkspaceRow } = await import("./workspace.server");
   const workspace = await readWorkspaceRow(s.ownerId);
-  const project = (workspace?.data.projects as Project[] | undefined)?.find(
+  // A saved import ID must resolve unambiguously inside the exact project.
+  const projects = (workspace?.data.projects as Project[] | undefined)?.filter(
     (p) => p.id === s.projectId,
   );
-  const imp = project?.gscLite?.imports.find((i) => i.id === importId);
-  if (!imp) throw Error("observation_import_missing");
+  if (projects?.length !== 1) throw Error("observation_import_missing");
+  const matches = projects[0].gscLite?.imports?.filter((i) => i.id === importId);
+  if (matches?.length !== 1) throw Error("observation_import_missing");
+  const imp = matches[0];
+  if ((await observationImportHash(imp)) !== expectedImportHash)
+    throw Error("observation_import_changed");
   const observation = observationFromImport(imp, publication);
   if (
     (await call("link_publication_observation", {

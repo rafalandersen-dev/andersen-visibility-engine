@@ -36,7 +36,10 @@ function CoverageProject({ ownerId, project }: { ownerId: string; project: Proje
   const [publicationPage, setPublicationPage] = useState(0);
   const publications = useQuery({
     queryKey: ["coverage-publications", ownerId, projectId, publicationPage],
-    queryFn: () => readPublicationEvidenceFn({ data: { projectId, page: publicationPage } }),
+    queryFn: () =>
+      readPublicationEvidenceFn({
+        data: { expectedOwnerId: ownerId, projectId, page: publicationPage },
+      }),
     staleTime: 0,
   });
   const rows =

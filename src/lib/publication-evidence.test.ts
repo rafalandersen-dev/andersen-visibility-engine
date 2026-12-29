@@ -333,19 +333,176 @@ describe("publication evidence transport boundary", () => {
   });
 });
 describe("later measurements", () => {
+  const compareWithAttempts = (
+    first: ReturnType<typeof observationFromImport>,
+    later: ReturnType<typeof observationFromImport>,
+    attempts: string[],
+  ) =>
+    comparePublicationObservations(
+      first,
+      later,
+      { ...pub, otherPublicationAttemptsAt: attempts },
+      now,
+    );
+  const earlier = observationFromImport(imp("2026-08-08", "2026-08-14"), pub, now);
+  const later = observationFromImport(imp(), pub, now);
+  const current = { ...pub, otherPublicationAttemptsAt: [] as string[] };
+  it.each([
+    "2026-09-01T00:00:00",
+    "2026-09-01T00:00:00.0000001Z",
+    "2026-09-01T00:00:00+02:95",
+    "2026-09-10T00:00:01Z",
+    "2026-09-09T20:00:00.000001-04:00",
+  ])("rejects malformed or future imports at link and comparison time (%s)", (importedAt) => {
+    expect(() => observationFromImport({ ...imp(), importedAt }, pub, now)).toThrow();
+    expect(compareWithAttempts(earlier, { ...later, importedAt }, []).comparable).toBe(false);
+    expect(compareWithAttempts({ ...earlier, importedAt }, later, []).comparable).toBe(false);
+  });
+  it.each([
+    "2026-08-15T12:00:00",
+    "2026-08-15T12:00:00.0000001Z",
+    "2026-08-15T12:00:00+02:95",
+    "2026-09-10T00:00:01Z",
+    "2026-09-10T02:00:00.000001+02:00",
+  ])("rejects malformed or future publication receipts (%s)", (publishedAt) => {
+    const record = { ...current, outcomeData: { ...pub.outcomeData!, publishedAt } };
+    expect(() => observationFromImport(imp("2026-08-08", "2026-08-14"), record, now)).toThrow();
+    expect(comparePublicationObservations(earlier, later, record, now).comparable).toBe(false);
+  });
+  it("allows equality with the observation clock across offsets, down to the microsecond", () => {
+    const record = {
+      ...current,
+      outcomeData: { ...pub.outcomeData!, publishedAt: "2026-09-10T02:00:00.000000+02:00" },
+    };
+    expect(observationFromImport(imp(), record, now).relation).toBe("before");
+    const importedAt = "2026-09-09T20:00:00.000000-04:00";
+    const atBoundary = observationFromImport({ ...imp(), importedAt }, pub, now);
+    expect(compareWithAttempts(earlier, atBoundary, []).comparable).toBe(true);
+  });
+  it.each([
+    { windowStart: "2026-08-22" }, // one day labelled seven
+    { windowEnd: "2026-08-24" },
+    { windowStart: "2026-08-15", windowEnd: "2026-08-21" },
+    { windowStart: "2026-08-14", windowEnd: "2026-08-20" },
+    { importedAt: "2026-08-22T23:59:59.999999Z" },
+    { importedAt: "2026-08-23T00:30:00+02:00" },
+    { importedAt: "2026-09-10T00:00:01Z" },
+    { metrics: { ...later.metrics, position: 0 } },
+    { metrics: { ...later.metrics, clicks: 250 } },
+    { metrics: { ...later.metrics, clicks: 0.5 } },
+    { metrics: { ...later.metrics, impressions: 12.5 } },
+    { metrics: { ...later.metrics, impressions: Number.MAX_SAFE_INTEGER + 1 } },
+  ])("retains historical data but withholds misleading changes %o", (patch) => {
+    const row = observationSchema.parse({ ...later, ...patch });
+    const original = structuredClone(row);
+    expect(compareWithAttempts(earlier, row, [])).toEqual({
+      comparable: false,
+      reason: "incomparable_windows",
+    });
+    expect(row).toEqual(original);
+  });
+  it("rechecks both periods even if the same wrong length was recorded", () => {
+    expect(
+      compareWithAttempts({ ...earlier, windowDays: 1 }, { ...later, windowDays: 1 }, [])
+        .comparable,
+    ).toBe(false);
+    expect(
+      compareWithAttempts({ ...earlier, metrics: { ...earlier.metrics, clicks: 80 } }, later, [])
+        .comparable,
+    ).toBe(false);
+    expect(
+      compareWithAttempts(
+        { ...earlier, windowStart: "2026-08-09", windowEnd: "2026-08-15" },
+        later,
+        [],
+      ).comparable,
+    ).toBe(false);
+  });
+  it.each(["sc-domain:other.example", "https://example.com/other/", "invalid"])(
+    "rejects matching but inapplicable properties %s",
+    (selectedSiteUrl) => {
+      expect(
+        compareWithAttempts({ ...earlier, selectedSiteUrl }, { ...later, selectedSiteUrl }, [])
+          .comparable,
+      ).toBe(false);
+    },
+  );
+  it.each([
+    "https://example.com/article/",
+    "https://example.com/other",
+    "https://example.com/article?lang=en",
+  ])("insists on the actual published page %s", (liveUrl) => {
+    const record = { ...current, outcomeData: { ...pub.outcomeData!, liveUrl } };
+    expect(comparePublicationObservations(earlier, later, record, now).comparable).toBe(false);
+  });
+  it.each(["unknown", "started", "rejected"] as const)(
+    "requires confirmation, even with two readings and an old URL (%s)",
+    (outcome) => {
+      expect(
+        comparePublicationObservations(earlier, later, { ...current, outcome }, now).comparable,
+      ).toBe(false);
+    },
+  );
+  it.each([
+    null,
+    "2026-08-15T10:00:00",
+    "2026-09-31T12:00:00Z",
+    "2026-08-15T00:15:00+01:00",
+    "2026-08-15T23:15:00-01:00",
+  ])("validates the published day in UTC %s", (publishedAt) => {
+    const record = { ...current, outcomeData: { ...pub.outcomeData!, publishedAt } };
+    expect(comparePublicationObservations(earlier, later, record, now).comparable).toBe(false);
+  });
+  it.each([
+    "2026-08-01T00:00:00",
+    "2026-02-30T12:00:00Z",
+    "2026-08-01T01:00:00+04:95",
+    "2026-09-10T00:00:01Z",
+    "2026-09-10T02:00:00.000001+02:00",
+  ])("rejects ambiguous or future competing timestamp %s even outside the interval", (at) => {
+    expect(compareWithAttempts(earlier, later, [at])).toEqual({
+      comparable: false,
+      reason: "another_publication",
+    });
+  });
+  it("accepts full-day closure and a UTC-offset receipt at microsecond precision", () => {
+    const record = {
+      ...current,
+      outcomeData: { ...pub.outcomeData!, publishedAt: "2026-08-16T00:59:59.999999+01:00" },
+    };
+    expect(
+      comparePublicationObservations(
+        earlier,
+        {
+          ...later,
+          importedAt: "2026-08-23T02:00:00+02:00",
+          metrics: { clicks: 18, impressions: 300, ctr: 6, position: 2 },
+        },
+        record,
+        now,
+      ),
+    ).toMatchObject({
+      comparable: true,
+      clickChange: 16,
+      impressionChange: 250,
+      tentative: true,
+      causal: false,
+    });
+  });
   it.each([
     ["2026-08-07T23:30:00-02:00", false], // UTC Aug 8: inside the first day
     ["2026-08-23T00:30:00+02:00", false], // UTC Aug 22: inside the last day
     ["2026-08-08T00:30:00+02:00", true], // UTC Aug 7: before the window
     ["2026-08-22T23:30:00-02:00", true], // UTC Aug 23: after the window
+    ["2026-09-10T02:00:00.000000+02:00", true], // Exactly now
     ["unreadable", false],
   ])("compares competing receipt %s on the observation UTC-day basis", (at, comparable) => {
     const before = observationFromImport(imp("2026-08-08", "2026-08-14"), pub, now);
     const after = observationFromImport(imp(), pub, now);
-    expect(comparePublicationObservations(before, after, [at]).comparable).toBe(comparable);
+    expect(compareWithAttempts(before, after, [at]).comparable).toBe(comparable);
     if (Number.isFinite(Date.parse(at))) {
-      expect(comparePublicationObservations(before, after, [at])).toEqual(
-        comparePublicationObservations(before, after, [new Date(at).toISOString()]),
+      expect(compareWithAttempts(before, after, [at])).toEqual(
+        compareWithAttempts(before, after, [new Date(at).toISOString()]),
       );
     }
   });
@@ -430,39 +587,28 @@ describe("later measurements", () => {
   it("requires matching windows and distinguishes low volume from zero or causal proof", () => {
     const before = observationFromImport(imp("2026-08-08", "2026-08-14"), pub, now),
       after = observationFromImport(imp(), pub, now);
-    expect(comparePublicationObservations(before, after, [])).toMatchObject({
+    expect(compareWithAttempts(before, after, [])).toMatchObject({
       comparable: true,
       causal: false,
       tentative: true,
       lowVolume: true,
       clickChange: 0,
     });
-    expect(comparePublicationObservations(before, after, ["2026-08-10T10:00:00Z"]).comparable).toBe(
-      false,
-    );
+    expect(compareWithAttempts(before, after, ["2026-08-10T10:00:00Z"]).comparable).toBe(false);
     expect(
-      comparePublicationObservations(
-        before,
-        { ...after, selectedSiteUrl: "https://example.com/" },
-        [],
-      ).comparable,
+      compareWithAttempts(before, { ...after, selectedSiteUrl: "https://example.com/" }, [])
+        .comparable,
     ).toBe(false);
     expect(
-      comparePublicationObservations(
+      compareWithAttempts(
         { ...before, declaredImportSource: "manual_csv" },
         { ...after, declaredImportSource: "manual_csv" },
         [],
       ).comparable,
     ).toBe(false);
-    expect(comparePublicationObservations(before, { ...after, windowDays: 6 }, []).comparable).toBe(
-      false,
-    );
-    expect(comparePublicationObservations(before, after, ["2026-08-20T10:00:00Z"]).comparable).toBe(
-      false,
-    );
-    expect(
-      comparePublicationObservations(before, { ...after, truncated: true }, []).comparable,
-    ).toBe(false);
+    expect(compareWithAttempts(before, { ...after, windowDays: 6 }, []).comparable).toBe(false);
+    expect(compareWithAttempts(before, after, ["2026-08-20T10:00:00Z"]).comparable).toBe(false);
+    expect(compareWithAttempts(before, { ...after, truncated: true }, []).comparable).toBe(false);
   });
 });
 

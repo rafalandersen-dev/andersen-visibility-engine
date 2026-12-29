@@ -30,6 +30,9 @@ type Q = {
 };
 const h = vi.hoisted(() => ({
   queries: {} as Record<string, unknown>,
+  publicationQueries: {} as Record<string, () => Promise<unknown>>,
+  readPage: vi.fn(),
+  readSnapshot: vi.fn(),
   state: { opportunities: [] as unknown[], content: [] as unknown[] },
 }));
 vi.mock("@/i18n", () => ({
@@ -38,8 +41,19 @@ vi.mock("@/i18n", () => ({
     vars ? `${key} ${Object.values(vars).join(" ")}` : key,
 }));
 vi.mock("@tanstack/react-query", () => ({
-  useQuery: ({ queryKey, enabled }: { queryKey: unknown[]; enabled?: boolean }) =>
-    enabled === false
+  useQuery: ({
+    queryKey,
+    enabled,
+    queryFn,
+  }: {
+    queryKey: unknown[];
+    enabled?: boolean;
+    queryFn: () => Promise<unknown>;
+  }) => {
+    const name = String(queryKey[0]);
+    if (name === "publication-evidence" || name === "publication-snapshot")
+      h.publicationQueries[name] = queryFn;
+    return enabled === false
       ? {
           data: undefined,
           isError: false,
@@ -55,7 +69,8 @@ vi.mock("@tanstack/react-query", () => ({
           isPending: true,
           isFetching: true,
           refetch: vi.fn(),
-        }),
+        });
+  },
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
 }));
 vi.mock("@/lib/citation-protocol.functions", () => ({ readResolvedCapturesFn: vi.fn() }));
@@ -77,8 +92,8 @@ vi.mock("@/lib/citation-change.functions", () => ({
   revokeInspectionAssignmentFn: vi.fn(),
 }));
 vi.mock("@/lib/publication-evidence.functions", () => ({
-  readPublicationEvidenceFn: vi.fn(),
-  readPublicationSnapshotFn: vi.fn(),
+  readPublicationEvidenceFn: h.readPage,
+  readPublicationSnapshotFn: h.readSnapshot,
 }));
 vi.mock("@/lib/citation-record.functions", () => ({
   getCitationFindingFn: vi.fn(),
@@ -162,10 +177,24 @@ const render = (initialState?: ForwardState) =>
   );
 const reset = () => {
   h.queries = {};
+  h.publicationQueries = {};
+  h.readPage.mockReset();
+  h.readSnapshot.mockReset();
   h.state = { opportunities: [], content: [] };
 };
 
 describe("forward panel — honest states and real controls", () => {
+  it("binds each attempt page to the displayed owner and project", async () => {
+    reset();
+    h.readPage
+      .mockResolvedValueOnce({ items: [{ id: PUB }], total: 2 })
+      .mockResolvedValueOnce({ items: [{ id: ROW }], total: 2 });
+    render();
+    await h.publicationQueries["publication-evidence"]();
+    expect(h.readPage.mock.calls).toEqual(
+      [0, 1].map((page) => [{ data: { expectedOwnerId: OWNER, projectId: "proj_a", page } }]),
+    );
+  });
   it("renders the authority note, loading, and the empty finding state; never a fabricated task", () => {
     reset();
     let html = render();
@@ -677,7 +706,7 @@ describe("forward panel — honest states and real controls", () => {
     expect(html).toContain("citationForward.readiness.baselineMissing 1");
     expect(html).not.toContain("citationForward.improvement.status.owner_attested");
   });
-  it("detail (pre-opened seam): pinned rows with LIVE link state, task state from the store, the inspection block with a noopener link, three explicit results and the negative note", () => {
+  it("detail (pre-opened seam): pinned rows with LIVE link state, task state from the store, the inspection block with a noopener link, three explicit results and the negative note", async () => {
     reset();
     h.state = {
       opportunities: [
@@ -729,6 +758,12 @@ describe("forward panel — honest states and real controls", () => {
       }),
     );
     expect(html).toContain('aria-pressed="true"');
+    // Snapshot requests stay dormant until opened. Exercise the registered callback separately.
+    expect(h.readSnapshot).not.toHaveBeenCalled();
+    await h.publicationQueries["publication-snapshot"]();
+    expect(h.readSnapshot).toHaveBeenCalledWith({
+      data: { expectedOwnerId: OWNER, projectId: "proj_a", id: PUB },
+    });
     // The pinned row is v2 while the head is v3: shown as superseded, never silently moved to the head.
     expect(html).toContain("citationForward.findings.state.superseded");
     expect(html).toContain("citationForward.findings.pinned 2 3");

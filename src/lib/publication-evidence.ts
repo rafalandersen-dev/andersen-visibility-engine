@@ -1,5 +1,7 @@
 import { gscPageUrl, gscPageInProperty, safeGscRow, MAX_ROWS_PER_IMPORT } from "./gsc";
 import { z } from "zod";
+import { claimAtOrAfterSlot } from "./schedule-instant";
+import { stableStringify } from "./workspace-entities";
 import { assembleContentAsset } from "./content-assembler";
 import { publicationVersion } from "./publication-version";
 import { shopifyBlogFor, wpPostTypeFor } from "./publish-targets";
@@ -174,12 +176,33 @@ export const evidenceRowSchema = z.object({
     .max(20),
 });
 export type PublicationEvidence = z.infer<typeof evidenceRowSchema>;
+// Bind the owner's choice to its contents across ordinary JSON rehydration.
+// This is separate from the database's digest of the stored JSONB document.
+export async function observationImportHash(imp: GscImport): Promise<string> {
+  const bytes = new TextEncoder().encode(stableStringify(imp));
+  if (bytes.length > 2000000) throw Error("observation_import_limit");
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (v) => v.toString(16).padStart(2, "0")).join("");
+}
+
+function observedBy(instant: string, now: Date): boolean {
+  return (
+    typeof instant === "string" &&
+    now instanceof Date &&
+    Number.isFinite(now.getTime()) &&
+    claimAtOrAfterSlot(instant, now.toISOString())
+  );
+}
 export function observationFromImport(
   imp: GscImport,
   publication: Pick<PublicationEvidence, "outcome" | "outcomeData">,
   now = new Date(),
 ): PublicationObservation {
-  if (publication.outcome !== "published" || !publication.outcomeData?.publishedAt)
+  if (
+    publication.outcome !== "published" ||
+    !publication.outcomeData?.publishedAt ||
+    !observedBy(publication.outcomeData.publishedAt, now)
+  )
     throw Error("publication_unconfirmed");
   if (imp.integrityVersion !== 2) throw Error("observation_legacy_import");
   if (!Array.isArray(imp.rows) || imp.rows.length > MAX_ROWS_PER_IMPORT)
@@ -194,8 +217,7 @@ export function observationFromImport(
     start > end ||
     end >= now.toISOString().slice(0, 10) ||
     Date.parse(imp.importedAt) < Date.parse(end) + 86400000 ||
-    !Number.isFinite(Date.parse(imp.importedAt)) ||
-    Date.parse(imp.importedAt) > now.getTime()
+    !observedBy(imp.importedAt, now)
   )
     throw Error("observation_window_unavailable");
   const relation = end < publishedDay ? "before" : start > publishedDay ? "later" : null;
@@ -235,12 +257,46 @@ export function observationFromImport(
     publicationTimeBasis: "UTC_day_excluded;source_timezone_unspecified",
   });
 }
+// Preserve immutable observations as recorded, including older, less strict
+// records. Re-establish eligibility before calculating a change from them.
+function usableObservation(row: PublicationObservation, publishedDay: string, now: Date) {
+  const { windowStart, windowEnd, windowDays, importedAt, metrics, page } = row;
+  if (
+    !observationSchema.safeParse(row).success ||
+    !observedBy(importedAt, now) ||
+    Date.parse(importedAt) < Date.parse(windowEnd) + 86400000 ||
+    Date.parse(windowEnd) - Date.parse(windowStart) !== (windowDays - 1) * 86400000 ||
+    (row.relation === "before" ? windowEnd >= publishedDay : windowStart <= publishedDay) ||
+    !row.selectedSiteUrl ||
+    !gscPageInProperty(page, row.selectedSiteUrl) ||
+    metrics.clicks > metrics.impressions
+  )
+    return false;
+  const safe = safeGscRow({ type: "page", page, ...metrics });
+  return (["clicks", "impressions", "ctr", "position"] as const).every(
+    (key) => safe[key] === metrics[key],
+  );
+}
+
 export function comparePublicationObservations(
   before: PublicationObservation,
   after: PublicationObservation,
-  otherPublicationAt: string[],
+  publication: Pick<PublicationEvidence, "outcome" | "outcomeData" | "otherPublicationAttemptsAt">,
+  now = new Date(),
 ) {
+  const { outcome, outcomeData, otherPublicationAttemptsAt } = publication;
+  const at = outcomeData?.publishedAt;
   if (
+    outcome !== "published" ||
+    !at ||
+    !observedBy(at, now) ||
+    gscPageUrl(outcomeData.liveUrl) !== before.page
+  )
+    return { comparable: false as const, reason: "incomparable_windows" };
+  const publishedDay = new Date(at).toISOString().slice(0, 10);
+  if (
+    !usableObservation(before, publishedDay, now) ||
+    !usableObservation(after, publishedDay, now) ||
     before.relation !== "before" ||
     after.relation !== "later" ||
     before.page !== after.page ||
@@ -257,13 +313,12 @@ export function comparePublicationObservations(
   )
     return { comparable: false as const, reason: "incomparable_windows" };
   if (
-    otherPublicationAt.some((at) => {
+    otherPublicationAttemptsAt.some((at) => {
       // Publication receipts allow timezone offsets. Compare UTC days, as in
       // observationFromImport, rather than the timestamp's local date text.
       // An unreadable competing receipt cannot establish a clean comparison.
-      const instant = Date.parse(at);
-      if (!Number.isFinite(instant)) return true;
-      const day = new Date(instant).toISOString().slice(0, 10);
+      if (!observedBy(at, now)) return true;
+      const day = new Date(at).toISOString().slice(0, 10);
       return day >= before.windowStart && day <= after.windowEnd;
     })
   )

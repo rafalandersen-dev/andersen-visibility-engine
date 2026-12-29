@@ -148,7 +148,7 @@ export function CitationForwardPanel({
     queryKey: ["publication-evidence", ownerId, projectId],
     // Bounded paging (R6): every recorded attempt up to the released 20 × 50 contract, never page 0 only.
     queryFn: () =>
-      collectPublishedAttempts((page) => readPublicationEvidenceFn({ data: { projectId, page } })),
+      collectPublishedAttempts((page) => readPublicationEvidenceFn({ data: { ...scope, page } })),
     staleTime: 0,
     retry: false,
   });
@@ -1175,7 +1175,7 @@ function ImprovementList({
       d?.publicationBinding?.publicationId ?? null,
     ],
     queryFn: () =>
-      readPublicationSnapshotFn({ data: { projectId, id: d!.publicationBinding!.publicationId } }),
+      readPublicationSnapshotFn({ data: { ...scope, id: d!.publicationBinding!.publicationId } }),
     enabled: showSnapshot && !!d?.publicationBinding,
     staleTime: 0,
     retry: false,
