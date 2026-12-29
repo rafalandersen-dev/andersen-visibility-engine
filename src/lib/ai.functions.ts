@@ -1,6 +1,9 @@
 import { backlinkEvidencePrompt } from "./backlinks";
+import { EVALUATION_SESSION_CHANGED } from "./ai-evaluation-guard";
 import {
   CONTENT_LANGUAGES,
+  type ContentLanguage,
+  draftContentLanguage,
   resolveContentLanguage,
   projectContentLanguage,
 } from "./content-languages";
@@ -1185,8 +1188,13 @@ export function contentLanguageLabel(p: Project): string {
   return projectContentLanguage(p);
 }
 
-export function projectBrief(p: Project, services: ServiceItem[]) {
-  const contentLang = contentLanguageLabel(p);
+// Calls with their own response format can request context without a second
+// language directive. The default is also used by the weekly context snapshot.
+export function projectBrief(
+  p: Project,
+  services: ServiceItem[],
+  outputLanguage: ContentLanguage | null = projectContentLanguage(p),
+) {
   return [
     `Business: ${p.businessName || p.name}`,
     p.websiteUrl
@@ -1197,8 +1205,12 @@ export function projectBrief(p: Project, services: ServiceItem[]) {
     p.targetAudience ? `Audience: ${p.targetAudience}` : null,
     p.mainLocation ? `Main location: ${p.mainLocation}` : null,
     p.targetLocations?.length ? `Target locations: ${p.targetLocations.join(", ")}` : null,
-    `Primary language: ${p.primaryLanguage}`,
-    `Content language (write ALL generated content in this language): ${contentLang}`,
+    outputLanguage === projectContentLanguage(p)
+      ? `Primary language: ${p.primaryLanguage}`
+      : `Project language (background only): ${projectContentLanguage(p)}`,
+    outputLanguage
+      ? `Content language (write ALL generated content in this language): ${outputLanguage}`
+      : null,
     p.additionalLanguages?.length
       ? `Additional languages: ${p.additionalLanguages.join(", ")}`
       : null,
@@ -2296,6 +2308,9 @@ export const generateContentAssetFn = createServerFn({ method: "POST" })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    const project = data.project as Project;
+    const opp = data.opportunity as Opportunity;
+    const contentLang = draftContentLanguage(opp?.language, project ?? {});
     let target: ReturnType<typeof contentRecoveryTarget>;
     return withGenerationUsage(
       {
@@ -2304,9 +2319,7 @@ export const generateContentAssetFn = createServerFn({ method: "POST" })
         operation: "generateContentAssetFn",
       },
       async (attempt, receiptId) => {
-        const project = data.project as Project;
         const services = data.services as ServiceItem[];
-        const opp = data.opportunity as Opportunity;
         const { loadProjectKnowledgeContext } = await import("./project-knowledge.server");
         const knowledge = await loadProjectKnowledgeContext(
           { ownerId: context.userId as string, projectId: project.id },
@@ -2318,18 +2331,12 @@ export const generateContentAssetFn = createServerFn({ method: "POST" })
               ? { ...project, brandIntelligence: knowledge.brandIntelligence }
               : project,
             services,
+            contentLang,
           ),
           knowledge.context,
         ]
           .filter(Boolean)
           .join("\n\n");
-        // Generate in the project's primary content language (covers Danish too),
-        // falling back to the opportunity's language if none is set.
-        // P1-7 fix (2026-07-25): the OPPORTUNITY's language wins. A Polish-language
-        // opportunity on a Swedish-market project must generate a Polish article —
-        // the project's content language is only the fallback when the opportunity
-        // carries none.
-        const contentLang = opp.language || contentLanguageLabel(project);
         target = contentRecoveryTarget({
           projectId: project.id,
           opportunityId: opp.id,
@@ -2456,6 +2463,9 @@ async function generateContentCoreImpl(
     beforeDispatch?: () => Promise<void>;
   } = {},
 ) {
+  const project = data.project as Project;
+  const opp = data.opportunity as Opportunity;
+  const contentLang = draftContentLanguage(opp?.language, project ?? {});
   let target: ReturnType<typeof contentRecoveryTarget>;
   return withGenerationUsage(
     {
@@ -2466,9 +2476,7 @@ async function generateContentCoreImpl(
       attempt: metering.attempt,
     },
     async (attempt, receiptId) => {
-      const project = data.project as Project;
       const services = data.services as ServiceItem[];
-      const opp = data.opportunity as Opportunity;
       const { loadProjectKnowledgeContext } = await import("./project-knowledge.server");
       const knowledge = await loadProjectKnowledgeContext(
         { ownerId: userId, projectId: project.id },
@@ -2486,16 +2494,12 @@ async function generateContentCoreImpl(
             ? { ...project, brandIntelligence: knowledge.brandIntelligence }
             : project,
           services,
+          contentLang,
         ),
         knowledge.context,
       ]
         .filter(Boolean)
         .join("\n\n");
-      // P1-7 fix (2026-07-25): the OPPORTUNITY's language wins. A Polish-language
-      // opportunity on a Swedish-market project must generate a Polish article —
-      // the project's content language is only the fallback when the opportunity
-      // carries none.
-      const contentLang = opp.language || contentLanguageLabel(project);
       target = contentRecoveryTarget({
         projectId: project.id,
         opportunityId: opp.id,
@@ -2563,6 +2567,26 @@ ${sharedRules}`,
   );
 }
 
+// Preserve the distinction between an omitted ordinary-call expectation and
+// a malformed one. The latter must fail with the same non-identifying error.
+const expectedEvaluationOwnerId = z.string().uuid().optional().catch("");
+
+function assertEvaluationOwner(
+  data: { evaluation?: boolean; expectedEvaluationOwnerId?: string },
+  context: { userId: string; claims?: { sub?: string } },
+) {
+  const expected = data.expectedEvaluationOwnerId;
+  if (!data.evaluation && expected === undefined) return;
+  // Authentication may resolve after a workspace switch. Only the verified
+  // user is ever used for entitlement checks, quota and provider dispatch.
+  if (
+    !expected ||
+    expected !== context.userId ||
+    (context.claims !== undefined && context.claims?.sub !== context.userId)
+  )
+    throw new Error(EVALUATION_SESSION_CHANGED);
+}
+
 export const generateContentFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
@@ -2574,10 +2598,12 @@ export const generateContentFn = createServerFn({ method: "POST" })
         assetType: z.enum(CONTENT_ASSET_TYPES),
         modelOverride: z.string().optional(),
         evaluation: z.boolean().optional(),
+        expectedEvaluationOwnerId,
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    assertEvaluationOwner(data, context);
     // AI Evaluation (either side) and any model override are Pro/Agency, checked before the usage claim.
     if (data.evaluation || data.modelOverride)
       await assertAiEvaluationAllowed({
@@ -2740,14 +2766,16 @@ export const evaluateContentQualityFn = createServerFn({ method: "POST" })
         destinationType: z.string().default(""),
         metaTitle: z.string().default(""),
         metaDescription: z.string().default(""),
-        contentLanguage: z.string().default("English"),
-        explanationLanguage: z.string().default("English"),
+        contentLanguage: z.string().optional(),
+        explanationLanguage: z.string().optional(),
         modelOverride: z.string().optional(),
         evaluation: z.boolean().optional(),
+        expectedEvaluationOwnerId,
       })
       .parse(input),
   )
   .handler(async ({ data, context }): Promise<QualityEvaluationResult> => {
+    assertEvaluationOwner(data, context);
     // AI Evaluation (either side) and any model override are Pro/Agency, checked first.
     if (data.evaluation || data.modelOverride)
       await assertAiEvaluationAllowed({ userId: context.userId as string, bucket: "miloScore" });
@@ -2766,7 +2794,12 @@ export const evaluateContentQualityFn = createServerFn({ method: "POST" })
     }
     const project = data.project as Project;
     const services = data.services as ServiceItem[];
-    const brief = projectBrief(project, services);
+    const contentLanguage = draftContentLanguage(data.contentLanguage, project);
+    const explanationLanguage = draftContentLanguage(data.explanationLanguage, {
+      primaryContentLanguage: project.appLanguage,
+    });
+    // Feedback follows the app language. The article may use another language.
+    const brief = projectBrief(project, services, null);
     // The WHOLE canonical document is judged (no prefix): the exact final prompt is admitted against the
     // fixed request contract (65 536 UTF-8 bytes, 4 000 completion tokens) BEFORE the usage claim, the
     // monetary reservation and the provider, so an inadmissible document costs nothing and is never
@@ -2788,8 +2821,8 @@ Grade ONLY what is present in the Title, Meta title, Meta description and articl
 If the Business context includes a Brand Intelligence block, use it: lower trustSafety and brandFit when the draft uses any forbidden claim or breaks the avoid list, or is missing a required caveat; reward a correctly-used preferred CTA written into the body (conversion), real in-body internal links to the listed targets (internalLinks) and the market/language rules (localRelevance).
 
 Also provide: topIssues (max 5 short bullets), quickWins (max 5 short bullets) and a summary (max 280 chars).
-Write all explanations, suggestions, topIssues, quickWins and summary in ${data.explanationLanguage}.
-The draft content is written in ${data.contentLanguage}.
+Write all explanations, suggestions, topIssues, quickWins and summary in ${explanationLanguage}.
+The draft content is written in ${contentLanguage}.
 
 Return EXACTLY this JSON shape (numbers are 0–100):
 {"categories":{"structure":{"score":0,"explanation":"","suggestions":[""]},"searchReadiness":{"score":0,"explanation":"","suggestions":[""]},"aiAnswerReadiness":{"score":0,"explanation":"","suggestions":[""]},"brandFit":{"score":0,"explanation":"","suggestions":[""]},"localRelevance":{"score":0,"explanation":"","suggestions":[""]},"conversion":{"score":0,"explanation":"","suggestions":[""]},"trustSafety":{"score":0,"explanation":"","suggestions":[""]},"internalLinks":{"score":0,"explanation":"","suggestions":[""]}},"topIssues":[""],"quickWins":[""],"summary":""}
@@ -2850,20 +2883,23 @@ export const improveContentDraftFn = createServerFn({ method: "POST" })
         // sliced into a partial rewrite.
         markdown: z.string().max(CONTENT_BODY_MAX_CHARS).default(""),
         assetType: z.string().default("article"),
-        contentLanguage: z.string().default("English"),
+        contentLanguage: z.string().optional(),
         suggestions: z.array(z.string()).default([]),
         modelOverride: z.string().optional(),
         evaluation: z.boolean().optional(),
+        expectedEvaluationOwnerId,
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    assertEvaluationOwner(data, context);
     // AI Evaluation (either side) and any model override are Pro/Agency, checked first.
     if (data.evaluation || data.modelOverride)
       await assertAiEvaluationAllowed({ userId: context.userId as string, bucket: "improveDraft" });
     const project = data.project as Project;
     const services = data.services as ServiceItem[];
-    const brief = projectBrief(project, services);
+    const contentLanguage = draftContentLanguage(data.contentLanguage, project);
+    const brief = projectBrief(project, services, contentLanguage);
     const suggestionList = data.suggestions
       .filter(Boolean)
       .slice(0, 12)
@@ -2873,7 +2909,7 @@ export const improveContentDraftFn = createServerFn({ method: "POST" })
     // request contract (65 536 UTF-8 bytes, 8 000 completion tokens) BEFORE the usage claim, the monetary
     // reservation and the provider. A body whose complete rewrite does not fit the unchanged completion
     // budget is refused after one attempt (incomplete termination below) — never rewritten in part.
-    const prompt = `Improve the DRAFT below using the improvement suggestions. Keep the same topic, intent and language (${data.contentLanguage}). Keep the heading structure but improve clarity, structure, answer-readiness and a clear next step. Do NOT invent statistics, prices, guarantees or fake citations. Do NOT add exaggerated SEO/AI ranking claims. If the business context includes a Brand Intelligence block, follow it: improve tone to match the brand voice, remove any forbidden claims and avoid-list wording, add required caveats where appropriate, use the preferred CTA, prefer the listed internal link targets where relevant, and never invent proof points. Return ONLY the improved markdown body.
+    const prompt = `Improve the DRAFT below using the improvement suggestions. Keep the same topic, intent and language (${contentLanguage}). Keep the heading structure but improve clarity, structure, answer-readiness and a clear next step. Do NOT invent statistics, prices, guarantees or fake citations. Do NOT add exaggerated SEO/AI ranking claims. If the business context includes a Brand Intelligence block, follow it: improve tone to match the brand voice, remove any forbidden claims and avoid-list wording, add required caveats where appropriate, use the preferred CTA, prefer the listed internal link targets where relevant, and never invent proof points. Return ONLY the improved markdown body.
 
 Improvement suggestions:
 ${suggestionList || "- Improve overall clarity, structure and a clear call to action."}
@@ -3005,10 +3041,12 @@ export const generateAuthorityOpportunitiesFn = createServerFn({ method: "POST" 
         explanationLanguage: z.string().default("English"),
         modelOverride: z.string().optional(),
         evaluation: z.boolean().optional(),
+        expectedEvaluationOwnerId,
       })
       .parse(input),
   )
   .handler(async ({ data, context }) => {
+    assertEvaluationOwner(data, context);
     // AI Evaluation (either side) and any model override are Pro/Agency, checked first.
     if (data.evaluation || data.modelOverride)
       await assertAiEvaluationAllowed({ userId: context.userId as string, bucket: "authority" });
@@ -3016,7 +3054,7 @@ export const generateAuthorityOpportunitiesFn = createServerFn({ method: "POST" 
     await claimAiUsage({ userId: context.userId as string, bucket: "authority" });
     const project = data.project as Project;
     const services = data.services as ServiceItem[];
-    const brief = projectBrief(project, services);
+    const brief = projectBrief(project, services, null);
     const existingBlock = data.existingTitles.length
       ? `Existing authority opportunities (DO NOT duplicate these):\n- ${data.existingTitles.slice(0, 40).join("\n- ")}\n`
       : "";
@@ -3221,7 +3259,7 @@ export const generateBacklinksFn = createServerFn({ method: "POST" })
     await claimAiUsage({ userId: context.userId as string, bucket: "aiCredits" });
     const project = data.project as Project;
     const services = data.services as ServiceItem[];
-    const brief = projectBrief(project, services);
+    const brief = projectBrief(project, services, null);
 
     if (!isDataForSeoConfigured()) {
       throw new Error("Backlink data source is not configured yet.");
@@ -3473,7 +3511,7 @@ NON-NEGOTIABLE RULES:
 - Do not include tracking language, fake urgency or manipulative phrasing.
 
 BUSINESS:
-${projectBrief(project, services)}
+${projectBrief(project, services, null)}
 
 TARGET DOMAIN: ${data.targetDomain}
 CONTACT NAME: ${data.contactName || "Unknown — use a neutral greeting"}

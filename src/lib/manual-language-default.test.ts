@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   CONTENT_LANGUAGE_OPTIONS,
   contentLanguageDisplayName,
+  draftContentLanguage,
   projectContentLanguage,
 } from "./content-languages";
 import { editorFormDirty, mergeEditorFormFields } from "./editor-form";
@@ -54,10 +55,13 @@ describe("editing a saved draft's language", () => {
   });
 
   it("blank drafts fall back through the canonical project language, keeping an explicit opp language", () => {
-    const ai = readFileSync("src/lib/mock-ai.ts", "utf8");
-    const fallback = /language: opp\.language \?\? projectContentLanguage\(project\),/g;
-    expect(ai.match(fallback)).toHaveLength(2);
-    expect(ai).not.toMatch(/opp\.language \?\?\s*\(project\.primaryContentLanguage/);
+    expect(draftContentLanguage(undefined, swedishProject)).toBe("Swedish");
+    expect(draftContentLanguage("   ", swedishProject)).toBe("Swedish");
+    expect(draftContentLanguage("pl-PL", swedishProject)).toBe("Polish");
+    expect(draftContentLanguage("Polish", swedishProject)).toBe("Polish");
+    expect(() => draftContentLanguage("Unlisted", swedishProject)).toThrow(
+      "Choose a supported content language.",
+    );
   });
 
   it("offers the language under its translated label", () => {

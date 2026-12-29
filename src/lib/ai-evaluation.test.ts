@@ -63,6 +63,7 @@ import { draftWordCount } from "./quality";
 import { contentLangToProjectLanguage } from "./onboarding";
 import type { AiEvaluationRun, ContentAsset, Project } from "./types";
 
+const ownerId = "00000000-0000-4000-8000-000000000011";
 const words = (n: number) => Array.from({ length: n }, (_, i) => `word${i}`).join(" ");
 const project = {
   id: "p1",
@@ -108,8 +109,8 @@ const deps = (over: Partial<EvaluationDeps> = {}): EvaluationDeps => ({
   // The REAL server function, called as the route calls it, through its mocked boundaries.
   evaluateQuality: (data) =>
     (evaluateContentQualityFn as unknown as (a: unknown) => Promise<never>)({
-      data,
-      context: { userId: "owner-1" },
+      data: { ...data, expectedEvaluationOwnerId: ownerId },
+      context: { userId: ownerId },
     }),
   generateAuthority: vi.fn(async () => ({ opportunities: [] })),
   addRun: (run) => {
@@ -412,6 +413,27 @@ describe("BI: the quality comparison declares the selected asset's content langu
     await runModelComparison(attempt(a), deps());
     for (const p of prompts()) expect(p).toContain(`The draft content is written in ${POLISH}.`);
   });
+  it.each(["contentQualityScore", "contentImprove"] as const)(
+    "freezes the canonical asset or legacy language for %s independently of the app",
+    (task) => {
+      const legacy = {
+        ...polishProject,
+        primaryContentLanguage: undefined,
+        primaryLanguage: "Swedish",
+        appLanguage: "da",
+      } as Project;
+      expect(frozenContentLanguage(task, asset(), legacy)).toBe("Swedish");
+      expect(frozenContentLanguage(task, asset({ language: " " as never }), legacy)).toBe(
+        "Swedish",
+      );
+      expect(frozenContentLanguage(task, asset({ language: "pl-PL" as never }), legacy)).toBe(
+        "Polish",
+      );
+      expect(() =>
+        frozenContentLanguage(task, asset({ language: "invalid" as never }), legacy),
+      ).toThrow("Choose a supported content language.");
+    },
+  );
   it("supported legacy labels pass through unchanged (English, Danish) and a project without a primary language falls back to English", () => {
     for (const label of ["English", "Danish", "Polish"])
       expect(
@@ -481,8 +503,8 @@ describe("BJ: the improve comparison declares the selected article's language to
     deps({
       improveDraft: (data) =>
         (improveContentDraftFn as unknown as (a: unknown) => Promise<{ markdown: string }>)({
-          data,
-          context: { userId: "owner-1" },
+          data: { ...data, expectedEvaluationOwnerId: ownerId },
+          context: { userId: ownerId },
         }),
     });
   const attempt = (a: ContentAsset) =>

@@ -280,6 +280,8 @@ export interface Project {
     mode: "auto_publish" | "approve_first";
     summaryEmail?: string;
   };
+  /** Retry hint only, never a permission: planned month (YYYY-MM) whose automatic paid Discover returned nothing usable. */
+  monthlyDiscoveryExhaustedFor?: string;
   // ---- WordPress Connector v1 (all optional → existing projects keep loading) ----
   /** Which publishing connector this project uses (defaults to "custom"). */
   connectorType?: PublishingConnectorType;

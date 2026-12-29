@@ -1,3 +1,5 @@
+import type { OnboardingLanguage } from "@/lib/types";
+
 /** AI Evaluation access (Pro/Agency): the known plan restriction and unconfirmed access. The English
  * values are the exact server sentences (AiEvaluationGateError), mapped back to these keys by
  * ai-refusal-messages.ts; the page reuses the unavailable sentence. Polish, Swedish and Danish are
@@ -28,3 +30,12 @@ const da: Copy = {
     "Milo kan ikke bekræfte adgangen til AI-evaluering lige nu. Nye sammenligninger er sat på pause; prøv igen senere. Din gemte evalueringshistorik er stadig tilgængelig.",
 };
 export const aiEvaluationAccessCopy = { en, pl, sv, da } as const;
+
+// This control is available on the four active interfaces. It does not enable
+// unreleased locales or change server messages for access refusals.
+export const draftLanguageWarning: Record<OnboardingLanguage, string> = {
+  en: "Choose a draft or topic with a supported language before comparing models.",
+  pl: "Przed porównaniem modeli wybierz szkic lub temat w obsługiwanym języku.",
+  sv: "Välj ett utkast eller ämne på ett språk som stöds innan du jämför modeller.",
+  da: "Vælg et udkast eller emne på et understøttet sprog, før du sammenligner modeller.",
+};

@@ -16,6 +16,7 @@ import {
   refillableSuggestions,
   runTarget,
   selectCandidates,
+  selectMonthlyPlanTopics,
   unfilledSchedulerSlots,
   zonedTimeToUtc,
 } from "./auto-scheduler";
@@ -178,9 +179,117 @@ describe("candidate selection (Planned → Queued, ranked by impact)", () => {
     expect(picked.map((o) => o.id)).toEqual(["ok"]);
   });
 
+  it("preserves explicit equal-title choices, excluding deleted or unusable Plan rows", () => {
+    const rows = [
+      opp({ id: "one", title: "Our studio" }),
+      opp({ id: "two", title: " our   STUDIO " }),
+      opp({ id: "removed", deletedAt: "yesterday" }),
+      opp({ id: "archived", archivedAt: "last week" }),
+      opp({ id: "empty", title: "   " }),
+    ];
+    expect(selectMonthlyPlanTopics(rows, 5).map((o) => o.id)).toEqual(["one", "two"]);
+  });
+
+  const pending = (id: string, over: Partial<DiscoverySuggestion> = {}): DiscoverySuggestion => ({
+    ...opp({ id, title: id }),
+    status: "suggested",
+    generatedAt: "x",
+    deduplicationKey: "",
+    ...over,
+  });
+
+  it("skips unusable suggestions without consuming a slot or changing the originals", () => {
+    const eligible = pending("ok");
+    const rows = [
+      pending("deleted", { deletedAt: "yesterday" }),
+      pending("accepted", { acceptedOpportunityId: "plan-id" }),
+      pending("draft", { currentContentAssetId: "draft-id" }),
+      pending("done", { canonicalUrl: "https://example.test/article" }),
+      pending("archived", { archivedAt: "yesterday" }),
+      pending("dismissed", { status: "dismissed" }),
+      pending("blank", { title: " " }),
+      pending("missing", { title: null as never }),
+      eligible,
+      pending("next"),
+    ];
+    const initial = structuredClone(rows);
+    expect(refillableSuggestions(rows, 0)).toEqual([]);
+    expect(refillableSuggestions(rows, -1)).toEqual([]);
+    expect(refillableSuggestions(rows, 1)).toEqual([eligible]);
+    expect(rows).toEqual(initial);
+  });
+
+  it("normalizes title and legacy source, including active work outside the selected slots", () => {
+    const rows = [
+      opp({ id: "busy", source: "audit", title: "Our Studio", status: "in_review" }),
+      opp({ id: "old", title: "Removed", deletedAt: "yesterday" }),
+      opp({ id: "away", projectId: "p2", title: "New" }),
+    ];
+    const suggestions = [
+      pending("match", {
+        title: "   OUR\t  studio ",
+        primarySource: "site_audit",
+        deduplicationKey: "outdated",
+      }),
+      pending("other-source", { title: "Our Studio", primarySource: "services_products" }),
+      pending("new", { title: "New", deduplicationKey: "one" }),
+      pending("duplicate", { title: " new ", deduplicationKey: "two" }),
+      pending("removed", { title: "Removed" }),
+    ];
+    expect(refillableSuggestions(suggestions, 3, rows).map((s) => s.id)).toEqual([
+      "other-source",
+      "new",
+      "removed",
+    ]);
+  });
+
+  it("honors stored aliases without conflating different sources and projects", () => {
+    const rows = [opp({ title: "Original" })];
+    const suggestions = [
+      pending("renamed", { deduplicationKey: "p1:manual:original" }),
+      pending("first", { deduplicationKey: "legacy" }),
+      pending("same", { deduplicationKey: "legacy" }),
+      pending("different", { deduplicationKey: "legacy", primarySource: "site_audit" }),
+      pending("away", { deduplicationKey: "legacy", projectId: "p2" }),
+    ];
+    expect(refillableSuggestions(suggestions, 5, rows).map((s) => s.id)).toEqual([
+      "first",
+      "different",
+      "away",
+    ]);
+  });
+
+  it("releases an alias when an acceptance loses its linked Plan row or a dismissal is deleted", () => {
+    const current = pending("next", { deduplicationKey: "legacy" });
+    const accepted = pending("accepted", {
+      deduplicationKey: "legacy",
+      status: "accepted",
+      acceptedOpportunityId: "owner",
+    });
+    const dismissed = pending("dismissed", {
+      deduplicationKey: "legacy",
+      status: "dismissed",
+      deletedAt: "yesterday",
+    });
+    const rows = [current, accepted, dismissed];
+    expect(refillableSuggestions(rows, 1, [opp({ id: "owner" })])).toEqual([]);
+    expect(refillableSuggestions(rows, 1, [opp({ id: "owner", projectId: "p2" })])).toEqual([
+      current,
+    ]);
+    expect(refillableSuggestions(rows, 1, [opp({ id: "owner", deletedAt: "yesterday" })])).toEqual([
+      current,
+    ]);
+    expect(refillableSuggestions(rows, 1, [])).toEqual([current]);
+  });
+
   it("refill suggestions: suggested-only, deduped, capped", () => {
     const sug = (id: string, status: string, key?: string) =>
-      ({ ...opp({ id }), status, deduplicationKey: key ?? id, generatedAt: "x" }) as never;
+      ({
+        ...opp({ id, title: id }),
+        status,
+        deduplicationKey: key ?? id,
+        generatedAt: "x",
+      }) as never;
     const out = refillableSuggestions(
       [
         sug("s1", "suggested", "k"),

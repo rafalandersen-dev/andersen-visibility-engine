@@ -68,7 +68,7 @@ import { publishBlockers } from "./checklist";
 import { hasPublishSecret } from "./launch";
 import { reconcileHookOnRegeneration } from "./hook";
 import { isArticleLikeAssetType } from "./visual-model";
-import { projectContentLanguage } from "./content-languages";
+import { draftContentLanguage, projectContentLanguage } from "./content-languages";
 import type {
   Opportunity,
   DiscoverySuggestion,
@@ -150,6 +150,26 @@ function requireProject(projectId: string) {
   if (!project) throw new Error("Project not found.");
   const services = s.services.filter((sv) => sv.projectId === projectId);
   return { project, services };
+}
+
+// Compare the language actually sent, including any inherited project default.
+// Equivalent labels are harmless. A changed or unreadable source must not
+// receive a late result in the old language. Retained work stays recoverable.
+function currentInLanguage<T extends Pick<ContentAsset, "id" | "projectId" | "language">>(
+  rows: readonly T[],
+  source: T,
+  language: Language,
+): T {
+  const current = rows.find((row) => row.id === source.id && row.projectId === source.projectId);
+  const project = getState().projects.find((p) => p.id === source.projectId);
+  if (current && project) {
+    try {
+      if (draftContentLanguage(current.language, project) === language) return current;
+    } catch {
+      // Invalidated during the request.
+    }
+  }
+  throw producerSourceChanged();
 }
 
 // ---- Concurrency + ownership guard (AY) ----
@@ -285,19 +305,21 @@ async function generateAsset(opportunityId: string, kind: "landing" | "article")
     // only to pages that exist — invented paths like "/services" were the root
     // cause of blocked/dead internal links. Non-fatal: no sitemap → the prompt
     // forbids inventing paths instead.
+    const language = draftContentLanguage(opp.language, requireProject(opp.projectId).project);
     await refreshSitemapInventory(opp.projectId).catch(rethrowSessionError);
     session.check(); // before the paid step
+    currentInLanguage(getState().opportunities, opp, language);
     const { project, services } = requireProject(opp.projectId);
 
     const result = (await generateContentAssetFn({
-      data: { project, services, opportunity: opp, kind },
+      data: { project, services, opportunity: { ...opp, language }, kind },
     })) as AssetResult;
 
     session.check();
     // P1-4: this generation path resolves invented links too.
     const resolvedBody = await resolveGeneratedLinks(result.markdown, project);
     session.check(); // immediately before the mutation
-    if (!getState().opportunities.some((o) => o.id === opp.id)) throw producerSourceChanged();
+    currentInLanguage(getState().opportunities, opp, language);
     const existing = getState().content.find((a) => a.id === result.resultId);
     if (existing) return existing; // Recovery may have finished while this response was delayed.
     const asset: ContentAsset = {
@@ -320,6 +342,8 @@ async function generateAsset(opportunityId: string, kind: "landing" | "article")
       editorNotes: result.editorNotes ?? "",
       status: "Draft",
       updatedAt: new Date().toISOString(),
+      assetType: kind === "landing" ? "landingPage" : "article",
+      language,
       // Article Studio 3.0 / P1.2A — a newly generated long-form article/landing
       // is a v3 asset: it needs an approved opening hook before publishing.
       // Generation may offer up to three proposals; none is auto-selected or
@@ -352,21 +376,19 @@ export async function generateMetadata(contentAssetId: string) {
   return runOwnedProducer(`meta:${contentAssetId}`, "unretained", async (session) => {
     const a = getState().content.find((c) => c.id === contentAssetId);
     if (!a) throw new Error("Content not found.");
-    const project = getState().projects.find((p) => p.id === a.projectId);
-    const lang = (a.language ??
-      (project ? projectContentLanguage(project) : "English")) as Language;
+    const { project } = requireProject(a.projectId);
+    const lang = draftContentLanguage(a.language, project);
     const result = (await regenerateMetadataFn({
       data: {
         title: a.title,
         language: lang,
         topic: a.title,
         cta: a.cta || "Get in touch",
-        businessName: project?.businessName || project?.name || "the business",
+        businessName: project.businessName || project.name || "the business",
       },
     })) as { metaTitle: string; metaDescription: string };
     session.check();
-    const current = getState().content.find((c) => c.id === contentAssetId);
-    if (!current) throw producerSourceChanged(); // deleted meanwhile: never resurrect it
+    const current = currentInLanguage(getState().content, a, lang);
     // Only the owned fields, applied to the CURRENT asset (concurrent edits are kept).
     upsertContent({
       ...current,
@@ -382,20 +404,18 @@ export async function generateFaq(contentAssetId: string) {
   return runOwnedProducer(`faq:${contentAssetId}`, "unretained", async (session) => {
     const a = getState().content.find((c) => c.id === contentAssetId);
     if (!a) throw new Error("Content not found.");
-    const project = getState().projects.find((p) => p.id === a.projectId);
-    const lang = (a.language ??
-      (project ? projectContentLanguage(project) : "English")) as Language;
+    const { project } = requireProject(a.projectId);
+    const lang = draftContentLanguage(a.language, project);
     const result = (await regenerateFaqFn({
       data: {
         title: a.title,
         language: lang,
         topic: a.title,
-        businessName: project?.businessName || project?.name || "the business",
+        businessName: project.businessName || project.name || "the business",
       },
     })) as { q: string; a: string }[];
     session.check();
-    const current = getState().content.find((c) => c.id === contentAssetId);
-    if (!current) throw producerSourceChanged();
+    const current = currentInLanguage(getState().content, a, lang);
     upsertContent({ ...current, faq: result, updatedAt: new Date().toISOString() });
     await saveWorkspaceNow();
   });
@@ -405,23 +425,21 @@ export async function generateCta(contentAssetId: string) {
   return runOwnedProducer(`cta:${contentAssetId}`, "unretained", async (session) => {
     const a = getState().content.find((c) => c.id === contentAssetId);
     if (!a) throw new Error("Content not found.");
-    const project = getState().projects.find((p) => p.id === a.projectId);
+    const { project } = requireProject(a.projectId);
     const opp = a.opportunityId
       ? getState().opportunities.find((o) => o.id === a.opportunityId)
       : undefined;
-    const lang = (a.language ??
-      (project ? projectContentLanguage(project) : "English")) as Language;
+    const lang = draftContentLanguage(a.language, project);
     const cta = (await regenerateCtaFn({
       data: {
         language: lang,
         topic: a.title,
-        businessName: project?.businessName || project?.name || "the business",
+        businessName: project.businessName || project.name || "the business",
         intent: opp?.searchIntent ?? "Commercial",
       },
     })) as string;
     session.check();
-    const current = getState().content.find((c) => c.id === contentAssetId);
-    if (!current) throw producerSourceChanged();
+    const current = currentInLanguage(getState().content, a, lang);
     upsertContent({ ...current, cta, updatedAt: new Date().toISOString() });
     await saveWorkspaceNow();
   });
@@ -430,11 +448,6 @@ export async function generateCta(contentAssetId: string) {
 // ============================================================
 // Content Quality Engine / Milo Score v1
 // ============================================================
-
-/** Human label for the content/explanation language. */
-function languageLabel(lang: Language | undefined, fallback: Language): Language {
-  return lang ?? fallback;
-}
 
 /** Exactly what the quality evaluator judges: the canonical assembled body plus every other input
  * it receives. A score is only current for an asset whose inputs still match (AZ). */
@@ -446,10 +459,7 @@ function qualityEvaluationInput(a: ContentAsset, project: Project) {
     destinationType: a.publishDestinationType ?? "",
     metaTitle: a.metaTitle ?? "",
     metaDescription: a.metaDescription ?? "",
-    contentLanguage: languageLabel(
-      a.language,
-      contentLangToProjectLanguage(project.primaryContentLanguage ?? "en"),
-    ),
+    contentLanguage: draftContentLanguage(a.language, project),
     explanationLanguage: contentLangToProjectLanguage(project.appLanguage ?? "en"),
   };
 }
@@ -482,12 +492,8 @@ export async function evaluateContentQuality(contentAssetId: string) {
       return;
     }
 
-    const contentLanguage = languageLabel(
-      a.language,
-      contentLangToProjectLanguage(project.primaryContentLanguage ?? "en"),
-    );
-    const explanationLanguage = contentLangToProjectLanguage(project.appLanguage ?? "en");
     const evaluatedInput = qualityEvaluationInput(a, project);
+    const { contentLanguage, explanationLanguage } = evaluatedInput;
 
     // P0.2 — the evaluator receives ONLY the canonical evaluated asset
     // (CANONICAL_EVALUATED_FIELDS in quality.ts): title + markdown body + meta.
@@ -512,12 +518,11 @@ export async function evaluateContentQuality(contentAssetId: string) {
     // Only the score is persisted; the server outcome is provenance, not asset data.
     const score = evaluation.score;
     session.check();
-    const current = getState().content.find((c) => c.id === contentAssetId);
-    const currentProject = current && getState().projects.find((p) => p.id === current.projectId);
+    const current = currentInLanguage(getState().content, a, contentLanguage);
+    const currentProject = getState().projects.find((p) => p.id === current.projectId);
     // The score describes exactly what the evaluator received (canonical assembled body, title,
     // meta, type, destination, languages); if any of those differ NOW, the score is rejected.
     if (
-      !current ||
       !currentProject ||
       JSON.stringify(qualityEvaluationInput(current, currentProject)) !==
         JSON.stringify(evaluatedInput)
@@ -681,7 +686,7 @@ export async function createBlankDraftForOpportunity(opportunityId: string, asse
     assetType,
     sourceOpportunityId: opp.id,
     sourceOpportunityTitle: opp.title,
-    language: opp.language ?? projectContentLanguage(project),
+    language: draftContentLanguage(opp.language, project),
     ...(isArticleLikeAssetType(assetType) ? { visualModelVersion: 3 as const } : {}),
   } as ContentAsset;
   updateOpportunity(opp.id, { status: "drafting", currentContentAssetId: asset.id });
@@ -694,21 +699,19 @@ export async function improveContentDraft(contentAssetId: string) {
   return runOwnedProducer(`improve:${contentAssetId}`, "unretained", async (session) => {
     const a = getState().content.find((c) => c.id === contentAssetId);
     if (!a) throw new Error("Content not found.");
+    const contentLanguage = draftContentLanguage(a.language, requireProject(a.projectId).project);
     // Page-map-first here too, so Improve never introduces an invented path.
     await refreshSitemapInventory(a.projectId).catch(rethrowSessionError);
     session.check(); // before the paid step
     const { project, services } = requireProject(a.projectId);
+    if (currentInLanguage(getState().content, a, contentLanguage).markdown !== a.markdown)
+      throw producerSourceChanged();
 
     const suggestions = [
       ...(a.qualityScore?.topIssues ?? []),
       ...(a.qualityScore?.quickWins ?? []),
       ...Object.values(a.qualityScore?.categories ?? {}).flatMap((c) => c.suggestions),
     ];
-    const contentLanguage = languageLabel(
-      a.language,
-      contentLangToProjectLanguage(project.primaryContentLanguage ?? "en"),
-    );
-
     const { markdown } = await improveContentDraftFn({
       data: {
         project,
@@ -726,9 +729,9 @@ export async function improveContentDraft(contentAssetId: string) {
       throw new Error("AI returned empty content. Please try again.");
     const resolvedMarkdown = await resolveGeneratedLinks(markdown, project);
     session.check();
-    const current = getState().content.find((c) => c.id === contentAssetId);
+    const current = currentInLanguage(getState().content, a, contentLanguage);
     // The improved body derives from the body that was sent; a body edited meanwhile is not replaced.
-    if (!current || current.markdown !== a.markdown) throw producerSourceChanged();
+    if (current.markdown !== a.markdown) throw producerSourceChanged();
     // Keep title/metadata/publish status; only the body changes. Score becomes stale.
     upsertContent({
       ...current,
@@ -1653,12 +1656,14 @@ export async function generateContentForOpportunity(
     const opp = s.opportunities.find((o) => o.id === opportunityId);
     if (!opp) throw new Error("Opportunity not found.");
     // Same page-map-first rule as generateAsset: never let the model guess paths.
+    const language = draftContentLanguage(opp.language, requireProject(opp.projectId).project);
     await refreshSitemapInventory(opp.projectId).catch(rethrowSessionError);
     session.check(); // before the paid step
+    currentInLanguage(getState().opportunities, opp, language);
     const { project, services } = requireProject(opp.projectId);
 
     const result = (await generateContentFn({
-      data: { project, services, opportunity: opp, assetType },
+      data: { project, services, opportunity: { ...opp, language }, assetType },
     })) as GeneratedContent;
 
     // The server retained this result for the ORIGINAL user before answering (Recent
@@ -1672,7 +1677,7 @@ export async function generateContentForOpportunity(
     const now = new Date().toISOString();
     const resolvedBody = await resolveGeneratedLinks(result.markdown, project);
     session.check(); // immediately before the mutation
-    if (!getState().opportunities.some((o) => o.id === opp.id)) throw producerSourceChanged();
+    currentInLanguage(getState().opportunities, opp, language);
     const existing = getState().content.find((a) => a.id === result.resultId);
     if (existing) return existing; // Recovery may have finished while this response was delayed.
     const asset: ContentAsset = {
@@ -1699,10 +1704,7 @@ export async function generateContentForOpportunity(
       sourceOpportunityId: opp.id,
       sourceOpportunityTitle: opp.title,
       sourceType: sourceTypeForOpportunity(opp),
-      // Store the asset's language: prefer the project's primary content language
-      // (what we now generate in), falling back to the opportunity's language.
-      // P1-7: follow the opportunity's language; project default is fallback.
-      language: opp.language ?? projectContentLanguage(project),
+      language,
       createdAt: now,
       // Article Studio 3.0 / P1.2A — a newly generated long-form article is a v3
       // asset (needs an approved opening hook before publishing). Short-form types

@@ -10,13 +10,12 @@ import {
   claimHandoff,
   browserHandoffStorage,
   discardHandoff,
-  isAuditOpportunity,
-  rememberAuditSave,
+  activeAuditOpportunity,
   resolveAuditReceipt,
   isHandoffChange,
   matchingProjects,
   type HandoffRead,
-  saveAuditAction,
+  saveReviewedAudit,
   siteHost,
   type AuditFirstAction,
 } from "@/lib/public-audit-handoff";
@@ -195,36 +194,42 @@ export function AuditHandoffReview({
   const sameSite = matchingProjects(projects, action.url);
   const matches = sameSite.filter(auditProjectReady);
   const incomplete = sameSite.filter((p) => !auditProjectReady(p));
-  const target =
-    matches.find((p) => p.id === chosen) ??
-    matches.find((p) => p.id === activeProjectId) ??
-    matches[0];
+  const pendingProjectId = read.status === "ok" ? read.pendingProjectId : undefined;
+  const target = pendingProjectId
+    ? matches.find((p) => p.id === pendingProjectId)
+    : (matches.find((p) => p.id === chosen) ??
+      matches.find((p) => p.id === activeProjectId) ??
+      matches[0]);
 
   async function save() {
     // The ref closes the gap before React renders the disabled button.
-    if (busy.current || !target || result) return;
+    if (busy.current || !target || result || !action) return;
     busy.current = true;
     setSaving(true);
     setError(null);
     try {
-      const saved = await saveAuditAction(
+      const saved = await saveReviewedAudit(
         auditSaveDeps,
         { storage: browserHandoffStorage(), ref: auditRef, ownerId },
         target.id,
+        action,
       );
       const receipt = { projectId: target.id, opportunityId: saved.opportunityId };
-      rememberAuditSave(browserHandoffStorage(), auditRef, ownerId, receipt);
       setSavedHere(saved.status === "saved");
       setRead({ status: "receipt", ...receipt });
     } catch (e) {
-      if (e instanceof AuditSaveError && e.reason === "unavailable") {
-        const latest = await claimHandoff(browserHandoffStorage(), auditRef, ownerId);
-        if (latest.status === "receipt" && getState().userId === ownerId) {
-          setRead(latest);
-          return;
-        }
-        setRead({ status: "unavailable" });
+      const latest = await claimHandoff(browserHandoffStorage(), auditRef, ownerId);
+      if (getState().userId !== ownerId) return;
+      if (latest.status === "receipt") {
+        setSavedHere(false);
+        setRead(latest);
+        return;
       }
+      setRead(
+        e instanceof AuditSaveError && e.reason === "unavailable"
+          ? { status: "unavailable" }
+          : latest,
+      );
       setError(
         e instanceof AuditSaveError && e.reason === "not_ready"
           ? "auditHandoff.notReady"
@@ -287,6 +292,13 @@ export function AuditHandoffReview({
             {error && <p role="alert">{t(error)}</p>}
           </div>
         </div>
+      ) : pendingProjectId && !target ? (
+        <div role="alert" className="space-y-3">
+          <p>{t("auditHandoff.unavailableTitle")}</p>
+          <Button variant="ghost" onClick={onClose}>
+            {t("auditHandoff.notNow")}
+          </Button>
+        </div>
       ) : matches.length === 0 ? (
         <div role="status" className="rounded-lg border border-border bg-card p-5 space-y-3">
           <h2 className="font-display text-lg">
@@ -345,7 +357,7 @@ export function AuditHandoffReview({
           {matches.length === 1 && (
             <p className="text-sm">
               <span className="text-muted-foreground">{t("auditHandoff.project")} · </span>
-              <strong>{target.name}</strong>
+              <strong>{target?.name}</strong>
             </p>
           )}
           {matches.length > 1 ? (
@@ -355,7 +367,7 @@ export function AuditHandoffReview({
                 className="mt-1.5 block h-10 w-full max-w-sm rounded-md border border-input bg-background px-3 text-sm text-foreground"
                 value={target?.id}
                 onChange={(e) => setChosen(e.target.value)}
-                disabled={saving}
+                disabled={saving || Boolean(pendingProjectId)}
               >
                 {matches.map((p) => (
                   <option key={p.id} value={p.id}>
@@ -388,9 +400,7 @@ export function AuditHandoffReview({
 export function SavedAuditActions({ language }: { language: string }) {
   const projectId = useStore((s) => s.activeProjectId);
   const opportunities = useConfirmedOpportunities();
-  const saved = opportunities.filter(
-    (o) => o.projectId === projectId && isAuditOpportunity(o) && !o.deletedAt,
-  );
+  const saved = opportunities.filter((o) => o.projectId === projectId && activeAuditOpportunity(o));
   if (saved.length === 0) return null;
   return (
     <section

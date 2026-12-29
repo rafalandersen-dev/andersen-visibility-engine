@@ -16,6 +16,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { draftLanguageWarning } from "@/i18n/ai-evaluation-access";
 import { translate } from "@/i18n/translate";
 import type { AiEvaluationRun } from "@/lib/types";
 
@@ -29,6 +30,13 @@ const h = vi.hoisted(() => ({
   status: vi.fn(),
   tasks: [vi.fn(), vi.fn(), vi.fn(), vi.fn()],
   addRun: vi.fn(),
+  save: vi.fn(),
+  update: vi.fn(),
+  epoch: 1,
+  selection: 1,
+  auth: "owner" as string | undefined,
+  messages: vi.fn(),
+  unmount: null as null | (() => void),
 }));
 vi.mock("react", async (importOriginal) => {
   const React = await importOriginal<typeof import("react")>();
@@ -41,6 +49,9 @@ vi.mock("react", async (importOriginal) => {
       if (i < h.seeds.length)
         return [h.seeds[i], (v: unknown) => (h.seeds[i] = v)] as [unknown, (v: unknown) => void];
       return realState(init);
+    },
+    useLayoutEffect: (fn: () => () => void) => {
+      h.unmount = fn();
     },
     useEffect: (fn: () => void) => void h.effects.push(fn),
     __resetSeed: () => (calls = 0),
@@ -77,10 +88,22 @@ vi.mock("@/components/AppShell", () => ({
 vi.mock("@/components/WorkflowComparisonPanel", () => ({
   WorkflowComparisonPanel: () => createElement("section", { "data-workflow-comparisons": "" }),
 }));
+vi.mock("sonner", () => ({ toast: { error: h.messages } }));
+vi.mock("@/lib/auth", () => ({
+  useAuth: () => ({ loading: false, session: h.auth ? { user: { id: h.auth } } : null }),
+}));
 vi.mock("@/lib/store", () => ({
+  getWorkspaceSaveContext: () => ({
+    userId: h.state.userId,
+    hydrated: h.state.hydrated,
+    epoch: h.epoch,
+  }),
+  getState: () => h.state,
+  getActiveProjectRevision: () => h.selection,
+  saveWorkspaceNow: h.save,
   useStore: (select: (s: unknown) => unknown) => select(h.state),
   addAiEvaluationRun: h.addRun,
-  updateAiEvaluationRun: vi.fn(),
+  updateAiEvaluationRun: h.update,
   uid: () => "id",
 }));
 vi.mock("@/lib/ai.functions", () => ({
@@ -91,6 +114,7 @@ vi.mock("@/lib/ai.functions", () => ({
   generateAuthorityOpportunitiesFn: h.tasks[3],
 }));
 vi.mock("@/i18n", () => ({
+  useAppLanguage: () => h.lang,
   useT: () => (k: string, vars?: Record<string, string | number>) => translate(h.lang, k, vars),
 }));
 import * as React from "react";
@@ -152,7 +176,18 @@ const expectNoPlanClaim = (html: string, lang: Lang) => {
 beforeEach(() => {
   vi.clearAllMocks();
   h.effects = [];
+  h.lang = "en";
+  h.auth = "owner";
+  h.selection = 1;
+  h.epoch = 1;
+  h.unmount = null;
+  h.addRun.mockImplementation((run) => {
+    h.state.aiEvaluationRuns = [run, ...(h.state.aiEvaluationRuns as AiEvaluationRun[])];
+  });
+  h.save.mockResolvedValue(undefined);
   h.state = {
+    userId: "owner",
+    hydrated: true,
     projects: [{ id: "p", name: "Synthetic", businessName: "Synthetic", appLanguage: "en" }],
     activeProjectId: "p",
     services: [],
@@ -264,5 +299,195 @@ describe("a side refused mid-run shows the authored sentence in the active langu
       }),
     );
     expect(html).toContain("Something else entirely");
+  });
+});
+
+describe("language selection before comparison", () => {
+  it.each(LANGS)("%s blocks an unsupported choice before either model runs", async (lang) => {
+    h.lang = lang;
+    h.state.content = [{ id: "a", projectId: "p", title: "Example", language: "Unsupported" }];
+    h.state.opportunities = [
+      { id: "o", projectId: "p", title: "Example", language: "Unsupported" },
+    ];
+    for (const task of ["contentImprove", "contentQualityScore", "contentGeneration"]) {
+      h.seeds = [status("allowed"), task, "o", "", "a", false];
+      const html = render();
+      expect(runButton(html, lang)).toMatch(DISABLED);
+      expect(html).toContain("data-invalid-language");
+      const warning = draftLanguageWarning[lang];
+      expect(warning.trim()).not.toBe("");
+      expect(new Set(Object.values(draftLanguageWarning)).size).toBe(4);
+      expect(html).toContain(warning);
+      const click = h.clicks.get(translate(lang, "aiEval.run"));
+      expect(click).toBeDefined();
+      await click!();
+      expect(h.seeds[5]).toBe(false);
+      expectHistory(html, lang);
+    }
+    for (const task of h.tasks) expect(task).not.toHaveBeenCalled();
+    expect(h.addRun).not.toHaveBeenCalled();
+  });
+
+  it("uses the selected project language for a new evaluation topic", async () => {
+    h.lang = "en";
+    h.state.projects = [
+      { id: "p", name: "Example", primaryLanguage: "English", primaryContentLanguage: "sv" },
+    ];
+    h.seeds = [status("allowed"), "contentGeneration", "", "Example topic", "", false];
+    h.status.mockResolvedValueOnce(status("allowed"));
+    h.tasks[0].mockResolvedValueOnce({ markdown: "Synthetic" });
+    const html = render();
+    expect(runButton(html, "en")).not.toMatch(DISABLED);
+    await h.clicks.get(translate("en", "aiEval.run"))!();
+    expect(h.tasks[0]).toHaveBeenCalledTimes(1);
+    expect(h.tasks[0].mock.calls[0][0].data.opportunity.language).toBe("Swedish");
+    expect(h.seeds[5]).toBe(false);
+  });
+
+  it("does not submit a removed opportunity and accepts a supported replacement", () => {
+    h.lang = "en";
+    h.seeds = [status("allowed"), "contentGeneration", "o", "old topic", "", false];
+    expect(runButton(render(), "en")).toMatch(DISABLED);
+    h.state.opportunities = [{ id: "o", projectId: "p", title: "Example", language: "pl-PL" }];
+    expect(runButton(render(), "en")).not.toMatch(DISABLED);
+  });
+});
+
+describe("evaluation ownership at the actual route controls", () => {
+  const start = () => {
+    h.seeds = [
+      { ...status("allowed"), candidateConfigured: true, candidateModel: "candidate" },
+      "contentGeneration",
+      "",
+      "Synthetic topic",
+      "",
+      false,
+      null,
+      null,
+      null,
+      null,
+    ];
+    render();
+    const click = h.clicks.get(translate("en", "aiEval.run"));
+    expect(click).toBeDefined();
+    return click as unknown as () => Promise<void>;
+  };
+  it.each([
+    "switch",
+    "return",
+    "owner",
+    "same owner rehydrated",
+    "removed",
+    "duplicate",
+    "unmounted",
+  ])("discards a late first response after %s", async (reason) => {
+    h.tasks[0].mockImplementationOnce(async () => {
+      switch (reason) {
+        case "switch":
+          h.state.activeProjectId = "other";
+          break;
+        case "return":
+          h.selection += 2;
+          break;
+        case "owner":
+          h.state.userId = "replacement";
+          break;
+        case "same owner rehydrated":
+          h.epoch++;
+          break;
+        case "removed":
+          h.state.projects = [];
+          break;
+        case "duplicate":
+          h.state.projects = [{ id: "p" }, { id: "p" }];
+          break;
+        case "unmounted":
+          h.unmount!();
+          break;
+      }
+      return { markdown: "DO NOT SHOW" };
+    });
+    await start()();
+    expect(h.tasks[0]).toHaveBeenCalledTimes(1);
+    expect(h.tasks[0].mock.calls[0][0].data.expectedEvaluationOwnerId).toBe("owner");
+    expect(h.addRun).not.toHaveBeenCalled();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(h.status).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.seeds)).not.toContain("DO NOT SHOW");
+    expect(h.messages).not.toHaveBeenCalled();
+  });
+  it("does not write or project a result when the second call changes projects", async () => {
+    h.tasks[0]
+      .mockResolvedValueOnce({ markdown: "first private" })
+      .mockImplementationOnce(async () => {
+        h.state.activeProjectId = "other";
+        return { markdown: "second private" };
+      });
+    await start()();
+    expect(h.tasks[0]).toHaveBeenCalledTimes(2);
+    expect(h.addRun).not.toHaveBeenCalled();
+    expect(h.save).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.seeds)).not.toContain("private");
+  });
+  it("does not run from an old button after the selection changed", async () => {
+    const click = start();
+    h.selection++;
+    await click();
+    expect(h.tasks[0]).not.toHaveBeenCalled();
+    expect(h.addRun).not.toHaveBeenCalled();
+  });
+  it("discards an access answer after switching project", async () => {
+    h.status.mockImplementationOnce(async () => {
+      h.state.activeProjectId = "other";
+      return status("allowed");
+    });
+    seed(undefined);
+    h.effects.splice(0).forEach((fn) => fn());
+    await h.status.mock.results[0].value;
+    expect(h.status).toHaveBeenCalledTimes(1);
+    expect(h.seeds[0]).toBeUndefined();
+  });
+  it("filters history by project and does not render another owner's workspace", () => {
+    h.state.aiEvaluationRuns = [
+      savedRun,
+      { ...savedRun, id: "elsewhere", projectId: "q", existingLatencyMs: 8932 },
+    ];
+    const html = seed(status("allowed"));
+    expectHistory(html, "en");
+    expect(html).not.toContain("8932ms");
+    h.auth = "someone-else";
+    const blocked = render();
+    expect(blocked).not.toContain("1234ms");
+    expect(runButton(blocked, "en")).toBe("");
+  });
+  it("submits each side once on a double click and does not repeat a failed save", async () => {
+    h.status.mockResolvedValueOnce(status("allowed"));
+    h.save.mockRejectedValueOnce(new Error("offline"));
+    h.tasks[0]
+      .mockResolvedValueOnce({ markdown: "first" })
+      .mockResolvedValueOnce({ markdown: "second" });
+    const click = start();
+    await Promise.all([click(), click()]);
+    expect(h.tasks[0]).toHaveBeenCalledTimes(2);
+    expect(
+      h.tasks[0].mock.calls.map(([request]) => request.data.expectedEvaluationOwnerId),
+    ).toEqual(["owner", "owner"]);
+    expect(h.addRun).toHaveBeenCalledTimes(1);
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.messages).toHaveBeenCalledWith(translate("en", "shell.workspaceSave.unsaved"));
+    expect(h.seeds[5]).toBe(false);
+    expect(h.seeds[8]).toBe("id");
+  });
+  it("hides stale results when the owner changes during the save", async () => {
+    h.tasks[0]
+      .mockResolvedValueOnce({ markdown: "secret-result" })
+      .mockResolvedValueOnce({ markdown: "secret-result" });
+    h.save.mockImplementationOnce(async () => {
+      h.epoch++;
+    });
+    await start()();
+    expect(h.save).toHaveBeenCalledTimes(1);
+    expect(h.status).not.toHaveBeenCalled();
+    expect(JSON.stringify(h.seeds)).not.toContain("secret-result");
   });
 });

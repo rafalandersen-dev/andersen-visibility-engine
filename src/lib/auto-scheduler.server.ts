@@ -23,24 +23,29 @@
  * an armed row pointing at an asset that was never persisted.
  */
 import { z } from "zod";
-import { forecastInput } from "./schedule-forecast.contract";
+import { enabledSchedulerConfig } from "./saved-scheduler-config";
+import { monthlySchedulerDrafts } from "./scheduler-capacity";
+import { stableStringify } from "./workspace-entities";
 import type { ContentAsset, DiscoverySuggestion, Opportunity, Project, ServiceItem } from "./types";
 import {
   AutoSchedulerConfig,
   autoResolveInternalLinks,
+  automaticTopicKeys,
+  blockedRefillKeys,
+  usableRefillTitle,
+  needsPaidDiscovery,
   computeMonthlySlots,
   nextMonthOf,
-  normalizeAutoSchedulerConfig,
   refillableSuggestions,
   runTarget,
   unfilledSchedulerSlots,
-  selectCandidates,
+  selectMonthlyPlanTopics,
   type ScheduleSlot,
 } from "./auto-scheduler";
 import { GenerationResultUnavailableError } from "./generation-result.server";
 import { generateContentCore, generateOpportunitiesCore } from "./ai.functions";
 import { readWorkspaceRow, mutateWorkspace, type WorkspaceData } from "./workspace.server";
-import { buildActiveInternalPaths } from "./publish-targets";
+import { buildActiveInternalPaths, effectivePublishMode } from "./publish-targets";
 import { publishBlockers } from "./checklist";
 import { approveHook, newHookFromProposal, validateHook } from "./hook";
 import { isSitemapInventoryFresh } from "./sitemap";
@@ -48,7 +53,7 @@ import { fetchSitemapInventoryCore } from "./sitemap.functions";
 import { slugifyForPublish } from "./markdown";
 import { remainingAiUsage, UsageLimitError, UsageUnavailableError } from "./ai-usage.server";
 import { AiExpenseUnavailableError } from "./ai-expense.server";
-import { contentLangToProjectLanguage } from "./onboarding";
+import { draftContentLanguage, projectContentLanguage } from "./content-languages";
 import {
   acquireSchedulerLease,
   assertSchedulerLease,
@@ -205,12 +210,8 @@ export function buildAssetFromGeneration(
     assetType: "article",
     sourceOpportunityId: opp.id,
     sourceOpportunityTitle: opp.title,
-    // P1-7 (2026-07-25): the opportunity's language wins; project is fallback.
-    language:
-      opp.language ??
-      (project.primaryContentLanguage
-        ? contentLangToProjectLanguage(project.primaryContentLanguage)
-        : "English"),
+    // Persist the same canonical language used by the draft generator.
+    language: draftContentLanguage(opp.language, project),
     createdAt: nowIso,
     // Auto-drafted long-form is always a v3 article — hook-gated like the editor path.
     visualModelVersion: 3,
@@ -245,24 +246,91 @@ export function attachBestHook(asset: ContentAsset, nowIso: string): ContentAsse
 // The run
 // ---------------------------------------------------------------------------
 
-// Legacy partial schedules may omit cadence fields. Reject malformed supplied
-// values before claiming a lease instead of inventing new scheduling intent.
-const monthlyConfig = z.object({
-  enabled: z.literal(true),
-  weekdays: forecastInput.shape.weekdays.optional(),
-  publishTime: forecastInput.shape.publishTime.optional(),
-  timeZone: forecastInput.shape.timeZone.optional(),
-  mode: z.enum(["approve_first", "auto_publish"]).optional(),
-  summaryEmail: z
-    .string()
-    .trim()
-    .max(320)
-    .pipe(z.union([z.literal(""), z.string().email()]))
-    .optional(),
-});
-function savedConfig(project: Project) {
-  const checked = monthlyConfig.safeParse(project.autoScheduler);
-  return checked.success ? normalizeAutoSchedulerConfig(checked.data) : null;
+type MonthlyCandidate = {
+  opportunity: Opportunity;
+} & ({ source: "board" | "generated" } | { source: "suggestion"; suggestion: DiscoverySuggestion });
+
+/** Existing board items must still exist. A refill needs its original pending
+ * suggestion, while live Discover must still own a new, unused ID. After the
+ * write only the scheduler's own status/link changes are expected. */
+function matchesMonthlyTopic(
+  data: WorkspaceData,
+  expected: Project,
+  candidate: MonthlyCandidate,
+  attached?: ContentAsset,
+): boolean {
+  const { opportunity } = candidate;
+  const { id, projectId } = opportunity;
+  const projects = Array.isArray(data.projects)
+    ? (data.projects as Project[]).filter((p) => p?.id === expected.id)
+    : [];
+  const current = projects[0];
+  if (
+    !id ||
+    projectId !== expected.id ||
+    projects.length !== 1 ||
+    current.websiteUrl !== expected.websiteUrl ||
+    projectContentLanguage(current) !== projectContentLanguage(expected) ||
+    !Array.isArray(data.opportunities ?? []) ||
+    !Array.isArray(data.discoverySuggestions ?? [])
+  )
+    return false;
+
+  const plan = (data.opportunities ?? []) as Opportunity[];
+  const discovery = (data.discoverySuggestions ?? []) as DiscoverySuggestion[];
+  const rows = plan.filter((o) => o?.id === id);
+  const suggestions = discovery.filter((s) => s?.id === id);
+  // A different ID can acquire the same topic while the model or the
+  // workspace write is pending. Recheck at dispatch, every write and arming.
+  if (candidate.source !== "board") {
+    const keys = automaticTopicKeys(
+      candidate.source === "suggestion" ? candidate.suggestion : opportunity,
+    );
+    const blocked = blockedRefillKeys(plan, discovery, {
+      ownId: id,
+      includePending: candidate.source === "generated",
+    });
+    if (!keys.length || keys.some((key) => blocked.has(key))) return false;
+  }
+  const fingerprint = (row: Opportunity | DiscoverySuggestion, project: Project) =>
+    stableStringify({ ...row, language: draftContentLanguage(row.language, project) });
+  try {
+    const language = draftContentLanguage(opportunity.language, expected);
+    if (attached) {
+      const assets = Array.isArray(data.content)
+        ? (data.content as ContentAsset[]).filter((a) => a?.id === attached.id)
+        : [];
+      if (
+        assets.length !== 1 ||
+        assets[0].projectId !== projectId ||
+        assets[0].opportunityId !== id ||
+        assets[0].sourceOpportunityId !== id ||
+        assets[0].language !== language
+      )
+        return false;
+    }
+    if (candidate.source === "board" || attached) {
+      const wanted = attached
+        ? { ...opportunity, status: "drafting" as const, currentContentAssetId: attached.id }
+        : opportunity;
+      if (rows.length !== 1 || fingerprint(rows[0], current) !== fingerprint(wanted, expected))
+        return false;
+    } else if (rows.length) return false;
+    if (candidate.source === "suggestion") {
+      const wanted = attached
+        ? { ...candidate.suggestion, status: "accepted" as const, acceptedOpportunityId: id }
+        : candidate.suggestion;
+      return (
+        !candidate.suggestion.acceptedOpportunityId &&
+        suggestions.length === 1 &&
+        fingerprint(suggestions[0], current) === fingerprint(wanted, expected)
+      );
+    }
+    return candidate.source !== "generated" || suggestions.length === 0;
+  } catch {
+    // An unsupported language cannot be silently replaced with the project default.
+    return false;
+  }
 }
 
 interface MonthlyScope {
@@ -285,7 +353,7 @@ async function monthlySnapshot({ ownerId, projectId, cfg, revision }: MonthlySco
     control.engine !== "monthly" ||
     control.revision !== revision ||
     matches.length !== 1 ||
-    JSON.stringify(savedConfig(matches[0])) !== JSON.stringify(cfg)
+    JSON.stringify(enabledSchedulerConfig(matches[0].autoScheduler)) !== JSON.stringify(cfg)
   )
     return null;
   return { ws: row.data, project: matches[0] };
@@ -326,7 +394,7 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
         const { readSchedulerControl } = await import("./weekly-preparation.server");
         const control = await readSchedulerControl({ ownerId: userId, projectId: project.id });
         if (control.engine !== "monthly") continue;
-        const cfg = savedConfig(project);
+        const cfg = enabledSchedulerConfig(project.autoScheduler);
         if (!cfg) throw new Error("invalid_scheduler_config");
         const current = { ownerId: userId, projectId: project.id, cfg, revision: control.revision };
         const lease = await acquireSchedulerLease(
@@ -410,19 +478,29 @@ export async function runMonthlyAutoScheduler(now = new Date()): Promise<AutoSch
 
 async function runForProject(
   scope: MonthlyScope,
-  { ws, project }: { ws: WorkspaceData; project: Project },
+  { ws, project: savedProject }: { ws: WorkspaceData; project: Project },
   now: Date,
   planned: { year: number; month: number },
   lease: string,
 ): Promise<ProjectRunReport> {
   const { ownerId: userId, projectId, cfg } = scope;
+  // Pin the original inputs before quota, sitemap or Discover can yield.
+  const project = structuredClone(savedProject);
+  const suggestions = structuredClone(
+    (Array.isArray(ws.discoverySuggestions)
+      ? (ws.discoverySuggestions as DiscoverySuggestion[])
+      : []
+    ).filter((s) => s?.projectId === projectId),
+  );
   const services = (Array.isArray(ws.services) ? (ws.services as ServiceItem[]) : []).filter(
     (s) => (s as { projectId?: string }).projectId === projectId,
   );
   const content = Array.isArray(ws.content) ? (ws.content as ContentAsset[]) : [];
-  const opportunities = (
-    Array.isArray(ws.opportunities) ? (ws.opportunities as Opportunity[]) : []
-  ).filter((o) => o.projectId === projectId);
+  const opportunities = structuredClone(
+    (Array.isArray(ws.opportunities) ? (ws.opportunities as Opportunity[]) : []).filter(
+      (o) => o?.projectId === projectId,
+    ),
+  );
 
   const report: ProjectRunReport = {
     projectId,
@@ -440,16 +518,80 @@ async function runForProject(
     ...(cfg.summaryEmail ? { summaryEmailTo: cfg.summaryEmail } : {}),
   };
 
-  async function mayStartWork() {
-    if (!(await monthlySnapshot(scope))) {
-      report.error = "scheduler_context_changed";
-      report.flaggedEmpty = report.target - report.generated;
-      report.held = report.generated - report.armed;
-      delete report.summaryEmailTo;
-      return false;
-    }
+  const website = project.websiteUrl;
+  const liveMode = effectivePublishMode(project);
+  const destination = (p: Project) =>
+    stableStringify([
+      effectivePublishMode(p),
+      p.connectorType,
+      p.defaultDestinationType,
+      p.publishEndpoint,
+      p.livePublishEndpoint,
+      p.wordpress,
+      p.shopify,
+    ]);
+  const originalTarget = destination(project);
+  const sameTarget = (current: Project) =>
+    current.websiteUrl === website &&
+    (cfg.mode !== "auto_publish" || destination(current) === originalTarget);
+
+  function contextChanged() {
+    report.error = "scheduler_context_changed";
+    report.flaggedEmpty = report.target - report.generated;
+    report.held = report.generated - report.armed;
+    delete report.summaryEmailTo;
+    return false;
+  }
+
+  // Discover only: the pinned same-project Plan and Discover rows must still
+  // match what the scheduler cloned before awaiting quota or sitemap.
+  function pinnedRowsUnchanged(
+    value: unknown,
+    pinned: readonly Opportunity[] | readonly DiscoverySuggestion[],
+  ): boolean {
+    if (value === undefined || value === null) return pinned.length === 0;
+    if (!Array.isArray(value)) return false;
+    const rows = value.filter(
+      (row: { projectId?: unknown } | null | undefined) => row?.projectId === projectId,
+    );
+    return stableStringify(rows) === stableStringify(pinned);
+  }
+
+  // Malformed non-null markers count as spent: a hint may only ever withhold paid work.
+  function discoverySpent(p: Project): boolean {
+    const marker: unknown = p.monthlyDiscoveryExhaustedFor;
+    if (marker === undefined || marker === null) return false;
+    return (
+      typeof marker !== "string" || !/^\d{4}-(0[1-9]|1[0-2])$/.test(marker) || marker >= plannedKey
+    );
+  }
+
+  async function mayStartWork(topics: MonthlyCandidate[] = [], pinDiscovery = false) {
     await assertSchedulerLease(userId, projectId, lease);
-    return true;
+    const current = await monthlySnapshot(scope);
+    return (
+      (current &&
+        sameTarget(current.project) &&
+        projectContentLanguage(current.project) === projectContentLanguage(project) &&
+        topics.every((topic) => matchesMonthlyTopic(current.ws, project, topic)) &&
+        (!pinDiscovery ||
+          (!discoverySpent(current.project) &&
+            pinnedRowsUnchanged(current.ws.opportunities, opportunities) &&
+            pinnedRowsUnchanged(current.ws.discoverySuggestions, suggestions)))) ||
+      contextChanged()
+    );
+  }
+  // Expense admission is asynchronous. Check again at the actual provider
+  // boundary, and remember a refusal even when the AI adapter remaps errors.
+  let dispatchFailure: SchedulerPartialFailure | undefined;
+  async function beforeDispatch(topics: MonthlyCandidate[], pinDiscovery = false) {
+    if (dispatchFailure) throw dispatchFailure;
+    try {
+      if (!(await mayStartWork(topics, pinDiscovery))) throw new Error("scheduler_context_changed");
+    } catch (error) {
+      dispatchFailure = new SchedulerPartialFailure(report, error);
+      throw dispatchFailure;
+    }
   }
 
   // ---- 1. Slots, quota, target -------------------------------------------
@@ -466,7 +608,7 @@ async function runForProject(
     slots = unfilledSchedulerSlots(
       computeMonthlySlots(planned.year, planned.month, cfg),
       booked,
-      content.filter((a) => a.projectId === projectId && a.autoScheduledFor === plannedKey),
+      monthlySchedulerDrafts(content, projectId, plannedKey),
     );
   } catch {
     await releaseSchedulerLease(userId, projectId, lease);
@@ -497,24 +639,43 @@ async function runForProject(
   // ---- 2. Sitemap first (page-map rule: never let the model guess paths) --
   let liveProject = project;
   if (project.websiteUrl && !isSitemapInventoryFresh(project.sitemapInventory, now.getTime())) {
-    const inventory = await fetchSitemapInventoryCore(project.websiteUrl).catch(() => null);
+    try {
+      if (!(await mayStartWork())) return report;
+    } catch (error) {
+      await releaseSchedulerLease(userId, projectId, lease);
+      throw new SchedulerPartialFailure(report, error);
+    }
+    const inventory = await fetchSitemapInventoryCore(website).catch(() => null);
     if (inventory) liveProject = { ...project, sitemapInventory: inventory };
   }
 
   // ---- 3. Candidates (Planned → Queued → Discover refill) -----------------
-  let candidates = selectCandidates(opportunities, report.target);
-  const acceptedSuggestionIds: string[] = [];
+  const candidates: MonthlyCandidate[] = selectMonthlyPlanTopics(opportunities, report.target).map(
+    (opportunity) => ({ source: "board", opportunity }),
+  );
   if (candidates.length < report.target) {
+    const refill = refillableSuggestions(
+      suggestions,
+      report.target - candidates.length,
+      opportunities,
+    );
+    for (const suggestion of refill) {
+      candidates.push({
+        source: "suggestion",
+        suggestion,
+        opportunity: suggestionToOpportunity(suggestion),
+      });
+    }
     const needed = report.target - candidates.length;
-    const suggestions = (
-      Array.isArray(ws.discoverySuggestions)
-        ? (ws.discoverySuggestions as DiscoverySuggestion[])
-        : []
-    ).filter((sug) => sug.projectId === projectId);
-    let refill = refillableSuggestions(suggestions, needed);
-    if (refill.length < needed) {
+    const wantsDiscovery =
+      needed > 0 && needsPaidDiscovery(opportunities, suggestions, report.target);
+    if (wantsDiscovery && discoverySpent(project)) {
+      report.notes.push(
+        "Automatic paid discovery skipped because the stored exhaustion marker is malformed or covers this or a later planned month.",
+      );
+    } else if (wantsDiscovery) {
       try {
-        if (!(await mayStartWork())) return report;
+        if (!(await mayStartWork(candidates, true))) return report;
       } catch (error) {
         throw new SchedulerPartialFailure(report, error);
       }
@@ -524,10 +685,17 @@ async function runForProject(
         {
           project: liveProject,
           services,
-          existingTitles: [...opportunities, ...candidates].map((o) => o.title),
+          existingTitles: [
+            ...opportunities.filter(
+              (o) => !o.deletedAt && typeof o.title === "string" && o.title.trim(),
+            ),
+            ...refill,
+          ].map((o) => o.title),
         },
-        { enforceLimit: true },
+        { enforceLimit: true, beforeDispatch: () => beforeDispatch(candidates, true) },
       ).catch((error: unknown) => {
+        if (report.error) return null;
+        if (dispatchFailure) throw dispatchFailure;
         if (
           error instanceof UsageUnavailableError ||
           error instanceof UsageLimitError ||
@@ -536,23 +704,83 @@ async function runForProject(
           throw new SchedulerPartialFailure(report, error);
         return null;
       });
-      if (fresh?.opportunities?.length) {
-        const extra = (fresh.opportunities as Opportunity[])
-          .slice(0, needed - refill.length)
-          .map(
-            (o) =>
-              ({ ...o, id: crypto.randomUUID(), projectId, status: "captured" }) as Opportunity,
+      if (report.error) return report;
+      // Scan the full response before applying the slot limit. A duplicate
+      // never displaces a later unique idea or triggers a second Discover.
+      const seen = blockedRefillKeys(opportunities, suggestions, { includePending: true });
+      const generatedFrom = candidates.length;
+      for (const item of fresh?.opportunities ?? []) {
+        if (!usableRefillTitle(item?.title)) continue;
+        const opportunity = {
+          ...item,
+          id: crypto.randomUUID(),
+          projectId,
+          status: "captured",
+          creationMode: "milo_discovery",
+        } as Opportunity;
+        // Match the source used by the owner-facing Discover action.
+        if (!opportunity.primarySource && !opportunity.source)
+          opportunity.primarySource = "services_products";
+        const [key] = automaticTopicKeys(opportunity);
+        if (!key || seen.has(key)) continue;
+        seen.add(key);
+        candidates.push({ source: "generated", opportunity });
+        if (candidates.length === report.target) break;
+      }
+      if (
+        fresh &&
+        !dispatchFailure &&
+        Array.isArray(fresh.opportunities) &&
+        fresh.opportunities.length > 0 &&
+        candidates.length === generatedFrom
+      ) {
+        // Pure and idempotent: safe under CAS re-runs and under the single retry below.
+        const markExhausted = (data: WorkspaceData): { data: WorkspaceData; result: boolean } => {
+          const projects = Array.isArray(data.projects) ? (data.projects as Project[]) : [];
+          const matches = projects.filter((p) => p?.id === projectId);
+          const target = matches.length === 1 ? matches[0] : undefined;
+          if (!target || !sameTarget(target)) return { data, result: false };
+          // Same, later or malformed marker already suppresses: leave it untouched.
+          if (discoverySpent(target)) return { data, result: true };
+          return {
+            data: {
+              ...data,
+              projects: projects.map((p) =>
+                p === target ? { ...p, monthlyDiscoveryExhaustedFor: plannedKey } : p,
+              ),
+            },
+            result: true,
+          };
+        };
+        const assertMarkerLease = async () => {
+          try {
+            await assertSchedulerLease(userId, projectId, lease);
+          } catch (error) {
+            throw new SchedulerPartialFailure(report, error);
+          }
+        };
+        let confirmed = false;
+        await assertMarkerLease();
+        try {
+          confirmed = (await mutateWorkspace<boolean>(userId, markExhausted)).result;
+        } catch {
+          // One retry of this mutation only, covering a transient save failure or a lost
+          // acknowledgement (a committed marker then reads as spent and nothing is rewritten).
+          await assertMarkerLease();
+          try {
+            confirmed = (await mutateWorkspace<boolean>(userId, markExhausted)).result;
+          } catch {
+            // Second exception: stays unconfirmed, no further attempts.
+          }
+        }
+        if (confirmed !== true) {
+          throw new SchedulerPartialFailure(
+            report,
+            new Error("scheduler_discovery_marker_unconfirmed"),
           );
-        candidates = [...candidates, ...refill.map(suggestionToOpportunity), ...extra];
-        acceptedSuggestionIds.push(...refill.map((sug) => sug.id));
-        refill = [];
+        }
       }
     }
-    if (refill.length) {
-      candidates = [...candidates, ...refill.map(suggestionToOpportunity)];
-      acceptedSuggestionIds.push(...refill.map((sug) => sug.id));
-    }
-    candidates = candidates.slice(0, report.target);
   }
   report.flaggedEmpty = Math.max(0, report.target - candidates.length);
   if (report.flaggedEmpty > 0) {
@@ -565,120 +793,120 @@ async function runForProject(
   // ---- 4. Generate, prepare and persist each article before moving on -----
   const nowIso = now.toISOString();
   const prepared: Array<{
+    draft: ContentAsset;
     asset: ContentAsset;
-    opportunity: Opportunity;
+    candidate: MonthlyCandidate;
     slot: ScheduleSlot;
     armable: boolean;
   }> = [];
-  async function persistPrepared(batch: typeof prepared) {
-    // Persist each completed article before starting another provider operation.
-    // Deliberately WITHOUT schedule mirrors: the queue row is inserted first and
-    // the mirror second (same order as the interactive scheduling fn), so a crash
-    // between the two can never strand an "Approved + Goes live ..." asset that no
-    // queue row will ever publish. A queue row without a mirror is harmless (the
-    // runner publishes it; only the editor badge is missing).
-    const acceptedAndDrafted = acceptedSuggestionIds.filter((id) =>
-      batch.some((p) => p.opportunity.id === id),
-    );
+  async function persistPrepared(p: (typeof prepared)[number], authorized: boolean) {
+    const { candidate, asset, draft } = p;
+    const { opportunity } = candidate;
     const persisted = await mutateWorkspace(userId, (data) => {
       const wsContent = Array.isArray(data.content) ? (data.content as ContentAsset[]) : [];
-      const wsOpps = Array.isArray(data.opportunities) ? (data.opportunities as Opportunity[]) : [];
-      const wsSugs = Array.isArray(data.discoverySuggestions)
-        ? (data.discoverySuggestions as DiscoverySuggestion[])
-        : [];
-      const wsProjects = Array.isArray(data.projects) ? (data.projects as Project[]) : [];
-      const existingOppIds = new Set(wsOpps.map((o) => o.id));
-      const existingAssetIds = new Set(wsContent.map((a) => a.id));
-      const newOpps = batch
-        .map((p) => p.opportunity)
-        .filter((o) => !existingOppIds.has(o.id))
-        .map((o) => ({ ...o, status: "drafting" }) as Opportunity);
-      const newAssetIds = batch.map((p) => p.asset.id).filter((id) => !existingAssetIds.has(id));
+      const existing = wsContent.filter((a) => a.id === asset.id);
+      // A recovery may already have saved and edited this receipt. Never
+      // overwrite it or infer permission to arm from an existing asset ID.
+      if (
+        existing.length === 1 &&
+        existing[0].projectId === projectId &&
+        existing[0].opportunityId === opportunity.id
+      )
+        return { data, result: { retainDraft: true } };
+      // Re-evaluate every CAS attempt. The model's result is already retained
+      // for owner review even when it no longer belongs on this board.
+      if (existing.length || !matchesMonthlyTopic(data, project, candidate))
+        throw new Error("scheduler_context_changed");
+      const wsProjects = data.projects as Project[];
+      const current = wsProjects.find((item) => item?.id === projectId)!;
+      const wsOpps = (data.opportunities ?? []) as Opportunity[];
+      const wsSugs = (data.discoverySuggestions ?? []) as DiscoverySuggestion[];
+      const retainDraft =
+        !authorized ||
+        !sameTarget(current) ||
+        JSON.stringify(enabledSchedulerConfig(current.autoScheduler)) !== JSON.stringify(cfg);
+      const drafted = (o: Opportunity): Opportunity => ({
+        ...o,
+        status: "drafting",
+        currentContentAssetId: asset.id,
+      });
       return {
         data: {
           ...data,
           projects:
-            liveProject === project
+            retainDraft || liveProject === project
               ? wsProjects
-              : wsProjects.map((p) =>
-                  p.id === projectId ? { ...p, sitemapInventory: liveProject.sitemapInventory } : p,
+              : wsProjects.map((item) =>
+                  item.id === projectId
+                    ? { ...item, sitemapInventory: liveProject.sitemapInventory }
+                    : item,
                 ),
-          content: [
-            ...wsContent,
-            // Re-runnable: never append an asset id twice on a mutation retry.
-            ...batch.map((p) => p.asset).filter((a) => !existingAssetIds.has(a.id)),
-          ],
-          opportunities: [
-            ...wsOpps.map((o) =>
-              batch.some((p) => p.opportunity.id === o.id && newAssetIds.includes(p.asset.id))
-                ? ({
-                    ...o,
-                    status: "drafting",
-                    currentContentAssetId: batch.find((p) => p.opportunity.id === o.id)!.asset.id,
-                  } as Opportunity)
-                : o,
-            ),
-            ...newOpps.map((o) => ({
-              ...o,
-              currentContentAssetId: batch.find((p) => p.opportunity.id === o.id)?.asset.id,
-            })),
-          ],
-          // A suggestion is consumed only when its article actually got drafted —
-          // a failed generation must not burn it (it stays available next run).
-          discoverySuggestions: wsSugs.map((sug) =>
-            acceptedAndDrafted.includes(sug.id)
-              ? { ...sug, status: "accepted" as const, acceptedOpportunityId: sug.id }
-              : sug,
-          ),
+          content: [...wsContent, retainDraft ? draft : asset],
+          opportunities:
+            candidate.source === "board"
+              ? wsOpps.map((o) => (o.id === opportunity.id ? drafted(o) : o))
+              : [...wsOpps, drafted(opportunity)],
+          ...(candidate.source === "suggestion"
+            ? {
+                discoverySuggestions: wsSugs.map((sug) =>
+                  sug.id === opportunity.id
+                    ? { ...sug, status: "accepted" as const, acceptedOpportunityId: sug.id }
+                    : sug,
+                ),
+              }
+            : {}),
         },
-        result: { newAssetIds },
+        result: { retainDraft },
       };
     });
 
     report.generated++;
-    // ---- 6. Arm go-lives (auto_publish only): queue row FIRST, mirror second --
-    for (const p of batch) {
-      // A recovery/owner save may have won while generation was returning.
-      // Only a draft inserted by this mutation can inherit its auto approval.
-      if (!p.armable || !persisted.result.newAssetIds.includes(p.asset.id)) continue;
-      try {
-        const { armSchedulerPublication } = await import("./scheduler-approval.server");
-        await armSchedulerPublication(
-          userId,
-          p.asset,
-          liveProject,
-          [...content, ...prepared.map((item) => item.asset), p.asset],
-          lease,
-          p.slot.publishAt,
-        );
-      } catch {
-        report.notes.push(`"${p.asset.title}": queue insert failed — left as a ready draft.`);
-        continue;
-      }
-      report.armed++;
-      await mutateWorkspace(userId, (data) => {
-        const wsContent = Array.isArray(data.content) ? (data.content as ContentAsset[]) : [];
-        return {
-          data: {
-            ...data,
-            content: wsContent.map((a) =>
-              a.id === p.asset.id
-                ? {
-                    ...a,
-                    scheduledPublishAt: p.slot.publishAt,
-                    scheduledPublishStatus: "pending" as const,
-                  }
-                : a,
-            ),
-          },
-          result: null,
-        };
-      }).catch(() => undefined); // mirror is UI-only; the queue row is the truth
-    }
-  }
-  for (const [i, opportunity] of candidates.entries()) {
+    if (persisted.result.retainDraft) return contextChanged();
+    if (!p.armable) return true;
+    // Queue first. The exact workspace revision checked by the optional
+    // source guard is also the revision required by the atomic queue RPC.
     try {
-      if (!(await mayStartWork())) return report;
+      const { armSchedulerPublication } = await import("./scheduler-approval.server");
+      await armSchedulerPublication(
+        userId,
+        asset,
+        liveProject,
+        [...content, ...prepared.map((item) => item.asset), asset],
+        lease,
+        p.slot.publishAt,
+        (data) => matchesMonthlyTopic(data, project, candidate, asset),
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === "scheduler_context_changed")
+        return contextChanged();
+      report.notes.push(`"${asset.title}": queue insert failed — left as a ready draft.`);
+      return true;
+    }
+    report.armed++;
+    await mutateWorkspace(userId, (data) => {
+      const wsContent = Array.isArray(data.content) ? (data.content as ContentAsset[]) : [];
+      return {
+        data: {
+          ...data,
+          content: wsContent.map((a) =>
+            a.id === asset.id && a.projectId === projectId && a.opportunityId === opportunity.id
+              ? {
+                  ...a,
+                  scheduledPublishAt: p.slot.publishAt,
+                  scheduledPublishStatus: "pending" as const,
+                }
+              : a,
+          ),
+        },
+        result: null,
+      };
+    }).catch(() => undefined); // mirror is UI-only; the queue row is the truth
+    return true;
+  }
+  for (const [i, candidate] of candidates.entries()) {
+    const { opportunity } = candidate;
+    try {
+      if (!(await mayStartWork([candidate]))) return report;
     } catch (error) {
       throw new SchedulerPartialFailure(report, error);
     }
@@ -693,9 +921,11 @@ async function runForProject(
           opportunity,
           assetType: "article",
         },
-        { enforceLimit: true },
+        { enforceLimit: true, beforeDispatch: () => beforeDispatch([candidate]) },
       );
     } catch (e) {
+      if (report.error) return report;
+      if (dispatchFailure) throw dispatchFailure;
       if (
         e instanceof GenerationResultUnavailableError ||
         e instanceof UsageUnavailableError ||
@@ -736,12 +966,20 @@ async function runForProject(
       );
     }
 
+    // A returned article remains useful even when its owner has just paused
+    // preparation. Keep the original proposals for review, without any approval.
+    const draft = asset;
+    let unavailable: Error | undefined;
+    const authorized = await mayStartWork().catch((error) => {
+      unavailable = error instanceof Error ? error : new Error("scheduler_context_unavailable");
+      return false;
+    });
     // Hook: approve the best generated proposal, or hold (never publish hookless).
-    const hooked = attachBestHook(asset, nowIso);
-    let armable = cfg.mode === "auto_publish";
+    const hooked = authorized ? attachBestHook(asset, nowIso) : null;
+    let armable = authorized && cfg.mode === "auto_publish" && liveMode === "manualLive";
     if (hooked) {
       asset = hooked;
-    } else {
+    } else if (authorized) {
       armable = false;
       report.notes.push(`"${opportunity.title}": no valid hook proposal — held for review.`);
     }
@@ -759,10 +997,16 @@ async function runForProject(
         asset = armedShape;
       }
     }
-    const completed = { asset, opportunity, slot, armable };
+    const completed = { draft, asset, candidate, slot, armable };
     try {
-      await persistPrepared([completed]);
+      const stillAuthorized = await persistPrepared(completed, authorized);
+      if (unavailable) throw unavailable;
+      if (!stillAuthorized) return report;
     } catch (error) {
+      if (error instanceof Error && error.message === "scheduler_context_changed") {
+        contextChanged();
+        report.notes.push("The topic changed. Review the retained result before using it.");
+      }
       throw new SchedulerPartialFailure(report, error);
     }
     prepared.push(completed);

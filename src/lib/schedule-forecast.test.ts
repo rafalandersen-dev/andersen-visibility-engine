@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { forecastBalance, forecastDemand, type ForecastInput } from "./schedule-forecast";
 import type { AutoSchedulerConfig } from "./auto-scheduler";
+import { monthlySchedulerDrafts } from "./scheduler-capacity";
 
 const friday: AutoSchedulerConfig = {
   enabled: true,
@@ -55,21 +56,73 @@ describe("monthly schedule forecast", () => {
         { projectId: "current", autoScheduledFor: "2027-01" },
         {
           projectId: "current",
-          autoScheduledFor: "week:2027-01-04",
+          autoScheduledFor: "week:2027-01-18",
           autoSchedulerPlannedAt: january[3],
         },
         { projectId: "second", autoScheduledFor: "2026-12" },
       ],
     };
     const before = structuredClone(preview);
-    // Five Fridays, two reserved dates and one legacy draft. Four Tuesdays,
-    // one reserved. The queued copy of a saved draft consumes no extra slot.
+    // Five Fridays less two bookings, a weekly draft and one legacy monthly
+    // draft. Four Tuesdays less one booking. A mirrored draft counts once.
     expect(forecastDemand(preview)).toEqual({
       plannedPeriod: "2027-01",
-      projectMissing: 2,
-      totalMissing: 5,
+      projectMissing: 1,
+      totalMissing: 4,
     });
     expect(preview).toEqual(before);
+  });
+  it("filters mixed workspace drafts before monthly slot matching, preserving only month-specific legacy counts", () => {
+    const weekly = {
+      projectId: "current",
+      autoScheduledFor: "week:2026-12-28",
+      autoSchedulerPlannedAt: january[0],
+    };
+    const legacy = { projectId: "current", autoScheduledFor: "2027-01" };
+    const content = [
+      weekly,
+      legacy,
+      { ...weekly, projectId: "another" },
+      { ...legacy, projectId: "another" },
+      { ...legacy, autoScheduledFor: "2026-12" },
+      { ...weekly, autoSchedulerPlannedAt: undefined },
+      { ...weekly, autoSchedulerPlannedAt: "2027-01-01T08:00:00" },
+      { ...weekly, autoSchedulerPlannedAt: "invalid" },
+      { ...weekly, autoScheduledFor: "week:2026-12-32" },
+    ];
+    expect(monthlySchedulerDrafts(content, "current", "2027-01")).toEqual([weekly, legacy]);
+  });
+  it("reserves only the weekly draft’s actual slot after switching to monthly across New Year", () => {
+    const weekly = {
+      projectId: "current",
+      autoScheduledFor: "week:2026-12-28",
+      autoSchedulerPlannedAt: "2026-12-31T22:00:00-10:00", // Jan 1, 09:00 in Stockholm
+    };
+    const preview: ForecastInput = {
+      ...input,
+      projects: [...input.projects, { id: "other", autoScheduler: friday }],
+      controls: [{ projectId: "current", engine: "monthly" }],
+      assets: [
+        weekly,
+        { ...weekly, autoSchedulerPlannedAt: january[0] },
+        { projectId: "current", autoScheduledFor: "week:2027-01-04" },
+        { projectId: "current", autoScheduledFor: "2026-12" },
+      ],
+    };
+    expect(forecastDemand(preview)).toEqual({
+      plannedPeriod: "2027-01",
+      projectMissing: 4,
+      totalMissing: 9,
+    });
+    expect(
+      forecastDemand({
+        ...preview,
+        scheduled: [{ projectId: "current", status: "pending", publishAt: january[0] }],
+      }),
+    ).toMatchObject({ projectMissing: 4, totalMissing: 9 });
+    expect(
+      forecastDemand({ ...preview, proposed: { ...friday, publishTime: "09:01" } }),
+    ).toMatchObject({ projectMissing: 5, totalMissing: 10 });
   });
   it("uses the changed cadence instead of adding it to a saved one", () => {
     const projects = [{ id: "current", autoScheduler: tuesday }];
@@ -131,6 +184,8 @@ describe("monthly schedule forecast", () => {
     { publishTime: "24:00" },
     { timeZone: "" },
     { timeZone: "not/a-zone" },
+    { timeZone: "+02:00" },
+    { timeZone: " Europe/Stockholm " },
   ])("rejects unavailable or malformed proposals %j", (patch) => {
     expect(forecastDemand({ ...input, proposed: { ...friday, ...patch } })).toBeNull();
   });

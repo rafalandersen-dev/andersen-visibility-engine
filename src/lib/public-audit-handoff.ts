@@ -50,7 +50,9 @@ export type HandoffStorage = Pick<Storage, "getItem" | "setItem" | "removeItem" 
 type AuditReceipt = { projectId: string; opportunityId: string };
 type ReadFailure = { status: "missing" | "expired" | "unavailable" };
 export type HandoffRead =
-  { status: "ok"; action: AuditFirstAction } | ({ status: "receipt" } & AuditReceipt) | ReadFailure;
+  | { status: "ok"; action: AuditFirstAction; pendingProjectId?: string }
+  | ({ status: "receipt" } & AuditReceipt)
+  | ReadFailure;
 
 export function auditWebsiteParam(value: unknown): string | undefined {
   if (typeof value !== "string") return;
@@ -227,6 +229,7 @@ type StoredHandoff = {
   action: AuditFirstAction;
   expiresAt: number;
   ownerId?: string;
+  pendingProjectId?: string;
 };
 type StoredReceipt = { v: 3; ownerId: string; expiresAt: number } & AuditReceipt;
 type StoredRead = { status: "ok"; entry: StoredHandoff | StoredReceipt } | ReadFailure;
@@ -252,7 +255,9 @@ function readEntry(
     if (
       !entry ||
       !(entry.v === 2
-        ? isVerifiedAction(entry.action)
+        ? isVerifiedAction(entry.action) &&
+          (entry.pendingProjectId === undefined ||
+            (validId(entry.ownerId) && validId(entry.pendingProjectId)))
         : entry.v === 3 &&
           validId(entry.ownerId) &&
           validId(entry.projectId) &&
@@ -286,7 +291,17 @@ export function readHandoff(
   const entry = read.entry;
   return entry.v === 3
     ? { status: "receipt", projectId: entry.projectId, opportunityId: entry.opportunityId }
-    : { status: "ok", action: entry.action };
+    : {
+        status: "ok",
+        action: entry.action,
+        ...(entry.pendingProjectId ? { pendingProjectId: entry.pendingProjectId } : {}),
+      };
+}
+
+/** All cooperating tabs serialize setup, claiming and save on the same reference. */
+export async function withAuditHandoffLock<T>(ref: string, task: () => T | Promise<T>): Promise<T> {
+  if (!auditRefFromParam(ref)) throw new AuditSaveError("unavailable");
+  return await navigator.locks.request(KEY_PREFIX + ref, task);
 }
 
 /** First authenticated account claims this anonymous scan under a same-origin, cross-tab lock. */
@@ -297,7 +312,7 @@ export async function claimHandoff(
 ): Promise<HandoffRead> {
   if (!storage || !auditRefFromParam(ref) || !ownerId) return { status: "unavailable" };
   try {
-    return await navigator.locks.request(KEY_PREFIX + ref, () => {
+    return await withAuditHandoffLock(ref, () => {
       const read = readEntry(storage, ref, Date.now());
       if (read.status !== "ok") return read;
       if (read.entry.v === 2 && read.entry.ownerId === undefined) {
@@ -326,6 +341,7 @@ export function rememberAuditSave(
     return;
   const read = readEntry(storage, ref, Date.now());
   if (read.status !== "ok" || read.entry.v !== 2 || read.entry.ownerId !== ownerId) return;
+  if (read.entry.pendingProjectId && read.entry.pendingProjectId !== receipt.projectId) return;
   const entry: StoredReceipt = {
     v: 3,
     ownerId,
@@ -347,17 +363,18 @@ export function resolveAuditReceipt(
   projects: readonly Project[],
   confirmed: readonly Opportunity[],
 ) {
-  const project = projects.find((p) => p.id === receipt.projectId);
-  const record = confirmed.find(
-    (o) => o.id === receipt.opportunityId && o.projectId === receipt.projectId,
-  );
+  const matching = projects.filter((p) => p.id === receipt.projectId);
+  const rows = confirmed.filter((o) => o.id === receipt.opportunityId);
+  if (matching.length !== 1 || rows.length !== 1) return null;
+  const [project] = matching;
+  const [record] = rows;
   if (
-    !project ||
     !auditProjectReady(project) ||
-    !record ||
-    record.deletedAt ||
-    record.status === "archived" ||
-    record.status === "Discarded"
+    record.projectId !== receipt.projectId ||
+    !activeAuditOpportunity(record) ||
+    confirmed.some(
+      (o) => o !== record && o.projectId === receipt.projectId && o.requestId === record.requestId,
+    )
   )
     return null;
   const action = savedAuditAction(record);
@@ -394,7 +411,7 @@ export function discardHandoff(
 export function auditAuthPath(website: string, ref: string | null): string {
   const site = auditWebsiteParam(website);
   const params = new URLSearchParams({ source: "free-audit" });
-  if (site) params.set("website", site);
+  // A transferable finding already carries the verified page. Only the fallback needs a site.
   const next = new URLSearchParams();
   if (auditRefFromParam(ref)) next.set("audit", ref!);
   else if (site) next.set("site", site);
@@ -445,7 +462,17 @@ export function auditRequestId(action: AuditFirstAction): string {
 }
 
 export function isAuditOpportunity(o: Opportunity): boolean {
-  return o.source === "audit" && Boolean(o.requestId?.startsWith(AUDIT_REQUEST_PREFIX));
+  return (
+    o.source === "audit" &&
+    typeof o.requestId === "string" &&
+    o.requestId.startsWith(AUDIT_REQUEST_PREFIX)
+  );
+}
+
+export function activeAuditOpportunity(o: Opportunity): boolean {
+  return (
+    isAuditOpportunity(o) && !o.deletedAt && o.status !== "archived" && o.status !== "Discarded"
+  );
 }
 
 export function auditOpportunityFor(
@@ -502,8 +529,28 @@ export function buildAuditOpportunity(
  * must keep presenting `url` as the originally recorded address.
  */
 export function savedAuditAction(o: Opportunity): AuditFirstAction | null {
-  if (!isAuditOpportunity(o)) return null;
-  const field = (label: string) => o.evidence?.find((item) => item.label === label)?.value;
+  if (!isAuditOpportunity(o) || !Array.isArray(o.evidence)) return null;
+  const fields = new Map<string, string>();
+  for (const item of o.evidence) {
+    if (
+      !item ||
+      typeof item.label !== "string" ||
+      typeof item.value !== "string" ||
+      fields.has(item.label)
+    )
+      return null;
+    fields.set(item.label, item.value);
+  }
+  const field = (label: string) => fields.get(label);
+  // Legacy records may use their summary/title. A verified report must still
+  // have both original fields, even if the task itself has since been edited.
+  if (
+    fields.has(PAGE_SOURCE_LABEL) &&
+    (field(PAGE_SOURCE_LABEL) !== PAGE_SOURCE_VERIFIED ||
+      !field("Observation") ||
+      !field("Recommendation"))
+  )
+    return null;
   const action = {
     category: field("Category"),
     observedAt: field("Observed"),
@@ -512,8 +559,25 @@ export function savedAuditAction(o: Opportunity): AuditFirstAction | null {
     recommendation: field("Recommendation") ?? o.title,
     ...(field(PAGE_SOURCE_LABEL) === PAGE_SOURCE_VERIFIED ? { pageVerified: true as const } : {}),
   };
-  return isAction(action) ? action : null;
+  return isAction(action) && auditRequestId(action) === o.requestId ? action : null;
 }
+
+export function sameFinding(a: AuditFirstAction, b: AuditFirstAction) {
+  return (
+    a.category === b.category &&
+    a.observedAt === b.observedAt &&
+    a.url === b.url &&
+    a.observation === b.observation &&
+    a.recommendation === b.recommendation &&
+    a.pageVerified === b.pageVerified
+  );
+}
+
+type ScanTicket = {
+  storage: HandoffStorage | null | undefined;
+  ref: string;
+  ownerId: string;
+};
 
 export interface SaveDeps {
   getState: () => {
@@ -548,11 +612,7 @@ export class AuditSaveError extends Error {
 
 export async function saveAuditAction(
   deps: SaveDeps,
-  handoff: {
-    storage: HandoffStorage | null | undefined;
-    ref: string;
-    ownerId: string;
-  },
+  handoff: ScanTicket,
   projectId: string,
 ): Promise<SaveResult> {
   const { storage, ref, ownerId } = handoff;
@@ -566,6 +626,8 @@ export async function saveAuditAction(
   const read = readHandoff(storage, ref, ownerId);
   if (read.status !== "ok") throw new AuditSaveError("unavailable");
   const { action } = read;
+  if (read.pendingProjectId && read.pendingProjectId !== projectId)
+    throw new AuditSaveError("unavailable");
   // A stable entity ID lets independent tabs upsert a single opportunity even if both read an empty plan.
   const key = JSON.stringify([projectId, auditRequestId(action)]);
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
@@ -591,19 +653,49 @@ export async function saveAuditAction(
   };
 
   const confirmedRecord = (opportunities: readonly Opportunity[]) => {
-    const record = auditOpportunityFor(opportunities, projectId, action);
-    if (record?.deletedAt || record?.status === "archived" || record?.status === "Discarded") {
+    const requestId = auditRequestId(action);
+    const rows = opportunities.filter(
+      (o) => o.id === id || (o.projectId === projectId && o.requestId === requestId),
+    );
+    if (!rows.length) return;
+    const [record] = rows;
+    const original = savedAuditAction(record);
+    // The write is an upsert. A reused entity ID or an ambiguous match must
+    // never replace someone’s edit or confirm a different scan as saved.
+    if (
+      rows.length !== 1 ||
+      !validId(record.id) ||
+      record.projectId !== projectId ||
+      !activeAuditOpportunity(record) ||
+      !original ||
+      !sameFinding(action, original) ||
+      opportunities.some((o) => o !== record && o.id === record.id)
+    )
       throw new AuditSaveError("unavailable");
-    }
     return record;
+  };
+  const checkedProject = (state: ReturnType<SaveDeps["getState"]>) => {
+    const sameId = state.projects.filter((p) => p.id === projectId);
+    const [project] = sameId;
+    if (
+      sameId.length !== 1 ||
+      !auditProjectReady(project) ||
+      !matchingProjects([project], action.url).length
+    )
+      throw new AuditSaveError("project_mismatch");
+    return project;
   };
   let state = await refresh();
   for (let attempt = 0; attempt < 2; attempt++) {
     ensureOwner();
-    if (readHandoff(storage, ref, ownerId).status !== "ok") throw new AuditSaveError("unavailable");
-    const project = state.projects.find((p) => p.id === projectId && auditProjectReady(p));
-    if (!project || !matchingProjects([project], action.url).length)
-      throw new AuditSaveError("project_mismatch");
+    const current = readHandoff(storage, ref, ownerId);
+    if (
+      current.status !== "ok" ||
+      !sameFinding(action, current.action) ||
+      (current.pendingProjectId && current.pendingProjectId !== projectId)
+    )
+      throw new AuditSaveError("unavailable");
+    const project = checkedProject(state);
     const existing = confirmedRecord(state.opportunities);
     if (existing) return { status: "already-saved", opportunityId: existing.id };
     const record = newOpportunityRecord({
@@ -618,6 +710,7 @@ export async function saveAuditAction(
     }
     state = await refresh();
     ensureOwner();
+    checkedProject(state);
     const confirmed = confirmedRecord(state.opportunities);
     if (confirmed) {
       return {
@@ -628,4 +721,65 @@ export async function saveAuditAction(
     if (status !== "conflict") break;
   }
   throw new AuditSaveError("not_persisted");
+}
+
+// One reviewed scan may be open in several tabs. Keep admission, the workspace
+// confirmation and consumption of the ticket under the same origin-wide lock.
+// Pin the project immediately before the first write. Even a lost reply or a
+// closed tab must not let this ticket start another write to a different project.
+export async function saveReviewedAudit(
+  deps: SaveDeps,
+  ticket: ScanTicket,
+  projectId: string,
+  reviewed: AuditFirstAction,
+): Promise<SaveResult> {
+  const { storage, ref, ownerId } = ticket;
+  if (!storage || !auditRefFromParam(ref) || !validId(ownerId) || !validId(projectId))
+    throw new AuditSaveError("unavailable");
+  try {
+    return await withAuditHandoffLock(ref, async () => {
+      function checkedEntry() {
+        const read = readEntry(storage, ref, Date.now());
+        if (
+          read.status !== "ok" ||
+          read.entry.v !== 2 ||
+          read.entry.ownerId !== ownerId ||
+          !sameFinding(read.entry.action, reviewed) ||
+          (read.entry.pendingProjectId && read.entry.pendingProjectId !== projectId)
+        )
+          throw new AuditSaveError("unavailable");
+        return read.entry;
+      }
+      checkedEntry();
+      const saved = await saveAuditAction(
+        {
+          ...deps,
+          insertAtRevision: (...args) => {
+            const current = checkedEntry();
+            if (!current.pendingProjectId) {
+              try {
+                storage.setItem(
+                  KEY_PREFIX + ref,
+                  JSON.stringify({ ...current, pendingProjectId: projectId }),
+                );
+              } catch {
+                throw new AuditSaveError("not_persisted");
+              }
+              if (checkedEntry().pendingProjectId !== projectId)
+                throw new AuditSaveError("not_persisted");
+            }
+            return deps.insertAtRevision(...args);
+          },
+        },
+        ticket,
+        projectId,
+      );
+      checkedEntry();
+      rememberAuditSave(storage, ref, ownerId, { projectId, opportunityId: saved.opportunityId });
+      return saved;
+    });
+  } catch (error) {
+    if (error instanceof AuditSaveError) throw error;
+    throw new AuditSaveError("not_persisted");
+  }
 }
