@@ -17,7 +17,11 @@ export function MarketingShell({
   children: ReactNode;
   hideSignIn?: boolean;
   language?: OnboardingLanguage;
-  languageControls?: { language: OnboardingLanguage; chooseLanguage: (value: string) => void };
+  languageControls?: {
+    language: OnboardingLanguage;
+    chooseLanguage: (value: string) => void;
+    disabled?: boolean;
+  };
 }) {
   const pageLanguage = languageControls?.language ?? language;
   const t = (key: string) => translate(pageLanguage, key);
@@ -40,6 +44,7 @@ export function MarketingShell({
               <AuthLanguagePicker
                 language={languageControls.language}
                 onChange={languageControls.chooseLanguage}
+                disabled={languageControls.disabled}
               />
             </div>
           )}

@@ -160,6 +160,53 @@ describe("browser auth startup", () => {
     });
     await expect(mount()).rejects.toBe(error);
   });
+  // Server-rendered controls must never promise an action before an anonymous
+  // session is confirmed. Do not rely on styling or aria-disabled alone.
+  const entries = [
+    { mode: "register", inputs: 3, actions: 4, selects: 2 },
+    { mode: "login", inputs: 2, actions: 5, selects: 1 },
+    { mode: "reset", inputs: 1, actions: 2, selects: 2 },
+  ];
+  function checkControls(html: string, counts: (typeof entries)[number], locked: boolean) {
+    for (const [tag, n] of [
+      ["input", counts.inputs],
+      ["button", counts.actions],
+      ["select", counts.selects],
+    ] as const) {
+      const tags = html.match(new RegExp("<" + tag + "\\b[^>]*>", "g")) ?? [];
+      expect(tags, tag).toHaveLength(n);
+      for (const entry of tags) expect(/\sdisabled(?:=|\s|>)/.test(entry), tag).toBe(locked);
+    }
+    expect(html).toContain('href="/"');
+    expect(html).toContain('type="submit"');
+  }
+  it.each(entries)("unlocks $mode only after anonymous startup", async (entry) => {
+    vi.stubGlobal("localStorage", {});
+    h.search = { mode: entry.mode, plan: "starter", market: "se" };
+    const { Route } = await import("@/routes/auth");
+    const { initial, result } = await mount(Route.options.component as FunctionComponent);
+    checkControls(initial, entry, true);
+    checkControls(result, entry, false);
+    expect(h.navigate).not.toHaveBeenCalled();
+  });
+  it.each(entries)("locks $mode while the session check is pending", async (entry) => {
+    vi.stubGlobal("localStorage", {});
+    h.getSession.mockReturnValueOnce(new Promise(() => {}));
+    h.search = { mode: entry.mode };
+    const { Route } = await import("@/routes/auth");
+    const { result } = await mount(Route.options.component as FunctionComponent);
+    checkControls(result, entry, true);
+    expect(h.navigate).not.toHaveBeenCalled();
+  });
+  it.each(entries)("keeps $mode locked for a returning session", async (entry) => {
+    vi.stubGlobal("localStorage", {});
+    h.getSession.mockResolvedValueOnce({ data: { session: { user: { id: "synthetic" } } } });
+    h.search = { mode: entry.mode };
+    const { Route } = await import("@/routes/auth");
+    const { result } = await mount(Route.options.component as FunctionComponent);
+    checkControls(result, entry, true);
+    expect(h.unsubscribe).toHaveBeenCalledOnce();
+  });
   it.each(["login", "register", "reset", "reset-password"])(
     "shows recovery guidance instead of accepting credentials on %s",
     async (mode) => {

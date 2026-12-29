@@ -54,3 +54,17 @@ it("uses the same canonical capacity in pricing introduction and plan comparison
   expect(text).toContain("Up to 17 projects");
   expect(text).toContain("Up to 17");
 });
+
+it("renders a named market before interactivity and leaves registration links usable", () => {
+  const html = renderToStaticMarkup(createElement(Pricing.options.component as ComponentType));
+  const market = html.match(/<button\b[^>]*role="combobox"[^>]*>[\s\S]*?<\/button>/)?.[0];
+  expect(market).toContain('aria-label="Market"');
+  expect(market).toContain("European Union");
+  expect(html.match(/<a\b[^>]*href="\/auth"/g)).toHaveLength(6);
+});
+
+it("disables the market and interface language controls until the client is ready", () => {
+  const html = renderToStaticMarkup(createElement(Pricing.options.component as ComponentType));
+  expect(html.match(/<button\b[^>]*role="combobox"[^>]*>/)?.[0]).toMatch(/\sdisabled=/);
+  expect(html.match(/<select\b[^>]*>/)?.[0]).toMatch(/\sdisabled=/);
+});

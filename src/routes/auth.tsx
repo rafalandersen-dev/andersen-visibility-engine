@@ -158,6 +158,14 @@ function AuthPage() {
       />
     );
 
+  // The provider starts loading on the server and only resolves after mount.
+  // An existing session is already on its way to the validated destination.
+  const locked = loading || !!session || busy;
+  function onModeClick(next: Mode) {
+    if (!locked) switchMode(next);
+  }
+
+  // Successful signup and reset can still switch while the request is busy.
   function switchMode(next: Mode) {
     setMode(next);
     void navigate({
@@ -170,7 +178,7 @@ function AuthPage() {
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (locked) return;
     setBusy(true);
     try {
       if (mode === "signup") {
@@ -212,7 +220,7 @@ function AuthPage() {
   }
 
   async function handleOAuth(provider: "google" | "apple") {
-    if (busy) return;
+    if (locked) return;
     setBusy(true);
     try {
       // The provider callback returns to THIS origin's /auth carrying the validated internal target (or to
@@ -247,14 +255,14 @@ function AuthPage() {
         <Link to="/" className="access-brand" title={t("authScreen.home")}>
           <strong>milo</strong> Growth
         </Link>
-        <AuthLanguagePicker language={language} onChange={chooseLanguage} disabled={busy} />
+        <AuthLanguagePicker language={language} onChange={chooseLanguage} disabled={locked} />
       </header>
       <main className="access-content">
         <aside className="access-landscape">
           <p>{t("authScreen.hero")}</p>
           <span>{t("authScreen.workspaceHelp")}</span>
         </aside>
-        <div className="access-form">
+        <div className="access-form" aria-busy={locked}>
           <h1>{t(headingKey)}</h1>
           {mode === "signup" && (
             <p className="mt-2 text-sm text-muted-foreground">
@@ -289,6 +297,7 @@ function AuthPage() {
                 <Label htmlFor="name">{t("authScreen.displayName")}</Label>
                 <Input
                   id="name"
+                  disabled={locked}
                   type="text"
                   autoComplete="name"
                   value={displayName}
@@ -301,6 +310,7 @@ function AuthPage() {
               <Label htmlFor="email">{t("authScreen.email")}</Label>
               <Input
                 id="email"
+                disabled={locked}
                 type="email"
                 autoComplete="email"
                 required
@@ -314,6 +324,7 @@ function AuthPage() {
                 <Label htmlFor="password">{t("authScreen.password")}</Label>
                 <Input
                   id="password"
+                  disabled={locked}
                   type="password"
                   autoComplete={mode === "signup" ? "new-password" : "current-password"}
                   required
@@ -331,7 +342,7 @@ function AuthPage() {
                 <select
                   id="auth-email-language"
                   value={emailLanguage}
-                  disabled={busy}
+                  disabled={locked}
                   onChange={(event) => {
                     const parsed = emailLocaleSchema.safeParse(event.target.value);
                     if (parsed.success) setEmailLanguage(parsed.data);
@@ -347,9 +358,9 @@ function AuthPage() {
               </div>
             )}
 
-            <Button type="submit" className="w-full" disabled={busy}>
+            <Button type="submit" className="w-full" disabled={locked}>
               {t(
-                busy
+                locked
                   ? "authScreen.wait"
                   : mode === "signup"
                     ? "authScreen.createHeading"
@@ -372,7 +383,7 @@ function AuthPage() {
                 variant="outline"
                 className="w-full"
                 onClick={() => handleOAuth("google")}
-                disabled={busy}
+                disabled={locked}
               >
                 {t("authScreen.continueProvider", { provider: "Google" })}
               </Button>
@@ -381,7 +392,7 @@ function AuthPage() {
                 variant="outline"
                 className="mt-2 w-full bg-black text-white hover:bg-black/90 hover:text-white border-black"
                 onClick={() => handleOAuth("apple")}
-                disabled={busy}
+                disabled={locked}
               >
                 <svg
                   viewBox="0 0 384 512"
@@ -401,18 +412,18 @@ function AuthPage() {
               <>
                 <button
                   type="button"
-                  className="hover:text-foreground underline-offset-4 hover:underline"
-                  disabled={busy}
-                  onClick={() => switchMode("signup")}
+                  className="hover:text-foreground underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                  disabled={locked}
+                  onClick={() => onModeClick("signup")}
                 >
                   {t("authScreen.createInstead")}
                 </button>
                 <div>
                   <button
                     type="button"
-                    className="hover:text-foreground underline-offset-4 hover:underline"
-                    disabled={busy}
-                    onClick={() => switchMode("reset")}
+                    className="hover:text-foreground underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                    disabled={locked}
+                    onClick={() => onModeClick("reset")}
                   >
                     {t("authScreen.forgot")}
                   </button>
@@ -421,9 +432,9 @@ function AuthPage() {
             ) : (
               <button
                 type="button"
-                className="hover:text-foreground underline-offset-4 hover:underline"
-                disabled={busy}
-                onClick={() => switchMode("signin")}
+                className="hover:text-foreground underline-offset-4 hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+                disabled={locked}
+                onClick={() => onModeClick("signin")}
               >
                 ← {t("authScreen.backSignIn")}
               </button>
