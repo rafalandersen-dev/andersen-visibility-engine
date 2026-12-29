@@ -1,3 +1,4 @@
+import { StudyComparison } from "@/components/StudyComparison";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { z } from "zod";
 import { AppShell } from "@/components/AppShell";
@@ -121,13 +122,23 @@ function CitationReviewRoute() {
         <div className="space-y-6 mb-6" key={`${user.id}:${activeProject.id}:${sessionEpoch}`}>
           <CitationPanelProtocolPanel
             renderDiscoveryExport={(panel, snapshot) => (
-              <DiscoveryCoverageDownload
-                ownerId={user.id}
-                projectId={activeProject.id}
-                panelId={panel.panelId}
-                panelVersion={panel.version}
-                snapshot={snapshot}
-              />
+              <>
+                {" "}
+                <DiscoveryCoverageDownload
+                  ownerId={user.id}
+                  projectId={activeProject.id}
+                  panelId={panel.panelId}
+                  panelVersion={panel.version}
+                  snapshot={snapshot}
+                />{" "}
+                <StudyComparison
+                  ownerId={user.id}
+                  projectId={activeProject.id}
+                  panelId={panel.panelId}
+                  panelVersion={panel.version}
+                  snapshot={snapshot}
+                />
+              </>
             )}
             projectId={activeProject.id}
             ownerId={user.id}

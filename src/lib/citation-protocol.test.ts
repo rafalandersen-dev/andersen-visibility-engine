@@ -2109,6 +2109,38 @@ describe("citation protocol server, no provider or URL calls", () => {
     ).toEqual(["complete", "complete"]);
   });
 
+  it.each([
+    [{}, true],
+    [{ citationsComplete: false }, false],
+    [{ capturedAt: "2025-01-01T10:00:00Z" }, false],
+    [{ modelVersion: "different" }, false],
+    [{ mode: "api" as const }, false],
+    [{ rawAnswer: "\u200b" }, false],
+  ] as const)(
+    "checks the saved citation declaration against its own capture %#",
+    async (over, expected) => {
+      const row = answerRow(uuid(500), over);
+      const saved = structuredClone(row);
+      const rpc = snapshotRpc([row]);
+      const result = await readResolvedCaptures(scope, rpc);
+      expect(rpc).toHaveBeenCalledTimes(1);
+      expect(row).toStrictEqual(saved);
+      expect(result.captures).toHaveLength(1);
+      expect(result.captures[0]).toMatchObject({
+        answerId: row.id,
+        citationListComplete: expected,
+      });
+      for (const key of ["rawAnswer", "input", "analysis", "ownCitation", "citations"])
+        expect(result.captures[0]).not.toHaveProperty(key);
+      expect(JSON.stringify(result.captures)).not.toContain("FIXTURE answer text");
+    },
+  );
+  it("takes completeness from the surviving correction alone", async () => {
+    const row = answerRow(uuid(501), { supersedesId: uuid(500), citationsComplete: false });
+    const result = await readResolvedCaptures(scope, snapshotRpc([row, answerRow(uuid(500))]));
+    expect(result.captures).toHaveLength(1);
+    expect(result.captures[0]).toMatchObject({ answerId: row.id, citationListComplete: false });
+  });
   it("reads the whole report from a SINGLE database snapshot (one RPC), never a second evidence read", async () => {
     // A capture and (would-be) consumption come from ONE payload, so consumed budget can never be
     // exposed without its evidence row via a second snapshot. Exactly one RPC is issued.
