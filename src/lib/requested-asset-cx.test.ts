@@ -166,23 +166,34 @@ describe("CX requested draft created in the background after the workspace loade
   it.each(["another draft", "same draft reopened", "unmounted"])(
     "discards a late editor recovery after switching to %s",
     async (destination) => {
-      seedServer(40, existing);
+      const original = asset("existing-5");
+      seedServer(40, [original]);
       await hydrateForUser("owner");
       const reads = h.bundleReads;
       const view: { current: object | null } = { id: WEEKLY };
-      const changed = existing.map((draft) =>
-        draft.id === "existing-5"
-          ? { ...draft, title: "Another tab edited this", updatedAt: "2026-10-02T00:00:00Z" }
-          : draft,
-      );
-      seedServer(41, [...changed, asset(WEEKLY)]);
-      const pending = recoverRequestedAsset(WEEKLY, {
-        userId: "owner", view, reload: reloadWorkspaceForUser, has,
+      seedServer(41, [
+        { ...original, title: "Another tab edited this", updatedAt: "2026-10-02T00:00:00Z" },
+        asset(WEEKLY),
+      ]);
+      // Resolve the read only after the backend has seen the request and
+      // the original view has been retired. No reliance on microtask timing.
+      const reply = await h.backend.rpc("read_workspace_bundle", { p_user_id: "owner" });
+      const respond = vi.fn(async () => {
+        await Promise.resolve();
+        view.current = destination === "unmounted" ? null : { id: "existing-5" };
+        if (destination === "same draft reopened") view.current = { id: WEEKLY };
+        return reply;
       });
+      h.nextRead = respond;
+      const result = await recoverRequestedAsset(WEEKLY, {
+        userId: "owner",
+        view,
+        reload: reloadWorkspaceForUser,
+        has,
+      });
+      expect(respond).toHaveBeenCalledOnce();
       expect(h.bundleReads).toBe(reads + 1);
-      view.current = destination === "unmounted" ? null : { id: "existing-5" };
-      if (destination === "same draft reopened") view.current = { id: WEEKLY };
-      await expect(pending).resolves.toBe("unsaved");
+      expect(result).toBe("unsaved");
       expect(getState().rev).toBe(40);
       expect(getState().content.find((c) => c.id === "existing-5")?.title).toBe("Draft existing-5");
       expect(has(WEEKLY)).toBe(false);
