@@ -535,3 +535,38 @@ it("compares the real PostgreSQL claim in microseconds and leaves manual reads u
   expect(patchCount()).toBe(0);
   expect(h.update).not.toHaveBeenCalled();
 });
+
+it.each([true, false])("permits one cancellation result when submitted twice, legacy=%s", async (legacy) => {
+  const snapshot = await inspect("pending", legacy);
+  const responses = await Promise.allSettled([
+    cancelConfirmedBooking(owner, snapshot),
+    cancelConfirmedBooking(owner, snapshot),
+  ]);
+  expect(responses.filter((r) => r.status === "fulfilled")).toEqual([
+    { status: "fulfilled", value: { cancelled: true } },
+  ]);
+  const denied = responses.find((r) => r.status === "rejected");
+  expect(denied?.status === "rejected" && denied.reason.message).toBe("schedule_changed");
+  expect(await queue()).toEqual([{ id: originalId, status: "cancelled" }]);
+  expect(article().scheduledPublishAt).toBeUndefined();
+  expect(h.update).toHaveBeenCalledOnce();
+});
+
+it.each([true, false])("never clears a saved replacement while a cancellation reply is late, legacy=%s", async (legacy) => {
+  const snapshot = await inspect("pending", legacy);
+  beforePatchReply = async () => {
+    await replacement();
+    rev++;
+    Object.assign(article(), {
+      scheduledPublishQueueId: newerId,
+      scheduledPublishAt: publishAt,
+      scheduledPublishStatus: "pending",
+    });
+  };
+  await expect(cancelConfirmedBooking(owner, snapshot)).rejects.toThrow("schedule_changed");
+  expect(await queue()).toEqual(replaced);
+  expect(article().scheduledPublishQueueId).toBe(newerId);
+  expect(article().scheduledPublishStatus).toBe("pending");
+  expect(h.update).not.toHaveBeenCalled();
+  expect(patchCount()).toBe(1);
+});

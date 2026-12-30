@@ -1,3 +1,4 @@
+import { confirmedSlot } from "@/lib/schedule-snapshot";
 import { copyTask } from "@/lib/homepage-task";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
 import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
@@ -652,7 +653,7 @@ function PlanPage() {
         throw new Error(t("flow.changed"));
       const instant = check();
       if (+instant !== +proposed) throw new Error(t("flow.changed"));
-      await scheduleContentPublishFn({
+      const booked = await scheduleContentPublishFn({
         data: {
           assetId: dropIntent.asset.id,
           publishAt: instant.toISOString(),
@@ -664,9 +665,13 @@ function PlanPage() {
       if (sameView) showDay(instant);
       if (!(await refresh()) || !sameView) return;
       if (getState().userId !== actor || getState().activeProjectId !== project.id) return;
+      if (!confirmedSlot(getState().content, asset, booked)) {
+        toast.error(t("flow.changed"));
+        return;
+      }
       toast.success(
         t(dropIntent.reschedule ? "planScreen.publication.moved" : "planScreen.publication.armed", {
-          date: formatDateTimeLocal(instant.toISOString(), locale),
+          date: formatDateTimeLocal(booked.publishAt, locale),
         }),
       );
     } catch (error) {

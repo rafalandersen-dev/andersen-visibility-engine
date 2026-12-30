@@ -1,3 +1,4 @@
+import { finishEditorRemoval } from "@/lib/editor-removal";
 import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
 import { bookingActionCopy } from "@/i18n/booking-actions";
 import { scheduleReview } from "@/i18n/schedule-review";
@@ -201,7 +202,7 @@ const PREVIEW_STYLE = `
 .milo-preview th,.milo-preview td{border:1px solid var(--border);padding:.4rem .6rem;text-align:left}
 .milo-preview thead th{background:var(--secondary)}
 `;
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -260,7 +261,15 @@ function EditorPage() {
     assets.map((a) => a.id),
   );
   const language = useAppLanguage();
+  const view = useRef<object | null>(null);
+  const [removing, setRemoving] = useState(false);
+  useLayoutEffect(() => {
+    view.current = {};
+    return () => { view.current = null; };
+  }, [activeProjectId, selectedId, search.id]);
   const [deletion, setDeletion] = useState<{
+    view: object;
+    clean: () => boolean;
     target: ContentAsset;
     rev: number;
     epoch: number;
@@ -274,49 +283,54 @@ function EditorPage() {
 
   async function selectAsset(id: string | undefined, replace = false) {
     if (id === search.id) return;
-    await navigate({ to: "/app/editor", search: { id }, replace, ignoreBlocker: replace });
+    await navigate({ to: "/app/editor", search: { id }, replace });
   }
 
   async function confirmDelete() {
     if (!deletion || deleting.current) return;
     const { target, rev, epoch } = deletion;
     const current = () =>
-      getWorkspaceSaveContext().epoch === epoch && getState().activeProjectId === target.projectId;
+      view.current === deletion.view &&
+      getWorkspaceSaveContext().epoch === epoch &&
+      getState().activeProjectId === target.projectId;
+    const clean = () => deletion.clean() && !hasUnsavedWorkspaceChanges();
     const unchanged = () =>
       current() &&
       getState().content.includes(target) &&
-      getState().rev === rev &&
-      !hasUnsavedWorkspaceChanges();
+      getState().rev === rev && clean();
     if (!unchanged()) {
       toast.error(t("flow.changed"));
       return;
     }
     deleting.current = true;
+    setRemoving(true);
     const remaining = assets.filter((a) => a.id !== target.id);
     const idx = assets.indexOf(target);
     const next = remaining[idx] ?? remaining[idx - 1];
     try {
       const expectedAsset = await savedAssetKey(target);
       if (!unchanged()) throw new Error("schedule_changed");
-      const result = await deleteSavedArticleFn({
-        data: {
-          assetId: target.id,
-          projectId: target.projectId,
-          expectedOwnerId: getState().userId ?? "",
-          expectedRev: rev,
-          expectedAsset,
+      const finished = await finishEditorRemoval({
+        remove: () => deleteSavedArticleFn({
+          data: {
+            assetId: target.id,
+            projectId: target.projectId,
+            expectedOwnerId: getState().userId ?? "",
+            expectedRev: rev,
+            expectedAsset,
+          },
+        }),
+        current,
+        clean,
+        refresh: refreshAfterDelete,
+        removed: () => !getState().content.some((a) => a.id === target.id),
+        leave: async () => {
+          // The default selection already follows the remaining list.
+          if (current() && search.id === target.id && !hasUnsavedWorkspaceChanges())
+            await selectAsset(next?.id, true);
         },
       });
-      if (!current()) return;
-      if (result?.deleted !== true) throw new Error("delete_unconfirmed");
-      // Never leave an unconfirmed delete in the browser autosave queue.
-      if (target.id === selectedId) await selectAsset(next?.id, true);
-      if (!current()) return;
-      const applied = await refreshAfterDelete();
-      if (!current()) return;
-      if (!applied || getState().content.some((a) => a.id === target.id))
-        throw new Error("delete_unconfirmed");
-      toast.success(t("editorScreen.deleted"));
+      if (finished && current()) toast.success(t("editorScreen.deleted"));
     } catch (error) {
       if (!current()) return;
       const code = error instanceof Error ? error.message : "";
@@ -329,6 +343,7 @@ function EditorPage() {
       );
     } finally {
       deleting.current = false;
+      setRemoving(false);
       setDeletion(null);
     }
   }
@@ -352,8 +367,8 @@ function EditorPage() {
             <Editor
               key={asset.projectId + ":" + asset.id}
               asset={asset}
-              onRequestDelete={() => {
-                if (deleting.current) return;
+              onRequestDelete={(clean) => {
+                if (deleting.current || !view.current || !clean()) return;
                 if (
                   asset.scheduledPublishStatus === "pending" ||
                   asset.scheduledPublishStatus === "review_required" ||
@@ -367,6 +382,8 @@ function EditorPage() {
                   return;
                 }
                 setDeletion({
+                  view: view.current,
+                  clean,
                   target: asset,
                   rev: getState().rev,
                   epoch: getWorkspaceSaveContext().epoch,
@@ -415,7 +432,7 @@ function EditorPage() {
       <AlertDialog
         open={deletion !== null}
         onOpenChange={(o) => {
-          if (!o) setDeletion(null);
+          if (!o && !deleting.current) setDeletion(null);
         }}
       >
         <AlertDialogContent>
@@ -424,8 +441,14 @@ function EditorPage() {
             <AlertDialogDescription>{t("editorScreen.deleteDescription")}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>{t("common.cancel")}</AlertDialogCancel>
-            <AlertDialogAction onClick={confirmDelete}>
+            <AlertDialogCancel disabled={removing}>{t("common.cancel")}</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={removing}
+              onClick={(event) => {
+                event.preventDefault();
+                void confirmDelete();
+              }}
+            >
               {t("editor.action.delete")}
             </AlertDialogAction>
           </AlertDialogFooter>
@@ -480,7 +503,7 @@ async function inspectBooking(asset: ContentAsset, expectedRev: number, expected
   });
 }
 
-function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDelete: () => void }) {
+function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDelete: (clean: () => boolean) => void }) {
   const t = useT();
   const locale = useAppLanguage();
   const { user } = useAuth();
@@ -1386,7 +1409,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     }
     setScheduling(true);
     try {
-      await scheduleContentPublishFn({
+      const booked = await scheduleContentPublishFn({
         data: {
           assetId: asset.id,
           publishAt: slot.instant.toISOString(),
@@ -1396,7 +1419,13 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       // The mirror is written SERVER-side by the scheduling fn, so the client has
       // to re-read the workspace or the editor would keep showing the old state.
       if (!(await refresh()) || !inSession()) return;
-      toast.success(t("editor.schedule.armed", { when: goLiveLabel }));
+      if (!confirmedSlot(getState().content, live, booked)) {
+        toast.error(t("flow.changed"));
+        return;
+      }
+      toast.success(t("editor.schedule.armed", {
+        when: formatDateTimeLocal(booked.publishAt, locale),
+      }));
       setGoLiveLocal("");
       setChangeTime(false);
     } catch (e) {
@@ -1429,10 +1458,14 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     }
     setScheduling(true);
     try {
-      await scheduleContentPublishFn({
+      const booked = await scheduleContentPublishFn({
         data: { assetId: asset.id, publishAt: live.scheduledPublishAt },
       });
       if (!(await refresh()) || !inSession()) return;
+      if (!confirmedSlot(getState().content, live, booked)) {
+        toast.error(t("flow.changed"));
+        return;
+      }
       toast.success(t("approval.resumed"));
     } catch (e) {
       toast.error(
@@ -1850,7 +1883,8 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               size="sm"
               variant="ghost"
               className="text-muted-foreground hover:text-destructive"
-              onClick={onRequestDelete}
+              disabled={isDirty || acting || stale}
+              onClick={() => onRequestDelete(cleanForm)}
             >
               <Trash2 className="h-3.5 w-3.5" /> {t("editor.action.delete")}
             </Button>
