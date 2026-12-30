@@ -1,3 +1,4 @@
+import { publicationActionId } from "./publication-action";
 import { gscPageUrl, gscPageInProperty, safeGscRow, MAX_ROWS_PER_IMPORT } from "./gsc";
 import { z } from "zod";
 import { claimAtOrAfterSlot } from "./schedule-instant";
@@ -62,7 +63,7 @@ export async function capturePublicationSnapshot(
     projectId: project.id,
     title: asset.title,
     slug: asset.publishSlug || asset.slug || "",
-    actionId: asset.sourceOpportunityId || asset.opportunityId || null,
+    actionId: publicationActionId(asset),
     markdown: output.markdown,
     html: output.html,
     jsonLd: output.jsonLd,

@@ -17,8 +17,11 @@ import {
   type WorkspaceData,
 } from "./workspace.server";
 import { serializePublicationWrite } from "./publication-write.server";
+import { z } from "zod";
+import { instantKey, claimAtOrAfterSlot } from "./schedule-instant";
 import { hasPriorPublication } from "./scheduled-published-updates";
 import { assertLivePublicationAllowed } from "./publication-authority";
+import { publicationVersionPayload } from "./publication-version";
 const mutateWorkspace: typeof mutateWorkspaceUnserialized = (userId, mutate) =>
   serializePublicationWrite(userId, () => mutateWorkspaceUnserialized(userId, mutate));
 import { draftPayloadFor, publishDraftDirect, publishLiveDirect } from "./publish.functions";
@@ -29,14 +32,18 @@ import {
   isShopify,
   isWordPress,
   shopifyArticleArgs,
+  shopifyBlogFor,
+  wpPostTypeFor,
   wpPublishArgs,
 } from "./publish-targets";
 import { unresolvedInternalLinks } from "./markdown";
 import { publishBlockers } from "./checklist";
 import {
   applyAssetPatch,
+  matchesScheduledBooking,
   scheduledPublishFailurePatch,
   applyPublishSuccess,
+  publicationReceiptLink,
   findAssetAndProject,
   CLEARED_SCHEDULE_FIELDS,
   PublishNotPossibleError,
@@ -46,6 +53,7 @@ import {
 import {
   firingUpdateIntent,
   isLivePublished,
+  liveIdentity,
   scheduledUpdateRefusal,
   updateRefusal,
 } from "./scheduled-published-updates";
@@ -64,12 +72,104 @@ export interface ServerPublishResult {
   platform: "wordpress" | "shopify" | "customEndpoint";
 }
 
+// Confined to a single worker call. Never include the predicate or its inputs
+// in errors, provider requests, stored records or client responses.
+export type FailureTarget = {
+  matches?: (asset: ContentAsset, project: Project) => boolean;
+};
+
+const claimedQueueId = z.string().uuid();
+
+function uniqueScheduledTarget(data: WorkspaceData, assetId: string, projectId: string) {
+  return (
+    Array.isArray(data.content) &&
+    data.content.filter((item) => item?.id === assetId).length === 1 &&
+    Array.isArray(data.projects) &&
+    data.projects.filter((item) => item?.id === projectId).length === 1
+  );
+}
+
+// The automatic queue transaction can commit before a separate editor
+// write times out. The database claim remains authoritative for a first
+// send only. A planned slot never cancels a conflicting schedule or hold.
+function automaticFirstSend(
+  asset: ContentAsset,
+  project: Project,
+  publishAt: string,
+  claimedAt?: string,
+) {
+  if (
+    project.autoScheduler?.enabled !== true ||
+    project.autoScheduler.mode !== "auto_publish" ||
+    asset.status !== "Approved" ||
+    asset.scheduledPublishAt !== undefined ||
+    asset.scheduledPublishStatus !== undefined ||
+    asset.scheduledPublishQueueId !== undefined ||
+    asset.scheduledPublishError !== undefined ||
+    asset.scheduledPublishedUpdate !== undefined ||
+    asset.scheduledUpdateFailure !== undefined ||
+    asset.sourceHeldPublishAt !== undefined ||
+    asset.livePublishStatus !== undefined ||
+    asset.livePublishAttemptedAt ||
+    asset.autoPublishAttemptedAt ||
+    asset.livePublishedAt ||
+    asset.liveUrl ||
+    asset.wordpressPostId ||
+    asset.shopifyArticleGid ||
+    asset.publishExternalId ||
+    asset.republishTargetUrl
+  )
+    return false;
+  return (
+    claimAtOrAfterSlot(publishAt, claimedAt) &&
+    instantKey(asset.autoSchedulerPlannedAt ?? "") === instantKey(publishAt)
+  );
+}
+
 /** Never let an old queue entry follow an asset into a different project. */
 function scheduledTarget(data: WorkspaceData, assetId: string, projectId: string) {
   const target = findAssetAndProject(data, assetId);
   if (!projectId || target.project.id !== projectId)
     throw new PublishNotPossibleError("This article no longer belongs to the scheduled project.");
   return target;
+}
+
+// Local comparison only. A delayed receipt belongs to its original booking,
+// live object and site. A later edit to unrelated fields is harmless.
+function receiptTarget(asset: ContentAsset, project: Project) {
+  const intent = asset.scheduledPublishedUpdate;
+  const destination = isWordPress(project)
+    ? [project.wordpress?.siteUrl, wpPostTypeFor(asset, project)]
+    : isShopify(project)
+      ? [project.shopify?.shopDomain, shopifyBlogFor(asset, project)]
+      : [project.publishEndpoint, project.livePublishEndpoint];
+  return JSON.stringify([
+    asset.projectId,
+    asset.createdAt,
+    asset.status,
+    asset.opportunityId,
+    asset.sourceOpportunityId,
+    project.connectorType,
+    project.websiteUrl,
+    destination,
+    asset.publishDestinationType ?? project.defaultDestinationType,
+    asset.republishTargetUrl,
+    liveIdentity(asset),
+    asset.livePublishedAt,
+    asset.livePublishStatus,
+    asset.livePublishAttemptedAt,
+    asset.autoPublishAttemptedAt,
+    asset.sourceHeldPublishAt,
+    asset.scheduledPublishStatus,
+    instantKey(asset.scheduledPublishAt ?? "") ?? asset.scheduledPublishAt,
+    asset.scheduledPublishQueueId,
+    asset.autoSchedulerPlannedAt,
+    intent?.queueId,
+    intent?.identity,
+    intent?.versionHash,
+    asset.scheduledUpdateFailure?.queueId,
+    asset.scheduledUpdateFailure?.publishAt,
+  ]);
 }
 
 /**
@@ -81,7 +181,11 @@ async function runConnectorPublishTransport(
   project: Project,
   userId: string,
   knownInternalPaths: string[] = [],
-): Promise<{ result: ServerPublishResult; assetPatch: Partial<ContentAsset> }> {
+): Promise<{
+  result: ServerPublishResult;
+  assetPatch: Partial<ContentAsset>;
+  savedDraftId?: string;
+}> {
   const publishedAt = new Date().toISOString();
 
   // Link-safety gate for EVERY connector, including the custom endpoint (which
@@ -239,6 +343,7 @@ async function runConnectorPublishTransport(
   });
 
   return {
+    savedDraftId: externalId,
     result: { liveUrl: res.liveUrl, publishedAt: res.publishedAt, platform: "customEndpoint" },
     assetPatch: {
       ...(res.liveUrl ? { liveUrl: res.liveUrl } : {}),
@@ -300,16 +405,57 @@ export async function publishAssetServerSide(
     actor?: { actorId: string; initiator: "interactive" | "scheduler" };
     /** The firing queue row; the only thing that can authorise a live UPDATE. */
     queueId?: string;
+    /** Exact saved instant returned by the queue claim. */
+    publishAt?: string;
+    /** Only set from a currently publishing row. */
+    claimedAt?: string;
+    failureTarget?: FailureTarget;
   },
 ): Promise<ServerPublishResult> {
   let isUpdate = false;
   // 1. Read-only pass to decide what to do (no write yet — the connector call
   //    is the slow part and we do not want to hold a rev across it).
-  const { result, assetPatch } = await (async () => {
+  const delivery = await (async () => {
     const { readWorkspaceRow } = await import("./workspace.server");
     const row = await readWorkspaceRow(userId);
     if (!row) throw new PublishNotPossibleError("The workspace no longer exists.");
     const { asset, project } = scheduledTarget(row.data, assetId, options.projectId);
+
+    const updateIntent = firingUpdateIntent(asset, options.queueId);
+    // A real worker must establish that its booking is still current. An
+    // old page by itself is no proof that this job published the new version.
+    // On ambiguity park just the claimed row. A review transition could copy
+    // its old time over the owner's newer booking through a database trigger.
+    if (
+      !uniqueScheduledTarget(row.data, assetId, options.projectId) ||
+      (options.actor?.initiator === "scheduler" &&
+        (options.actor.actorId !== userId ||
+          !options.queueId ||
+          !claimedQueueId.safeParse(options.queueId).success ||
+          !options.publishAt ||
+          (!matchesScheduledBooking(asset, {
+            queueId: options.queueId,
+            publishAt: options.publishAt,
+          }) &&
+            !automaticFirstSend(asset, project, options.publishAt, options.claimedAt)) ||
+          asset.scheduledUpdateFailure !== undefined ||
+          (hasPriorPublication(asset) && !updateIntent)))
+    )
+      throw Object.assign(
+        new PublishNotPossibleError(
+          "The saved article and scheduled booking could not be matched. Check the destination and schedule before any further send.",
+        ),
+        { bookingUnconfirmed: true },
+      );
+
+    if (options.failureTarget) {
+      // Recheck the exact original article and destination on every revision retry.
+      // Even if a booking survives, a revised article or a newer note must survive too.
+      const original = JSON.stringify(asset);
+      const target = receiptTarget(asset, project);
+      options.failureTarget.matches = (current, site) =>
+        original === JSON.stringify(current) && target === receiptTarget(current, site);
+    }
 
     // The owner can change the project's live mode or withdraw editorial
     // consent after arming and before the queue fires.
@@ -318,7 +464,6 @@ export async function publishAssetServerSide(
     // Recognise "already live" even when we never learned the URL: a publish can
     // legitimately succeed with an unknown permalink, and requiring liveUrl here
     // would send such an asset back through the connector and duplicate it.
-    const updateIntent = firingUpdateIntent(asset, options.queueId);
     if (!updateIntent && asset.livePublishStatus === "failed" && hasPriorPublication(asset))
       throw new PublishNotPossibleError(
         "An earlier edit failed. Review the existing page and schedule an update before publishing.",
@@ -338,7 +483,7 @@ export async function publishAssetServerSide(
               ? "shopify"
               : "customEndpoint") as ServerPublishResult["platform"],
         },
-        assetPatch: {} as Partial<ContentAsset>,
+        assetPatch: null,
       };
     }
     // Deterministic safety gate — the SAME publishing checklist the editor uses,
@@ -376,8 +521,24 @@ export async function publishAssetServerSide(
         throw Object.assign(new PublishNotPossibleError(refusal), { publicationHold: true });
       isUpdate = true;
     }
-    return runConnectorPublish(asset, project, userId, activeInternalPaths, options.actor);
+    // Pin the assembled document, editorial decision and linked work before
+    // the external call. Ownership of this receipt must survive revision retries.
+    const version = publicationVersionPayload(asset, project, activeInternalPaths);
+    const link = isUpdate ? null : publicationReceiptLink(asset, row.data.opportunities);
+    const sent = await runConnectorPublish(
+      asset,
+      project,
+      userId,
+      activeInternalPaths,
+      options.actor,
+    );
+    return { ...sent, asset, project, version, link };
   })();
+
+  // An already-live no-op must not clear a replacement booking or promote
+  // its linked opportunity as if a new publication had happened.
+  if (delivery.assetPatch === null) return delivery.result;
+  const { result, assetPatch, asset, project, savedDraftId, version, link } = delivery;
 
   // 2. Record the outcome under the rev guard (retries on a lost race).
   //
@@ -387,8 +548,42 @@ export async function publishAssetServerSide(
   //    because the returned post id was never persisted, WordPress and Shopify
   //    would CREATE a second copy on the customer's site. Rethrow as permanent.
   try {
+    // A custom connector may have just saved its draft ID before going live.
+    const expected = receiptTarget(
+      savedDraftId ? { ...asset, publishExternalId: savedDraftId } : asset,
+      project,
+    );
     await mutateWorkspace(userId, (data) => {
-      scheduledTarget(data, assetId, options.projectId);
+      // The connector receipt already stands. Recheck on every revision retry
+      // and leave a replacement, hold, or missing/ambiguous target untouched.
+      if (!Array.isArray(data.content) || !Array.isArray(data.projects))
+        return { data, result: null };
+      const articles = data.content.filter((a) => a?.id === assetId);
+      const projects = data.projects.filter((p) => p?.id === project.id);
+      if (
+        articles.length !== 1 ||
+        projects.length !== 1 ||
+        articles[0].scheduledPublishStatus === "review_required" ||
+        receiptTarget(articles[0], projects[0]) !== expected
+      )
+        return { data, result: null };
+      // The booking may be unchanged while its approved body or linked
+      // evidence changed. The identity check above already proved that the
+      // only ID we may normalize is the draft ID saved by this very request.
+      try {
+        const currentPaths = buildActiveInternalPaths(
+          projects[0],
+          data.content.filter((item) => item?.projectId === project.id),
+        );
+        const current = savedDraftId
+          ? { ...articles[0], publishExternalId: asset.publishExternalId }
+          : articles[0];
+        if (publicationVersionPayload(current, projects[0], currentPaths) !== version)
+          return { data, result: null };
+      } catch {
+        // An unreadable replacement cannot take ownership of this receipt.
+        return { data, result: null };
+      }
       const patch = {
         ...assetPatch,
         livePublishStatus: "published" as const,
@@ -402,7 +597,7 @@ export async function publishAssetServerSide(
       return {
         data: isUpdate
           ? applyAssetPatch(data, assetId, patch)
-          : applyPublishSuccess(data, assetId, patch),
+          : applyPublishSuccess(data, assetId, patch, link),
         result: null,
       };
     });
@@ -443,29 +638,39 @@ export async function recordScheduledPublishFailure(
   // The legacy stale-claim reaper returns only owner and asset identifiers.
   projectId?: string,
   booking?: { queueId: string; publishAt: string },
+  guard?: FailureTarget & { recordedAt: string },
 ): Promise<void> {
+  // The legacy reaper returns no project, queue ID or time. Its result
+  // cannot distinguish even a first send from a replacement or cancellation.
+  if (terminal && !booking)
+    throw new PublishNotPossibleError("scheduled_failure_identity_unconfirmed");
   await mutateWorkspace(userId, (data) => {
-    const { asset } =
+    const { asset, project } =
       projectId === undefined
         ? findAssetAndProject(data, assetId)
         : scheduledTarget(data, assetId, projectId);
+    // applyAssetPatch matches by article ID. Never stamp two copies in a
+    // damaged workspace, including a copy in an unrelated project.
+    if (!uniqueScheduledTarget(data, assetId, asset.projectId))
+      throw new Error("scheduled_failure_identity_unconfirmed");
     // The owner may have moved the slot after a stale worker was reaped.
     // Recheck the mirror on every revision retry before writing this failure.
     // First sends have a time only. Updates also carry a specific queue ID.
-    if (
-      booking &&
-      (asset.scheduledPublishStatus !== "pending" ||
-        Date.parse(asset.scheduledPublishAt ?? "") !== Date.parse(booking.publishAt) ||
-        (asset.scheduledPublishedUpdate &&
-          asset.scheduledPublishedUpdate.queueId !== booking.queueId))
-    )
-      return { data, result: null };
+    if (booking && !matchesScheduledBooking(asset, booking)) return { data, result: null };
+    if (guard) {
+      if (!guard.matches) throw new Error("scheduled_failure_target_unconfirmed");
+      if (
+        !guard.matches(asset, project) ||
+        Date.parse(asset.updatedAt) > Date.parse(guard.recordedAt)
+      )
+        return { data, result: null };
+    }
     return {
-      data: applyAssetPatch(
-        data,
-        assetId,
-        scheduledPublishFailurePatch(asset, message, terminal, preserveSourceSchedule),
-      ),
+      data: applyAssetPatch(data, assetId, {
+        ...scheduledPublishFailurePatch(asset, message, terminal, preserveSourceSchedule, booking),
+        // A system note is part of the queue outcome, not a later editorial change.
+        ...(guard ? { updatedAt: guard.recordedAt } : {}),
+      }),
       result: null,
     };
   });
@@ -494,6 +699,8 @@ export async function writeScheduleMirror(
       scheduledPublishAt: publishAt,
       // Explicit undefined: a first-publication row must not inherit an old intent.
       scheduledPublishedUpdate: updateIntent,
+      scheduledUpdateFailure: undefined,
+      scheduledPublishQueueId: updateIntent?.queueId,
       sourceHeldPublishAt: undefined,
       scheduledPublishStatus: "pending",
       scheduledPublishError: undefined,
