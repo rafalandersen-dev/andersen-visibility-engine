@@ -26,16 +26,17 @@ export function useScheduleRefresh() {
     () => pending?.epoch === context.epoch && pending?.userId === context.userId,
     () => false,
   );
-  async function refresh() {
+  async function refresh(mayApply?: () => boolean) {
     const current = () => {
       const active = getWorkspaceSaveContext();
       return context.epoch === active.epoch && active.hydrated && active.userId === context.userId;
     };
     if (!context.userId || !current()) return false;
     const request = ++newest;
-    const result = hasUnsavedWorkspaceChanges()
-      ? "unsaved"
-      : await reloadWorkspaceForUser(context.userId);
+    const result =
+      hasUnsavedWorkspaceChanges() || (mayApply && !mayApply())
+        ? "unsaved"
+        : await reloadWorkspaceForUser(context.userId, { mayApply });
     if (!current() || request !== newest) return false;
     pending = result === "applied" ? null : context;
     notify();

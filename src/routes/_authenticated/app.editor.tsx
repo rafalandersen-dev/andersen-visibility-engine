@@ -1,3 +1,5 @@
+import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
+import { bookingActionCopy } from "@/i18n/booking-actions";
 import { scheduleReview } from "@/i18n/schedule-review";
 import { scheduleConnectorReady } from "@/lib/calendar-schedule";
 import { PublicationUpdateNotice } from "@/components/PublicationUpdateNotice";
@@ -47,7 +49,6 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   useStore,
   upsertContent,
-  deleteContentAsset,
   saveWorkspaceNow,
   updateOpportunity,
   approveProjectInternalPath,
@@ -137,6 +138,8 @@ import { effectivePublishMode } from "@/lib/publish-targets";
 import { OVERDUE_AFTER_MS, pipelineStage } from "@/lib/pipeline";
 import { StageChip } from "@/components/StageChip";
 import {
+  inspectScheduledCancellationFn,
+  deleteSavedArticleFn,
   cancelScheduledPublishFn,
   scheduleContentPublishFn,
   SCHEDULE_TICK_MS,
@@ -256,7 +259,14 @@ function EditorPage() {
     heldDefault,
     assets.map((a) => a.id),
   );
-  const [deleteId, setDeleteId] = useState<string | null>(null);
+  const language = useAppLanguage();
+  const [deletion, setDeletion] = useState<{
+    target: ContentAsset;
+    rev: number;
+    epoch: number;
+  } | null>(null);
+  const deleting = useRef(false);
+  const { refresh: refreshAfterDelete } = useScheduleRefresh();
 
   useEffect(() => {
     if (defaultId !== heldDefault) setHeldDefault(defaultId);
@@ -268,37 +278,59 @@ function EditorPage() {
   }
 
   async function confirmDelete() {
-    const id = deleteId;
-    if (!id) return;
-    // Choose the asset to open next: the one that takes this row's place,
-    // else the previous one, else none (empty editor state).
-    const idx = assets.findIndex((a) => a.id === id);
-    const remaining = assets.filter((a) => a.id !== id);
-    const next = remaining[idx] ?? remaining[idx - 1];
-
-    // Compensating write: a deleted asset must not stay armed in the publish
-    // queue. The runner would otherwise wake up, fail to find it, and park the
-    // row as a failure the user cannot explain. Best-effort — a queue that is
-    // already draining should never block the delete the user asked for.
-    const scheduleState = assets.find((a) => a.id === id)?.scheduledPublishStatus;
-    const wasScheduled = scheduleState === "pending" || scheduleState === "review_required";
-    if (wasScheduled) {
-      try {
-        await cancelScheduledPublishFn({ data: { assetId: id } });
-      } catch {
-        // Swallowed deliberately: publish.server refuses to publish a missing
-        // asset anyway, so the worst case is a stale row, not a stray publish.
-      }
+    if (!deletion || deleting.current) return;
+    const { target, rev, epoch } = deletion;
+    const current = () =>
+      getWorkspaceSaveContext().epoch === epoch && getState().activeProjectId === target.projectId;
+    const unchanged = () =>
+      current() &&
+      getState().content.includes(target) &&
+      getState().rev === rev &&
+      !hasUnsavedWorkspaceChanges();
+    if (!unchanged()) {
+      toast.error(t("flow.changed"));
+      return;
     }
-
-    // Move the URL off the asset first (replacing its history entry), so the requested-asset recovery never
-    // starts a workspace read for an id this tab is deleting. An older history entry for it fails closed as
-    // missing, like any other removed asset.
-    if (id === selectedId) await selectAsset(next?.id, true);
-    deleteContentAsset(id);
-    setDeleteId(null);
-    await saveWorkspaceNow();
-    toast.success(t("editorScreen.deleted"));
+    deleting.current = true;
+    const remaining = assets.filter((a) => a.id !== target.id);
+    const idx = assets.indexOf(target);
+    const next = remaining[idx] ?? remaining[idx - 1];
+    try {
+      const expectedAsset = await savedAssetKey(target);
+      if (!unchanged()) throw new Error("schedule_changed");
+      const result = await deleteSavedArticleFn({
+        data: {
+          assetId: target.id,
+          projectId: target.projectId,
+          expectedOwnerId: getState().userId ?? "",
+          expectedRev: rev,
+          expectedAsset,
+        },
+      });
+      if (!current()) return;
+      if (result?.deleted !== true) throw new Error("delete_unconfirmed");
+      // Never leave an unconfirmed delete in the browser autosave queue.
+      if (target.id === selectedId) await selectAsset(next?.id, true);
+      if (!current()) return;
+      const applied = await refreshAfterDelete();
+      if (!current()) return;
+      if (!applied || getState().content.some((a) => a.id === target.id))
+        throw new Error("delete_unconfirmed");
+      toast.success(t("editorScreen.deleted"));
+    } catch (error) {
+      if (!current()) return;
+      const code = error instanceof Error ? error.message : "";
+      toast.error(
+        code === "schedule_active"
+          ? bookingActionCopy[language].cancelBeforeDelete
+          : code === "schedule_changed"
+            ? t("flow.changed")
+            : bookingActionCopy[language].deleteUnconfirmed,
+      );
+    } finally {
+      deleting.current = false;
+      setDeletion(null);
+    }
   }
 
   const asset = useMemo(() => assets.find((a) => a.id === selectedId), [assets, selectedId]);
@@ -320,7 +352,26 @@ function EditorPage() {
             <Editor
               key={asset.projectId + ":" + asset.id}
               asset={asset}
-              onRequestDelete={() => setDeleteId(asset.id)}
+              onRequestDelete={() => {
+                if (deleting.current) return;
+                if (
+                  asset.scheduledPublishStatus === "pending" ||
+                  asset.scheduledPublishStatus === "review_required" ||
+                  asset.scheduledPublishStatus === "publishing"
+                ) {
+                  toast.error(bookingActionCopy[language].cancelBeforeDelete);
+                  return;
+                }
+                if (hasUnsavedWorkspaceChanges() || !getState().content.includes(asset)) {
+                  toast.error(t("flow.wait"));
+                  return;
+                }
+                setDeletion({
+                  target: asset,
+                  rev: getState().rev,
+                  epoch: getWorkspaceSaveContext().epoch,
+                });
+              }}
             />
           </div>
         ) : search.id && requested.status !== "present" ? (
@@ -362,9 +413,9 @@ function EditorPage() {
       </div>
 
       <AlertDialog
-        open={deleteId !== null}
+        open={deletion !== null}
         onOpenChange={(o) => {
-          if (!o) setDeleteId(null);
+          if (!o) setDeletion(null);
         }}
       >
         <AlertDialogContent>
@@ -410,6 +461,23 @@ function useScheduleOverdue(at?: string) {
     };
   }, [deadline, overdue]);
   return overdue;
+}
+
+async function inspectBooking(asset: ContentAsset, expectedRev: number, expectedOwnerId: string) {
+  const status = asset.scheduledPublishStatus;
+  if ((status !== "pending" && status !== "review_required") || !asset.scheduledPublishAt)
+    throw new Error("schedule_changed");
+  return inspectScheduledCancellationFn({
+    data: {
+      expectedOwnerId,
+      assetId: asset.id,
+      projectId: asset.projectId,
+      expectedRev,
+      status,
+      publishAt: asset.scheduledPublishAt,
+      queueId: asset.scheduledPublishQueueId ?? asset.scheduledPublishedUpdate?.queueId,
+    },
+  });
 }
 
 function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDelete: () => void }) {
@@ -1241,7 +1309,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   const primaryAction = editorPrimaryAction({ ...live, status: f.status }, isDirty, approvalState);
 
   const { instant: goLiveInstant, error: timeError } = scheduleTime(goLiveLocal);
-  const { stale, refresh } = useScheduleRefresh();
+  const { stale, refresh: refreshWorkspace } = useScheduleRefresh();
   const confirmed = workspaceSaveStatus.kind === "saved";
   const editorialReady = live.status === "Approved" || live.status === "Exported";
   const versionReady =
@@ -1258,6 +1326,18 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       state.activeProjectId === asset.projectId &&
       getWorkspaceSaveContext().epoch === epoch
     );
+  }
+  function cleanForm() {
+    return (
+      inSession() &&
+      !editorFormDirty(
+        latestFormRef.current,
+        getState().content.find((c) => c.id === asset.id),
+      )
+    );
+  }
+  function refresh() {
+    return refreshWorkspace(cleanForm);
   }
   function canScheduleNow() {
     return (
@@ -1367,33 +1447,80 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     }
   }
 
+  const cancelling = useRef(false);
   async function cancelSchedule() {
     if (
       !inSession() ||
+      cancelling.current ||
       stale ||
       isDirty ||
       !confirmed ||
       acting ||
       !getState().content.includes(live) ||
-      !window.confirm(t("flow.cancelSlot"))
+      hasUnsavedWorkspaceChanges()
     )
       return;
+    cancelling.current = true;
     setScheduling(true);
     try {
-      const res = await cancelScheduledPublishFn({ data: { assetId: asset.id } });
+      const rev = getState().rev;
+      const check = await inspectBooking(live, rev, user?.id ?? "");
+      if (!inSession()) return;
+      if (check.inFlight) {
+        toast.error(t("editor.schedule.inFlight"));
+        return;
+      }
+      if (
+        !cleanForm() ||
+        getState().rev !== rev ||
+        !getState().content.includes(live) ||
+        hasUnsavedWorkspaceChanges()
+      )
+        throw new Error("schedule_changed");
+      if (
+        !window.confirm(
+          t("flow.cancelSlot") + "\n" + formatDateTimeLocal(check.booking.publishAt, locale),
+        )
+      )
+        return;
+      // Only submit the reference shown to this user. A stale tab must never
+      // choose a replacement by article or by timestamp alone.
+      if (!cleanForm() || getState().rev !== rev || !getState().content.includes(live) ||
+          hasUnsavedWorkspaceChanges()) throw new Error("schedule_changed");
+      const res = await cancelScheduledPublishFn({
+        data: { ...check.booking, expectedOwnerId: user?.id ?? "" },
+      });
+      if (!inSession()) return;
       if (!res.cancelled) {
         // Honest refusal: the row is already claimed and the article is going out.
         toast.error(t("editor.schedule.inFlight"));
         return;
       }
-      if (!(await refresh()) || !inSession()) return;
+      const refreshed = await refresh();
+      if (!inSession()) return;
+      if (!refreshed) {
+        toast.error(bookingActionCopy[locale].cancelUnknown);
+        return;
+      }
+      if (!confirmedSlot(getState().content, live, null)) {
+        toast.error(t("flow.changed"));
+        return;
+      }
       setChangeTime(false);
       setGoLiveLocal("");
       toast.success(t("editor.schedule.cancelled"));
     } catch (e) {
-      toast.error(e instanceof Error ? e.message : t("editorScreen.cancelScheduleFailed"));
+      if (!inSession()) return;
+      await refresh();
+      if (!inSession()) return;
+      toast.error(
+        e instanceof Error && e.message === "schedule_changed"
+          ? t("flow.changed")
+          : bookingActionCopy[locale].cancelUnknown,
+      );
     } finally {
-      setScheduling(false);
+      cancelling.current = false;
+      if (inSession()) setScheduling(false);
     }
   }
 

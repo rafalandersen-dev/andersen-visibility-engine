@@ -119,6 +119,18 @@ describe("reloadWorkspaceForUser", () => {
     expect(getState().rev).toBe(18);
   });
 
+  it.each(["start", "response"])("keeps local editor changes at reload %s", async (phase) => {
+    seedServer(18, [action("pa1", "pending")]);
+    await hydrateForUser("user1");
+    seedServer(19, [action("pa1", "applied")]);
+    const before = h.bundleReads;
+    const mayApply = vi.fn(() => phase === "response" && h.bundleReads === before);
+    expect(await reloadWorkspaceForUser("user1", { mayApply })).toBe("unsaved");
+    expect(h.bundleReads - before).toBe(phase === "start" ? 0 : 1);
+    expect(getState().pendingActions[0].status).toBe("pending");
+    expect(getState().rev).toBe(18);
+  });
+
   it("a failed reload leaves current state untouched (never throws)", async () => {
     seedServer(18, [action("pa1", "pending")]);
     await hydrateForUser("user1");

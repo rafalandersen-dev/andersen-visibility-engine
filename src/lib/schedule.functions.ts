@@ -9,6 +9,7 @@
  */
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
+import { instantKey } from "./schedule-instant";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 import type { ScheduledPublish, ScheduledPublishStatus } from "./types";
 
@@ -79,45 +80,6 @@ async function resolveOwnedAsset(
 }
 
 /**
- * Cancel a queued publish for an asset.
- *
- * Scoped to 'pending' ONLY. A row in 'publishing' has already been claimed by
- * the runner and the connector call may be in flight, so "cancelling" it would
- * report success while the article publishes anyway — and would release the
- * partial unique index, letting a second row be armed for the same asset
- * mid-run. In-flight rows are reported honestly instead.
- */
-async function cancelPendingRows(
-  userId: string,
-  assetId: string,
-): Promise<{ cancelled: boolean; reason?: "in_flight" }> {
-  const db = await admin();
-  const { data: rows, error } = await db
-    .from("scheduled_publishes")
-    .update({ status: "cancelled", updated_at: new Date().toISOString() })
-    .eq("user_id", userId)
-    .eq("asset_id", assetId)
-    .in("status", ["pending", "review_required"])
-    .select("id");
-  if (error) throw new Error("Could not update the existing schedule. Please try again.");
-
-  if (Array.isArray(rows) && rows.length > 0) return { cancelled: true };
-
-  // Nothing pending — is something already going out?
-  const { data: inFlight } = await db
-    .from("scheduled_publishes")
-    .select("id")
-    .eq("user_id", userId)
-    .eq("asset_id", assetId)
-    .eq("status", "publishing")
-    .limit(1);
-  if (Array.isArray(inFlight) && inFlight.length > 0) {
-    return { cancelled: false, reason: "in_flight" };
-  }
-  return { cancelled: true };
-}
-
-/**
  * An instant, unambiguously. A zoneless string like "2026-07-21T09:00" is
  * parsed as server-local (UTC on our host) while the browser renders the same
  * string as local time — so a Polish, Swedish or Danish user would see 09:00
@@ -164,30 +126,48 @@ export const scheduleContentPublishFn = createServerFn({ method: "POST" })
       data.assetId,
       when.toISOString(),
     );
-    // Mirror onto the asset so the editor can render "Goes live ..." without a
-    // round-trip. Declared on ContentAsset but, until now, written by nobody —
-    // every scheduling UI would have rendered blank.
-    const { writeScheduleMirror } = await import("./publish.server");
-    await writeScheduleMirror(userId, data.assetId, when.toISOString(), inserted.updateIntent);
+    const { mirrorConfirmedBooking } = await import("./schedule-booking.server");
+    await mirrorConfirmedBooking(
+      userId,
+      {
+        projectId,
+        assetId: data.assetId,
+        publishAt: inserted.publish_at,
+        queueId: inserted.id,
+      },
+      inserted.updateIntent,
+    );
 
     console.info("[schedule.functions] scheduled", { projectId, publishAt: when.toISOString() });
     return toScheduledPublish(inserted as unknown as Row);
   });
 
+const cancellation = z.object({
+  expectedOwnerId: z.string().uuid(),
+  projectId: z.string().min(1),
+  assetId: z.string().min(1),
+  publishAt: z.string().refine((v) => instantKey(v) !== null),
+  expectedRev: z.number().int().safe().nonnegative(),
+  status: z.enum(["pending", "review_required"]),
+  queueId: z.string().uuid(),
+});
+
+export const inspectScheduledCancellationFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => cancellation.partial({ queueId: true }).parse(input))
+  .handler(async ({ data, context }) => {
+    if (context.userId !== data.expectedOwnerId) throw new Error("schedule_changed");
+    const { inspectCancellation } = await import("./schedule-booking.server");
+    return inspectCancellation(context.userId as string, data);
+  });
+
 export const cancelScheduledPublishFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
-  .inputValidator((input: unknown) => z.object({ assetId: z.string().min(1) }).parse(input))
-  .handler(async ({ data, context }): Promise<{ cancelled: boolean; reason?: "in_flight" }> => {
-    const userId = context.userId as string;
-    await resolveOwnedAsset(userId, data.assetId);
-    const outcome = await cancelPendingRows(userId, data.assetId);
-    if (!outcome.cancelled) return outcome;
-
-    // Only clear the mirror once the queue row is really gone, so the UI never
-    // shows "not scheduled" for something that is still going out.
-    const { clearScheduleMirror } = await import("./publish.server");
-    await clearScheduleMirror(userId, data.assetId);
-    return { cancelled: true };
+  .inputValidator((input: unknown) => cancellation.parse(input))
+  .handler(async ({ data, context }) => {
+    if (context.userId !== data.expectedOwnerId) throw new Error("schedule_changed");
+    const { cancelConfirmedBooking } = await import("./schedule-booking.server");
+    return cancelConfirmedBooking(context.userId as string, data);
   });
 
 /** The caller's schedules for one project (UI listing). */
@@ -209,4 +189,24 @@ export const listScheduledPublishesFn = createServerFn({ method: "POST" })
       return [];
     }
     return (Array.isArray(rows) ? (rows as Row[]) : []).map(toScheduledPublish);
+  });
+
+export const deleteSavedArticleFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) =>
+    z
+      .object({
+        assetId: z.string().min(1),
+        projectId: z.string().min(1),
+        expectedRev: z.number().int().safe().nonnegative(),
+        expectedOwnerId: z.string().uuid(),
+        expectedAsset: z.string().regex(/^[0-9a-f]{64}$/),
+      })
+      .parse(input),
+  )
+  .handler(async ({ data, context }) => {
+    if (context.userId !== data.expectedOwnerId) throw new Error("schedule_changed");
+    const { deleteSavedArticle } = await import("./editor-delete.server");
+    await deleteSavedArticle(context.userId as string, data);
+    return { deleted: true as const };
   });
