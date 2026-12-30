@@ -1412,9 +1412,17 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     }
     setScheduling(true);
     try {
+      const expectedRev = getState().rev;
+      const expectedAsset = await savedAssetKey(live);
+      if (!cleanForm() || !canScheduleNow() || getState().rev !== expectedRev)
+        throw new Error("schedule_changed");
       const booked = await scheduleContentPublishFn({
         data: {
           assetId: asset.id,
+          projectId: live.projectId,
+          expectedOwnerId: user?.id ?? "",
+          expectedRev,
+          expectedAsset,
           publishAt: slot.instant.toISOString(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
@@ -1432,6 +1440,15 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       setGoLiveLocal("");
       setChangeTime(false);
     } catch (e) {
+      if (!inSession()) return;
+      if (e instanceof Error && e.message === "schedule_changed") {
+        toast.error(t("flow.changed"));
+        return;
+      }
+      if (e instanceof Error && e.message === "schedule_unconfirmed") {
+        toast.error(bookingActionCopy[locale].bookingUnknown);
+        return;
+      }
       toast.error(
         e instanceof Error && e.message === "publication_approval_required"
           ? t("approval.needed")
@@ -1442,7 +1459,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               : t("editorScreen.scheduleFailed"),
       );
     } finally {
-      setScheduling(false);
+      if (inSession()) setScheduling(false);
     }
   }
 
@@ -1461,8 +1478,19 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
     }
     setScheduling(true);
     try {
+      const expectedRev = getState().rev;
+      const expectedAsset = await savedAssetKey(live);
+      if (!cleanForm() || !canScheduleNow() || getState().rev !== expectedRev)
+        throw new Error("schedule_changed");
       const booked = await scheduleContentPublishFn({
-        data: { assetId: asset.id, publishAt: live.scheduledPublishAt },
+        data: {
+          assetId: asset.id,
+          projectId: live.projectId,
+          expectedOwnerId: user?.id ?? "",
+          expectedRev,
+          expectedAsset,
+          publishAt: live.scheduledPublishAt,
+        },
       });
       if (!(await refresh()) || !inSession()) return;
       if (!confirmedSlot(getState().content, live, booked)) {
@@ -1471,6 +1499,15 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
       }
       toast.success(t("approval.resumed"));
     } catch (e) {
+      if (!inSession()) return;
+      if (e instanceof Error && e.message === "schedule_changed") {
+        toast.error(t("flow.changed"));
+        return;
+      }
+      if (e instanceof Error && e.message === "schedule_unconfirmed") {
+        toast.error(bookingActionCopy[locale].bookingUnknown);
+        return;
+      }
       toast.error(
         e instanceof Error && e.message === "publication_approval_required"
           ? t("approval.needed")
@@ -1479,7 +1516,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
             : t("approval.failed"),
       );
     } finally {
-      setScheduling(false);
+      if (inSession()) setScheduling(false);
     }
   }
 

@@ -63,23 +63,6 @@ function toScheduledPublish(row: Row): ScheduledPublish {
 }
 
 /**
- * Resolve an asset's project from the caller's OWN workspace.
- * Throws when the asset does not belong to them.
- */
-async function resolveOwnedAsset(
-  userId: string,
-  assetId: string,
-): Promise<{ projectId: string; title: string }> {
-  const { readWorkspaceRow } = await import("./workspace.server");
-  const row = await readWorkspaceRow(userId);
-  if (!row) throw new Error("Workspace not found.");
-  const content = Array.isArray(row.data.content) ? (row.data.content as Row[]) : [];
-  const asset = content.find((c) => asString(c?.id) === assetId);
-  if (!asset) throw new Error("Content asset not found in your workspace.");
-  return { projectId: asString(asset.projectId), title: asString(asset.title) };
-}
-
-/**
  * An instant, unambiguously. A zoneless string like "2026-07-21T09:00" is
  * parsed as server-local (UTC on our host) while the browser renders the same
  * string as local time — so a Polish, Swedish or Danish user would see 09:00
@@ -95,8 +78,12 @@ export const scheduleContentPublishFn = createServerFn({ method: "POST" })
   .inputValidator((input: unknown) =>
     z
       .object({
+        expectedOwnerId: z.string().uuid(),
         assetId: z.string().min(1),
-        publishAt: z.string().min(1),
+        projectId: z.string().min(1),
+        expectedAsset: z.string().regex(/^[0-9a-f]{64}$/),
+        expectedRev: z.number().int().safe().nonnegative(),
+        publishAt: z.string().refine((v) => instantKey(v) !== null),
         /** IANA zone the user picked in, e.g. "Europe/Warsaw". Used for display. */
         timeZone: z.string().min(1).optional(),
       })
@@ -104,6 +91,7 @@ export const scheduleContentPublishFn = createServerFn({ method: "POST" })
   )
   .handler(async ({ data, context }): Promise<ScheduledPublish> => {
     const userId = context.userId as string;
+    if (userId !== data.expectedOwnerId) throw new Error("schedule_changed");
 
     if (!hasExplicitZone(data.publishAt)) {
       throw new Error(
@@ -116,27 +104,34 @@ export const scheduleContentPublishFn = createServerFn({ method: "POST" })
       throw new Error("Use Publish now for anything in the next five minutes.");
     }
 
-    // Ownership: the project comes from the caller's workspace, never the client.
-    const { projectId } = await resolveOwnedAsset(userId, data.assetId);
-
+    // The project and revision are preconditions. The authenticated owner's
+    // saved workspace must independently confirm both before any queue write.
+    const { projectId } = data;
     const { scheduleApprovedPublication } = await import("./schedule-approval.server");
     const inserted = await scheduleApprovedPublication(
       userId,
       projectId,
       data.assetId,
-      when.toISOString(),
+      data.publishAt,
+      data.expectedRev,
+      data.expectedAsset,
     );
-    const { mirrorConfirmedBooking } = await import("./schedule-booking.server");
-    await mirrorConfirmedBooking(
-      userId,
-      {
-        projectId,
-        assetId: data.assetId,
-        publishAt: inserted.publish_at,
-        queueId: inserted.id,
-      },
-      inserted.updateIntent,
-    );
+    try {
+      const { mirrorConfirmedBooking } = await import("./schedule-booking.server");
+      await mirrorConfirmedBooking(
+        userId,
+        {
+          projectId,
+          assetId: data.assetId,
+          publishAt: inserted.publish_at,
+          queueId: inserted.id,
+        },
+        inserted.updateIntent,
+      );
+    } catch {
+      // The queue may already contain the new booking. Never replay it here.
+      throw new Error("schedule_unconfirmed");
+    }
 
     console.info("[schedule.functions] scheduled", { projectId, publishAt: when.toISOString() });
     return toScheduledPublish(inserted as unknown as Row);
