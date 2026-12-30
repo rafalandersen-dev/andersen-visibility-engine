@@ -197,6 +197,30 @@ describe("diff-based saves", () => {
     expect(doc.content.map((c) => c.id)).toEqual(["c-racy"]); // persisted by the RETRY
   });
 
+  it.each(["mismatch", "malformed", "offline"] as const)(
+    "refuses an unconfirmed repair of a non-project save (%s)",
+    async (issue) => {
+      const rpc = h.backend.rpc;
+      let writes = 0;
+      h.backend.state.doc = null;
+      h.backend.rpc = async (fn, args) => {
+        if (fn === "apply_workspace_entity_batch") writes++;
+        const result = await rpc(fn, args);
+        if (fn === "backfill_workspace_entities") {
+          if (issue === "malformed") return { data: "ok", error: null };
+          if (issue === "offline") h.backend.state.errors.read = { message: "offline" };
+          if (issue === "mismatch")
+            h.backend.state.doc = { ...DOC, content: [{ id: "c1", title: "Kept" }] };
+        }
+        return result;
+      };
+      setState((s) => ({ ...s, content: [{ id: "c1", title: "Mine" } as never] }));
+      await expect(saveWorkspaceNow()).rejects.toBeTruthy();
+      expect(getState().content[0].title).toBe("Mine");
+      expect(writes).toBe(1);
+      expect(h.backend.state.backfills).toHaveLength(1);
+    },
+  );
   it("not-migrated race: save backfills the FULL snapshot once and treats it as saved", async () => {
     h.backend.state.doc = null; // simulate a backfill that never landed
     setState((s) => ({ ...s, content: [{ id: "c1", title: "T" } as never] }));
@@ -206,3 +230,75 @@ describe("diff-based saves", () => {
     expect(adopted?.content.map((c) => c.id)).toEqual(["c1"]);
   });
 });
+
+describe("legacy migration integrity", () => {
+  it("does not open a writable legacy snapshot when adoption failed", async () => {
+    h.blobRow = { data: { data: structuredClone(DOC) }, error: null };
+    h.backend.state.errors.backfill = { message: "unavailable" };
+    await hydrateForUser("user1");
+    expect(getState()).toMatchObject({ hydrated: false, hydrationFailed: true, projects: [] });
+    await saveWorkspaceNow();
+    expect(h.backend.state.backfills).toHaveLength(1);
+    delete h.backend.state.errors.backfill;
+    h.backend.state.rev = 7;
+    h.backend.state.doc = { projects: [], content: [] };
+    await hydrateForUser("user1");
+    expect(getState()).toMatchObject({ hydrated: true, rev: 7, projects: [] });
+    expect(h.backend.state.backfills).toHaveLength(1);
+  });
+  it.each([true, false])(
+    "rereads the winner instead of trusting a losing migration, available=%s",
+    async (available) => {
+      h.blobRow = { data: { data: structuredClone(DOC) }, error: null };
+      const real = h.backend.rpc;
+      h.backend.rpc = async (fn, args) => {
+        if (fn === "backfill_workspace_entities") {
+          h.backend.state.rev = 4;
+          h.backend.state.doc = available ? { projects: [], content: [] } : null;
+          return { data: false, error: null };
+        }
+        return real(fn, args);
+      };
+      await hydrateForUser("user1");
+      expect(getState()).toMatchObject({
+        hydrated: available,
+        hydrationFailed: !available,
+        projects: [],
+      });
+      if (available) expect(getState().rev).toBe(4);
+      expect(h.backend.state.batches).toHaveLength(0);
+    },
+  );
+});
+
+it.each([true, false])(
+  "checks actual rows after a successful import, readable=%s",
+  async (readable) => {
+    h.blobRow = { data: { data: structuredClone(DOC) }, error: null };
+    const rpc = h.backend.rpc;
+    const kept = { id: "p-server", name: "Paused", autoScheduler: { enabled: false } };
+    const calls: string[] = [];
+    h.backend.rpc = async (fn, args) => {
+      calls.push(fn);
+      const result = await rpc(fn, args);
+      if (fn === "backfill_workspace_entities") {
+        expect(result.data).toBe(true);
+        h.backend.state.doc = { ...DOC, projects: [kept] };
+        if (!readable) h.backend.state.errors.read = { message: "offline" };
+      }
+      return result;
+    };
+    await hydrateForUser("user1");
+    expect(getState()).toMatchObject({
+      hydrated: readable,
+      projects: readable ? [kept] : [],
+    });
+    if (!readable) expect(getState().hydrationFailed).toBe(true);
+    expect(calls).toEqual([
+      "read_workspace_bundle",
+      "backfill_workspace_entities",
+      "read_workspace_bundle",
+    ]);
+    expect(h.backend.state.batches).toHaveLength(0);
+  },
+);

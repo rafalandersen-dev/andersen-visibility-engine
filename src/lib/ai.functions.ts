@@ -2110,6 +2110,7 @@ async function generateOpportunitiesCoreImpl(
   // generateContentCoreImpl's: the JWT handler below never forwards them.
   metering: {
     enforceLimit?: boolean;
+    setupRevision?: number;
     attempt?: NativeExpenseContext["attempt"];
     expectedKnowledgeHash?: string;
     signal?: AbortSignal;
@@ -2132,6 +2133,20 @@ async function generateOpportunitiesCoreImpl(
       throw new Error("weekly_context_changed");
     // Validate retrieval and the pinned context before consuming a result unit.
     // The claim still precedes every model request.
+    // Optional setup checks monetary eligibility before claiming the customer's
+    // credit. Keep the final monetary reservation and its existing cap in force.
+    if (metering.setupRevision !== undefined) {
+      const { setupTextAvailable, setupRevisionMatches } =
+        await import("./ai-provider-expense.server");
+      if (
+        !(await setupTextAvailable(userId)) ||
+        !(await setupRevisionMatches(userId, metering.setupRevision))
+      ) {
+        throw new Error(
+          "Cannot confirm setup access. Refresh your project before generating topics.",
+        );
+      }
+    }
     await claimAiUsage({ userId, bucket: "aiCredits", enforceLimit: metering.enforceLimit });
     const brief = [
       projectBrief(
@@ -2194,6 +2209,20 @@ ${sharedRules}`,
   }
 }
 
+export const readSetupTopicAccessFn = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((input: unknown) => z.object({ ownerId: z.string().uuid() }).parse(input))
+  .handler(async ({ data, context }) => {
+    if (
+      data.ownerId !== context.userId ||
+      context.claims?.sub !== context.userId ||
+      context.claims.is_anonymous === true
+    )
+      return { available: false };
+    const { setupTextAvailable } = await import("./ai-provider-expense.server");
+    return { available: await setupTextAvailable(context.userId) };
+  });
+
 export const generateOpportunitiesFn = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((input: unknown) =>
@@ -2202,16 +2231,39 @@ export const generateOpportunitiesFn = createServerFn({ method: "POST" })
         project: z.any(),
         services: z.array(z.any()).default([]),
         existingTitles: z.array(z.string()).default([]),
+        expectedSetupOwnerId: z.string().uuid().optional(),
+        expectedSetupRevision: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(Number.MAX_SAFE_INTEGER)
+          .optional(),
       })
       .parse(input),
   )
-  .handler(async ({ data, context }) =>
-    generateOpportunitiesCore(context.userId as string, {
-      project: data.project as Project,
-      services: data.services as ServiceItem[],
-      existingTitles: data.existingTitles,
-    }),
-  );
+  .handler(async ({ data, context }) => {
+    // Setup asks for one metered discovery. The expected account only detects
+    // a session switch before reading knowledge or claiming the server quota.
+    const setup =
+      data.expectedSetupOwnerId !== undefined || data.expectedSetupRevision !== undefined;
+    if (
+      setup &&
+      (data.expectedSetupOwnerId !== context.userId ||
+        data.expectedSetupRevision === undefined ||
+        context.claims?.sub !== context.userId ||
+        context.claims.is_anonymous === true)
+    )
+      throw new Error("Your session changed. Reload the project before generating topics.");
+    return generateOpportunitiesCore(
+      context.userId,
+      {
+        project: data.project as Project,
+        services: data.services as ServiceItem[],
+        existingTitles: data.existingTitles,
+      },
+      setup ? { enforceLimit: true, setupRevision: data.expectedSetupRevision } : undefined,
+    );
+  });
 
 // ============================================================
 // generateCalendar

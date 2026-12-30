@@ -7,6 +7,7 @@
  * the time the resolver returns) and (b) a failing touch never fails auth.
  */
 import { describe, it, expect, vi } from "vitest";
+import { makeEntityBackend } from "./workspace-entities.testkit";
 
 const h = vi.hoisted(() => ({
   from: undefined as unknown as (table: string) => unknown,
@@ -209,7 +210,7 @@ describe("handleMcpMessage", () => {
     expect(response).toMatchObject({ error: { code: -32002 } });
   });
   it("readiness selects only the requested project in the authenticated workspace", async () => {
-    h.rpc = (fn) => Promise.resolve({ data: fn === "read_workspace_bundle" ? null : true, error: null });
+    h.rpc = makeEntityBackend().rpc;
     h.from = () => ({ select: () => selectChain({ data: { projects: [{ id: "p1", businessName: "Own", publishSecret: "private-fixture" }, { id: "p2", businessName: "Other" }], services: [{ projectId: "p2", name: "Other", description: "Other" }] } }) });
     const call = (projectId: string) => handleMcpMessage(grantProjects, { id: 21, method: "tools/call", params: { name: "get_project_readiness", arguments: { projectId } } });
     const response = await call("p1") as { result: { content: { text: string }[] } };
@@ -219,12 +220,8 @@ describe("handleMcpMessage", () => {
   });
   it("an allowed tools/call loads the workspace and returns tool output", async () => {
     // Per-entity backend: unmigrated user → bundle null → legacy blob read
-    // (+ lazy backfill, which we just acknowledge).
-    h.rpc = (fn: string) => {
-      if (fn === "read_workspace_bundle") return Promise.resolve({ data: null, error: null });
-      if (fn === "backfill_workspace_entities") return Promise.resolve({ data: true, error: null });
-      throw new Error(`unexpected rpc ${fn}`);
-    };
+    // (+ lazy backfill, followed by one confirmed read).
+    h.rpc = makeEntityBackend().rpc;
     h.from = (table: string) => {
       expect(table).toBe("workspaces");
       return { select: () => selectChain({ data: { projects: [{ id: "p1", name: "P1", businessName: "Biz", websiteUrl: "https://x.se", market: "SE", primaryLanguage: "Swedish" }] } }) };
@@ -1211,11 +1208,7 @@ describe("write tools — execution", () => {
   });
 
   it("read tools are untouched by hooks/write plumbing (no regression)", async () => {
-    h.rpc = (fn: string) => {
-      if (fn === "read_workspace_bundle") return Promise.resolve({ data: null, error: null });
-      if (fn === "backfill_workspace_entities") return Promise.resolve({ data: true, error: null });
-      throw new Error(`unexpected rpc ${fn}`);
-    };
+    h.rpc = makeEntityBackend().rpc;
     h.from = (table: string) => {
       expect(table).toBe("workspaces");
       const chain: Record<string, unknown> = {};

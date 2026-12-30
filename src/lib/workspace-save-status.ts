@@ -13,9 +13,8 @@
  * - "saving":      a save for this session is in flight.
  * - "unconfirmed": the last attempt for the current changes did not confirm (rejected transport,
  *                  backfill failure, not-ready inside the save); outcome unknown, retry is safe.
- * - "conflict":    the last attempt was refused because a draft changed in another session; the
- *                  local edits are kept, nothing is overwritten, a retry re-checks the same
- *                  preconditions.
+ * - "conflict":    the last attempt was refused by a content or project version check.
+ *                  Local edits are kept. A retry checks the preconditions again.
  *
  * Workspace status is NOT page-local form status: the editor keeps its own unsaved-field
  * indicator and guard for fields it has not yet written to the store.
@@ -25,6 +24,7 @@ export type WorkspaceSaveStatusKind =
 
 export interface WorkspaceSaveStatus {
   kind: WorkspaceSaveStatusKind;
+  conflictScope?: "project";
   /** For "unsaved": whether the debounced save is already scheduled. A dirty workspace without a
    * scheduled attempt (e.g. a device-local active project differing from the server on load)
    * needs an explicit control, never a silent permanent "unsaved". */
@@ -36,6 +36,7 @@ export const NOT_READY_SAVE_STATUS: WorkspaceSaveStatus = Object.freeze({ kind: 
 export interface SaveOutcomeRecord {
   kind: "confirmed" | "unconfirmed";
   reason: "rejected" | "conflict";
+  conflictScope?: "project";
   epoch: number;
   userId: string | null;
   /** The edit sequence the attempt's snapshot was taken at. */
@@ -70,7 +71,10 @@ export function deriveWorkspaceSaveStatus(input: DeriveSaveStatusInput): Workspa
     outcome.userId === input.userId &&
     outcome.editSeq === input.editSeq;
   if (!applies) return { kind: "unsaved", scheduled: input.saveScheduled };
-  return { kind: outcome.reason === "conflict" ? "conflict" : "unconfirmed" };
+  if (outcome.reason !== "conflict") return { kind: "unconfirmed" };
+  return outcome.conflictScope === "project"
+    ? { kind: "conflict", conflictScope: "project" }
+    : { kind: "conflict" };
 }
 
 /** Whether leaving the page could lose workspace changes that are not confirmed as saved. */

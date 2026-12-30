@@ -1,3 +1,4 @@
+import { continuityCopy } from "@/i18n/onboarding-continuity";
 import { Children, isValidElement, type ReactElement, type ReactNode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { makeEntityBackend } from "./workspace-entities.testkit";
@@ -50,7 +51,10 @@ vi.mock("./entitlements.functions", () => ({
   getMyEntitlementFn: async () => ({ entitlement: { planId: "freePreview" } }),
 }));
 vi.mock("sonner", () => ({ toast: { error: h.error, message: vi.fn(), success: vi.fn() } }));
-vi.mock("@/lib/ai.functions", () => ({ scanWebsiteFn: vi.fn() }));
+vi.mock("@/lib/ai.functions", () => ({
+  scanWebsiteFn: vi.fn(),
+  readSetupTopicAccessFn: vi.fn(async () => ({ available: true })),
+}));
 vi.mock("@/lib/mock-ai", () => ({
   generateSeoOpportunities: h.generate,
   generateContentCalendar: h.calendar,
@@ -111,8 +115,15 @@ function restore(review = false, consent = false) {
   });
   renderWizard();
   h.effects.splice(0).forEach((effect) => effect());
+  return renderWizard();
+}
+async function authorizeTopics(review = false) {
+  vi.stubGlobal("navigator", { locks: { request: vi.fn() } });
+  const waiting = restore(review, true);
+  expect(waiting.find((row) => row.type === "checkbox")).toBeUndefined();
+  h.effects.splice(0).forEach((effect) => effect());
+  await Promise.resolve();
   const rows = renderWizard();
-  if (!consent) return rows;
   rows.find((row) => row.type === "checkbox")!.onChange!({ target: { checked: true } });
   return renderWizard();
 }
@@ -263,21 +274,24 @@ it.each(["deleted", "replaced", "new session", "new owner"])(
   },
 );
 
-const startAI = "Prepare my plan with AI";
-it.each([true, false])("blocks a stale AI click without recreating A (review %s)", (review) => {
-  const rows = restore(review, true);
-  setState((s) => ({ ...s, projects: s.projects.filter((p) => p.id !== "A") }));
-  click(rows, startAI);
-  expect(h.error).toHaveBeenCalledWith("knowledge.ui.projectChanged");
-  expect(h.generate).not.toHaveBeenCalled();
-  expect(h.audit).not.toHaveBeenCalled();
-  expect(h.navigate).not.toHaveBeenCalled();
-  expect(h.remove).not.toHaveBeenCalled();
-  expect(getState().projects.map((p) => p.id)).toEqual(["B"]);
-  expect(h.backend.state.batches).toEqual([]);
-});
+const startAI = "Suggest topics with AI";
+it.each([true, false])(
+  "blocks a stale AI click without recreating A (review %s)",
+  async (review) => {
+    const rows = await authorizeTopics(review);
+    setState((s) => ({ ...s, projects: s.projects.filter((p) => p.id !== "A") }));
+    click(rows, startAI);
+    expect(h.error).toHaveBeenCalledWith("knowledge.ui.projectChanged");
+    expect(h.generate).not.toHaveBeenCalled();
+    expect(h.audit).not.toHaveBeenCalled();
+    expect(h.navigate).not.toHaveBeenCalled();
+    expect(h.remove).not.toHaveBeenCalled();
+    expect(getState().projects.map((p) => p.id)).toEqual(["B"]);
+    expect(h.backend.state.batches).toEqual([]);
+  },
+);
 
-it("uses the saved site and returns to A after a plan failure and another switch to B", async () => {
+it("does not scan a site or redirect another project on topic failure", async () => {
   setState((s) => ({
     ...s,
     projects: s.projects.map((p) =>
@@ -292,16 +306,17 @@ it("uses the saved site and returns to A after a plan failure and another switch
     setState((s) => ({ ...s, activeProjectId: "B" }));
     throw new Error("plan unavailable");
   });
-  click(restore(false, true), startAI);
-  await vi.waitFor(() => expect(h.navigate).toHaveBeenCalledWith({ to: "/app" }));
+  click(await authorizeTopics(), startAI);
+  await vi.waitFor(() => expect(h.error).toHaveBeenCalledWith("knowledge.ui.projectChanged"));
+  expect(h.navigate).not.toHaveBeenCalled();
   expect(activeAtStart).toEqual(["A"]);
-  expect(h.generate.mock.calls).toEqual([["A"]]);
-  expect(h.audit.mock.calls).toEqual([["A", "https://confirmed.example"]]);
+  expect(h.generate.mock.calls).toEqual([["A", { expectedSetupOwnerId: "owner" }]]);
+  expect(h.audit).not.toHaveBeenCalled();
   expect(h.calendar).not.toHaveBeenCalled();
   expect(getState().projects).toEqual(initial.projects);
   expect(getState().services).toEqual(initial.services);
-  expect(getState().activeProjectId).toBe("A");
-  expect(h.remove.mock.calls).toEqual([[draftKey]]);
+  expect(getState().activeProjectId).toBe("B");
+  expect(h.remove).not.toHaveBeenCalled();
 });
 
 it("stops subsequent AI and fallback navigation if A disappears mid-request", async () => {
@@ -312,9 +327,9 @@ it("stops subsequent AI and fallback navigation if A disappears mid-request", as
       projects: s.projects.filter((p) => p.id !== "A"),
     }));
   });
-  click(restore(false, true), startAI);
+  click(await authorizeTopics(), startAI);
   await vi.waitFor(() => expect(h.error).toHaveBeenCalledWith("knowledge.ui.projectChanged"));
-  expect(h.generate.mock.calls).toEqual([["A"]]);
+  expect(h.generate.mock.calls).toEqual([["A", { expectedSetupOwnerId: "owner" }]]);
   expect(h.calendar).not.toHaveBeenCalled();
   expect(h.audit).not.toHaveBeenCalled();
   expect(h.navigate).not.toHaveBeenCalled();

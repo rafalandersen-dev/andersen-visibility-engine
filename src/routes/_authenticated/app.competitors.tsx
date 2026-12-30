@@ -2,7 +2,9 @@ import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { useStore } from "@/lib/store";
+import { getWorkspaceSaveContext, useStore } from "@/lib/store";
+import { useAuth } from "@/lib/auth";
+import { currentComparisonScope, takeSetupComparison } from "@/lib/setup-comparison";
 import type { CompetitorGapCategory, CompetitorGap } from "@/lib/types";
 import {
   runCompetitorGap,
@@ -10,7 +12,7 @@ import {
   createOpportunitiesFromTopGaps,
 } from "@/lib/mock-ai";
 import { Swords, Loader2, Plus, Check, AlertTriangle, RefreshCw, Globe } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { useT } from "@/i18n";
 
@@ -38,18 +40,51 @@ const CATEGORY_ORDER: CompetitorGapCategory[] = [
 ];
 
 function CompetitorsPage() {
+  const { user, session, loading } = useAuth();
+  const t = useT();
+  const ownerId = useStore((s) => s.userId);
+  const hydrated = useStore((s) => s.hydrated);
+  const projectId = useStore((s) => s.activeProjectId);
+  const projects = useStore((s) => s.projects);
+  const epoch = getWorkspaceSaveContext().epoch;
+  if (loading || !hydrated || !ownerId || user?.id !== ownerId || session?.user?.id !== ownerId)
+    return <div role="status">{t("common.loading")}</div>;
+  const matches = projects.filter((p) => p.id === projectId);
+  const activeProjectId = matches.length === 1 ? projectId : "";
+  return (
+    <ProjectComparison
+      key={JSON.stringify([ownerId, activeProjectId, epoch])}
+      ownerId={ownerId}
+      activeProjectId={activeProjectId}
+      epoch={epoch}
+    />
+  );
+}
+
+function ProjectComparison({
+  ownerId,
+  activeProjectId,
+  epoch,
+}: {
+  ownerId: string;
+  activeProjectId: string;
+  epoch: number;
+}) {
   const t = useT();
   const navigate = useNavigate();
-  const project = useStore((s) => s.projects.find((p) => p.id === s.activeProjectId));
-  const activeProjectId = useStore((s) => s.activeProjectId);
+  const project = useStore((s) => s.projects.find((p) => p.id === activeProjectId));
   const analysis = useStore((s) =>
-    s.competitorAnalyses.find((a) => a.projectId === s.activeProjectId),
+    s.competitorAnalyses.find((a) => a.projectId === activeProjectId),
   );
 
   const [urls, setUrls] = useState<string[]>(() => {
     const existing = analysis?.competitorUrls ?? [];
     return [existing[0] ?? "", existing[1] ?? "", existing[2] ?? ""];
   });
+  useLayoutEffect(() => {
+    const inputs = takeSetupComparison(ownerId, activeProjectId, epoch);
+    if (inputs) setUrls(inputs);
+  }, [ownerId, activeProjectId, epoch]);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busyGapId, setBusyGapId] = useState<string | null>(null);
@@ -79,7 +114,7 @@ function CompetitorsPage() {
   );
 
   async function runAnalysis() {
-    if (!activeProjectId) return;
+    if (!currentComparisonScope(ownerId, activeProjectId, epoch)) return;
     const provided = urls.map((u) => u.trim()).filter(Boolean);
     if (provided.length === 0) {
       toast.error(t("evidenceScreen.competitor.addUrl"));
@@ -123,7 +158,7 @@ function CompetitorsPage() {
     }
   }
 
-  if (!project) {
+  if (!activeProjectId || !project) {
     return (
       <AppShell
         title={t("evidenceScreen.competitor.title")}
@@ -157,6 +192,8 @@ function CompetitorsPage() {
           {[0, 1, 2].map((i) => (
             <Input
               key={i}
+              data-comparison-input={i}
+              autoComplete="off"
               aria-label={t("evidenceScreen.competitor.urlLabel", { number: i + 1 })}
               placeholder={`https://competitor${i + 1}.com`}
               value={urls[i] ?? ""}
@@ -172,7 +209,7 @@ function CompetitorsPage() {
               location: project.mainLocation ? ` · ${project.mainLocation}` : "",
             })}
           </p>
-          <Button onClick={runAnalysis} disabled={running}>
+          <Button data-comparison-run="" onClick={runAnalysis} disabled={running}>
             {running ? (
               <Loader2 className="h-4 w-4 animate-spin" />
             ) : analysis ? (

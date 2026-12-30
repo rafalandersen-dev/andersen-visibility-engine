@@ -1,3 +1,4 @@
+import { stageSetupComparison } from "@/lib/setup-comparison";
 import { copyTaskId, copyTask, handoffLabels } from "@/lib/homepage-task";
 import authLayout from "@/auth-layout.css?url";
 import { onboardingProjectPatch } from "@/lib/onboarding-project";
@@ -24,6 +25,9 @@ import {
   addService,
   saveWorkspaceNow,
   getConfirmedSetup,
+  getConfirmedSetupTopics,
+  confirmedSetupStillCurrent,
+  getActiveProjectRevision,
   reloadWorkspaceForUser,
   getWorkspaceSaveContext,
   getState,
@@ -41,7 +45,6 @@ import {
   marketDefaults,
   contentLangToProjectLanguage,
   isProjectSetupComplete,
-  pickSampleOpportunity,
 } from "@/lib/onboarding";
 import { AuditHandoffReview } from "@/components/PublicAuditHandoff";
 import { auditHandoffText } from "@/i18n/public-audit-handoff";
@@ -64,15 +67,9 @@ import {
   type FirstStep,
   type PaidPlanId,
 } from "@/lib/onboarding-continuity";
-import { scanWebsiteFn } from "@/lib/ai.functions";
-import {
-  generateSeoOpportunities,
-  generateContentCalendar,
-  generateContentForOpportunity,
-  runSiteAudit,
-  runCompetitorGap,
-} from "@/lib/mock-ai";
-import { defaultAssetTypeFor } from "@/components/CreateContentDialog";
+import { scanWebsiteFn, readSetupTopicAccessFn } from "@/lib/ai.functions";
+import { generateSeoOpportunities } from "@/lib/mock-ai";
+import { requestSetupTopics } from "@/lib/setup-topics";
 import type {
   Market,
   Currency,
@@ -289,6 +286,44 @@ function OwnedOnboardingWizard({
   // Setup saved with zero AI calls. AI work is offered afterwards and needs explicit consent.
   const [completedProjectId, setCompletedProjectId] = useState("");
   const [aiConsent, setAiConsent] = useState(false);
+  const [topicAccess, setTopicAccess] = useState<{
+    projectId: string;
+    epoch: number;
+    available: boolean;
+  } | null>(null);
+  const setupEpoch = getWorkspaceSaveContext().epoch;
+  useEffect(() => {
+    if (
+      !completedProjectId ||
+      audit ||
+      user?.id !== ownerId ||
+      getConfirmedSetupTopics(ownerId, completedProjectId)?.length !== 0
+    )
+      return;
+    let active = true;
+    const show = (available: boolean) => {
+      if (active && getWorkspaceSaveContext().epoch === setupEpoch)
+        setTopicAccess({ projectId: completedProjectId, epoch: setupEpoch, available });
+    };
+    void (async () => {
+      try {
+        if (typeof navigator === "undefined" || typeof navigator.locks?.request !== "function")
+          return show(false);
+        const result = await readSetupTopicAccessFn({ data: { ownerId } });
+        show(result?.available === true);
+      } catch {
+        show(false);
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [completedProjectId, audit, user?.id, ownerId, setupEpoch]);
+  const mayRequestTopics =
+    !!topicAccess &&
+    topicAccess.available &&
+    topicAccess.projectId === completedProjectId &&
+    topicAccess.epoch === setupEpoch;
   const [knowledgeBusy, setKnowledgeBusy] = useState(false);
   const [setupPath, setSetupPath] = useState<"website" | "document" | "skip">("website");
   const [intakeProjectId, setIntakeProjectId] = useState("");
@@ -751,12 +786,14 @@ function OwnedOnboardingWizard({
   }
 
   async function handleGenerate(reviewed = false, useAi = false) {
-    if (generatingRef.current) return;
+    if (generatingRef.current || (useAi && (!aiConsent || !reviewed || !!audit))) return;
     const savedTarget = useAi ? completedProjectId : reviewed && !audit ? reviewProjectId : "";
     const retry = !useAi && !audit && reviewed && !!pendingCompletion.current;
     if ((useAi || savedTarget) && !selectSetupProject(savedTarget, retry)) return;
+    const selectionRevision = useAi ? getActiveProjectRevision() : null;
     generatingRef.current = true;
     setGenerating(true);
+    if (useAi) setAiConsent(false);
     function finish() {
       generatingRef.current = false;
       if (alive.current) setGenerating(false);
@@ -831,84 +868,76 @@ function OwnedOnboardingWizard({
       return finish();
     }
 
-    // Setup remains saved if generation is unavailable. Only fulfilled work may
-    // be described as ready, and a failed plan must not start a fallback draft.
-    const target = currentSetupProject(projectId);
-    if (!target) {
-      toast.error(t("knowledge.ui.projectChanged"));
-      return finish();
-    }
-    let planReady = false;
-    let foundationComplete = false;
+    // Discovery produces suggestions. Only a deliberate acceptance in Plan
+    // creates work. Do not schedule an older task or turn it into a first draft.
     try {
-      setGenStatus(t("onboarding.genStatus.foundation"));
-      const tasks: Promise<unknown>[] = [];
-      tasks.push(
-        (async () => {
-          await generateSeoOpportunities(projectId);
-          if (currentSetupProject(projectId)) {
-            await generateContentCalendar(projectId);
-            planReady = true;
-          }
-        })(),
-      );
-      const website = target.websiteUrl?.trim();
-      if (website) {
-        tasks.push(runSiteAudit(projectId, website));
+      const current = () =>
+        alive.current &&
+        getActiveProjectRevision() === selectionRevision &&
+        getState().activeProjectId === projectId &&
+        !!currentSetupProject(projectId);
+      const waiting = getConfirmedSetupTopics(ownerId, projectId);
+      if (!waiting || !current() || (!waiting.length && !mayRequestTopics)) {
+        toast.error(c("continuity.ai.changed"));
+        return;
       }
-      const comps = w.competitorUrls.map((c) => c.trim()).filter(Boolean);
-      if (comps.length) {
-        tasks.push(runCompetitorGap(projectId, comps));
+      const result = await requestSetupTopics({
+        projectId,
+        authorized: aiConsent && reviewed && useAi,
+        current,
+        pending: () => waiting.length > 0,
+        generate: (id) => {
+          setGenStatus(c("continuity.ai.busy"));
+          return generateSeoOpportunities(id, { expectedSetupOwnerId: ownerId });
+        },
+        confirmed: (ids) => {
+          const rows = getConfirmedSetupTopics(ownerId, projectId);
+          return (
+            !!rows &&
+            rows.length === ids.length &&
+            rows.every(
+              (row, i) =>
+                row.id === ids[i] && row.projectId === projectId && row.status === "suggested",
+            )
+          );
+        },
+      });
+      if (!alive.current) return;
+      if (!current()) {
+        toast.error(t("knowledge.ui.projectChanged"));
+        return;
       }
-      const outcomes = await Promise.allSettled(tasks);
-      foundationComplete = planReady && outcomes.every((outcome) => outcome.status === "fulfilled");
+      if (
+        result === "existing" &&
+        (!(await confirmedSetupStillCurrent(ownerId, projectId)) ||
+          !current() ||
+          !getConfirmedSetupTopics(ownerId, projectId)?.length)
+      ) {
+        if (alive.current) toast.error(c("continuity.ai.changed"));
+        return;
+      }
+      if (result !== "existing" && result !== "saved") {
+        toast.error(c(result === "uncertain" ? "continuity.ai.failed" : "continuity.ai.changed"));
+        return;
+      }
+      if (!selectSetupProject(projectId)) return;
+      await navigate({ to: "/app/plan", search: { view: "discover" } });
+      try {
+        sessionStorage.removeItem(draftKey);
+      } catch {
+        /* saved server-side */
+      }
+      toast.success(c("continuity.ai.saved"));
     } catch {
-      // The partial outcome is shown after navigation so the route-change toast
-      // cleanup cannot hide the explanation from the newly configured user.
-    }
-
-    // TTFV (Europe move 2): write the user's FIRST draft right now, from the
-    // best fresh opportunity, and land them in the editor on it. Best-effort:
-    // any failure (empty AI balance, no opportunities) falls back to /app.
-    // Asset type derives from the opportunity's contentType (P1-6 contract).
-    if (!alive.current) return;
-    let sampleAssetId = "";
-    try {
-      const s = getState();
-      const project = s.projects.find((p) => p.id === projectId);
-      const opps = s.opportunities.filter((o) => o.projectId === projectId);
-      const top = pickSampleOpportunity(opps, project?.primaryLanguage ?? "English");
-      if (planReady && top && currentSetupProject(projectId)) {
-        setGenStatus(t("onboarding.genStatus.sample"));
-        const asset = await generateContentForOpportunity(
-          top.id,
-          defaultAssetTypeFor(top.contentType, null),
+      if (alive.current)
+        toast.error(
+          currentSetupProject(projectId)
+            ? c("continuity.ai.failed")
+            : t("knowledge.ui.projectChanged"),
         );
-        sampleAssetId = asset.id;
-      }
-    } catch {
-      /* non-fatal — the plan alone is still a valid first-run */
+    } finally {
+      finish();
     }
-
-    if (!alive.current || !selectSetupProject(projectId)) return finish();
-    try {
-      sessionStorage.removeItem(draftKey);
-    } catch {
-      /* ignore */
-    }
-    if (sampleAssetId) {
-      await navigate({ to: "/app/editor", search: { id: sampleAssetId } as never });
-      // After navigation so the route-change toast sweep can't eat it.
-      toast.success(t("onboarding.toast.sampleReady"));
-      if (!foundationComplete) toast.message(t("onboarding.toast.partial"));
-    } else {
-      await navigate({ to: "/app" });
-      if (foundationComplete) toast.success(t("onboarding.toast.ready"));
-      else toast.message(t("onboarding.toast.partial"));
-    }
-    // Only now: the Generate button must stay dead until the route is gone
-    // (a re-click would addProject() a duplicate — CreateContentDialog pattern).
-    finish();
   }
 
   const canContinue = step === 3 ? Boolean(w.businessName.trim()) : true; // only business name is required
@@ -920,7 +949,6 @@ function OwnedOnboardingWizard({
       /* The project is saved either way. */
     }
   }
-  const setupEpoch = getWorkspaceSaveContext().epoch;
   function currentSetupProject(projectId: string) {
     if (!alive.current || user?.id !== ownerId || getWorkspaceSaveContext().epoch !== setupEpoch)
       return null;
@@ -949,6 +977,28 @@ function OwnedOnboardingWizard({
     // These destination routes read the active project, not the wizard draft.
     if (getState().activeProjectId !== projectId) setActiveProject(projectId);
     return true;
+  }
+  async function reviewSetupTopics() {
+    if (generatingRef.current || !selectSetupProject(completedProjectId)) return;
+    const revision = getActiveProjectRevision();
+    generatingRef.current = true;
+    try {
+      if (
+        !(await confirmedSetupStillCurrent(ownerId, completedProjectId)) ||
+        getActiveProjectRevision() !== revision ||
+        !currentSetupProject(completedProjectId) ||
+        !getConfirmedSetupTopics(ownerId, completedProjectId)?.length
+      ) {
+        if (alive.current) toast.error(c("continuity.ai.changed"));
+        return;
+      }
+      await navigate({ to: "/app/plan", search: { view: "discover" } });
+      leave();
+    } catch {
+      if (alive.current) toast.error(c("continuity.ai.changed"));
+    } finally {
+      generatingRef.current = false;
+    }
   }
   function openFirstStep(kind: FirstStep["kind"] | "today") {
     if (!selectSetupProject(completedProjectId)) return;
@@ -980,16 +1030,42 @@ function OwnedOnboardingWizard({
     const completedProject = savedSetup.project;
     // Built only from what the customer entered: the first gap, never an invented result.
     const first = firstUsefulStep(completedProject, savedSetup.services);
+    const waiting = getConfirmedSetupTopics(ownerId, completedProjectId);
+    const knownMarket = MARKETS.find((m) => m.value === completedProject.market);
+    const region = [
+      [t("onboarding.mainLocation"), completedProject.mainLocation?.trim()],
+      [t("setup.markets.market"), knownMarket ? t(marketKey(knownMarket.value)) : undefined],
+      [t("setup.markets.contentLanguage"), completedProject.primaryLanguage],
+      [t("setup.markets.currency"), completedProject.currency],
+      [t("autoSched.timeZone"), completedProject.autoScheduler?.timeZone],
+    ];
+
     const subject = "subject" in first ? { subject: first.subject } : undefined;
     const paidPlan = paidPlanInterest(planInterest);
     const suggestion = copyTask(copyFix, w.appLanguage);
+    const links = Array.isArray(w.competitorUrls)
+      ? w.competitorUrls.slice(0, 3).filter((x) => typeof x === "string" && x.trim())
+      : [];
+    async function reviewLinks() {
+      if (generatingRef.current || !selectSetupProject(completedProjectId)) return;
+      const cancel = stageSetupComparison(ownerId, completedProjectId, setupEpoch, links);
+      try {
+        await navigate({ to: "/app/competitors" });
+        leave();
+      } catch {
+        cancel();
+        if (alive.current) toast.error(t("knowledge.ui.projectChanged"));
+      }
+    }
     return (
       <main lang={w.appLanguage} className="milo-public milo-intake">
         <div className="access-brand">
           <strong>milo</strong> Growth
         </div>
-        <div className="mx-auto max-w-2xl space-y-5">
-          <h1 className="font-display text-3xl">{c("continuity.done.title")}</h1>
+        <div className="mx-auto min-w-0 max-w-2xl space-y-5 [overflow-wrap:anywhere]">
+          <h1 className="font-display text-3xl [overflow-wrap:anywhere]">
+            {c("continuity.done.title")}
+          </h1>
           <p className="text-sm text-muted-foreground">
             {c("continuity.done.intro", { project: completedProject.name })}
           </p>
@@ -1011,7 +1087,10 @@ function OwnedOnboardingWizard({
               </Button>
             </section>
           ) : null}
-          <section className="rounded-lg border border-border bg-card p-5 space-y-2">
+          <section
+            data-setup-action={first.kind}
+            className="min-w-0 rounded-lg border border-border bg-card p-5 space-y-3 [overflow-wrap:anywhere]"
+          >
             <div className="text-[10px] uppercase tracking-[0.22em] text-muted-foreground">
               {c("continuity.step.eyebrow")}
             </div>
@@ -1021,39 +1100,116 @@ function OwnedOnboardingWizard({
             <p className="text-sm text-muted-foreground">
               {c(`continuity.step.${first.kind}.body`)}
             </p>
-            <Button disabled={generating} onClick={() => openFirstStep(first.kind)}>
+            <p className="text-sm">{c(`continuity.step.effort.${first.kind}`)}</p>
+            <p className="text-xs leading-5 text-muted-foreground">
+              {c("continuity.step.source")} · {c("continuity.step.scope")}
+            </p>
+            <Button
+              className="min-h-11 h-auto max-w-full whitespace-normal"
+              disabled={generating}
+              onClick={() => openFirstStep(first.kind)}
+            >
               {c(`continuity.step.${first.kind}.cta`)} <ArrowRight className="h-4 w-4" />
             </Button>
           </section>
-          <section className="rounded-lg border border-border bg-card p-5 space-y-3">
-            <h2 className="font-display text-lg">{c("continuity.ai.title")}</h2>
-            <p className="text-sm text-muted-foreground">{c("continuity.ai.body")}</p>
-            <label className="flex items-start gap-2 text-sm">
-              <input
-                type="checkbox"
-                className="mt-0.5 h-4 w-4 shrink-0"
-                checked={aiConsent}
-                disabled={generating}
-                onChange={(e) => setAiConsent(e.target.checked)}
-              />
-              <span>{c("continuity.ai.consent")}</span>
-            </label>
+          <details className="min-w-0 border-y border-border py-2" data-setup-context="">
+            <summary className="cursor-pointer py-2 font-medium">
+              {t("setup.section.markets")}
+            </summary>
+            <dl className="mt-2 grid gap-3 text-sm sm:grid-cols-2">
+              {region.map(([label, value]) => (
+                <div key={label} className="min-w-0 [overflow-wrap:anywhere]">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd>{value || c("continuity.step.unset")}</dd>
+                </div>
+              ))}
+            </dl>
             <Button
               variant="outline"
-              className="h-auto min-h-9 whitespace-normal"
-              disabled={!aiConsent || generating}
-              onClick={() => {
-                // The handler is reached only with consent given in this session.
-                if (aiConsent) void handleGenerate(true, true);
-              }}
+              className="mt-4 min-h-11 h-auto max-w-full whitespace-normal"
+              disabled={generating}
+              onClick={() => openFirstStep("addWebsite")}
             >
-              {generating ? (
-                <Loader2 className="h-4 w-4 animate-spin" />
-              ) : (
-                <Sparkles className="h-4 w-4" />
-              )}
-              {generating ? genStatus : c("continuity.ai.cta")}
+              {c("continuity.step.addWebsite.cta")}
             </Button>
+          </details>
+          {links.length > 0 && (
+            <section className="min-w-0 space-y-2 [overflow-wrap:anywhere]">
+              <h2 className="font-medium">{t("nav.competitors")}</h2>
+              <p className="text-sm text-muted-foreground">{c("continuity.compareHint")}</p>
+              <ul className="text-sm">
+                {links.map((url, index) => (
+                  <li key={index}>{onboardingWebsiteHost(url) || c("continuity.step.unset")}</li>
+                ))}
+              </ul>
+              <Button
+                variant="outline"
+                disabled={generating}
+                onClick={reviewLinks}
+                className="min-h-11 h-auto max-w-full whitespace-normal"
+              >
+                {c("continuity.compareOpen")}
+              </Button>
+            </section>
+          )}
+          <section
+            className="min-w-0 rounded-lg border border-border bg-card p-5 space-y-3 [overflow-wrap:anywhere]"
+            data-setup-topics=""
+          >
+            <h2 className="font-display text-lg">{c("continuity.ai.title")}</h2>
+            {!generating && (waiting === null || waiting.length > 0) ? (
+              <>
+                <p role="status" className="text-sm text-muted-foreground">
+                  {c(waiting ? "continuity.ai.existing" : "continuity.ai.changed")}
+                </p>
+                {waiting && (
+                  <Button
+                    className="max-w-full h-auto min-h-11 whitespace-normal"
+                    variant="outline"
+                    onClick={() => void reviewSetupTopics()}
+                  >
+                    {c("continuity.ai.review")}
+                  </Button>
+                )}
+              </>
+            ) : !mayRequestTopics ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {topicAccess?.projectId === completedProjectId && topicAccess.epoch === setupEpoch
+                  ? c("continuity.ai.unavailable")
+                  : c("continuity.ai.checking")}
+              </p>
+            ) : (
+              <>
+                <p className="text-sm">{c("continuity.ai.cost")}</p>
+                <p className="text-sm text-muted-foreground">{c("continuity.ai.body")}</p>
+                <label className="flex items-start gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 h-4 w-4 shrink-0"
+                    checked={aiConsent}
+                    disabled={generating}
+                    onChange={(e) => setAiConsent(e.target.checked)}
+                  />
+                  <span>{c("continuity.ai.consent")}</span>
+                </label>
+                <Button
+                  variant="outline"
+                  className="h-auto min-h-9 whitespace-normal"
+                  disabled={!aiConsent || generating}
+                  onClick={() => {
+                    // The handler is reached only with consent given in this session.
+                    if (aiConsent) void handleGenerate(true, true);
+                  }}
+                >
+                  {generating ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                  {generating ? genStatus : c("continuity.ai.cta")}
+                </Button>
+              </>
+            )}
           </section>
           {paidPlan ? (
             <BillingOffer
@@ -1080,7 +1236,7 @@ function OwnedOnboardingWizard({
         <div className="access-brand">
           <strong>milo</strong> Growth
         </div>
-        <div className="mx-auto max-w-2xl space-y-5">
+        <div className="mx-auto min-w-0 max-w-2xl space-y-5 [overflow-wrap:anywhere]">
           <h1 className="font-display text-3xl"> {t("knowledge.ui.setupReview")} </h1>
           <p className="text-sm text-muted-foreground"> {t("knowledge.ui.setupIntro")} </p>
           <ProjectKnowledgePanel
@@ -1485,7 +1641,7 @@ function OwnedOnboardingWizard({
 
             {step === 5 && (
               <div className="space-y-3">
-                <p className="text-sm text-muted-foreground">{t("onboarding.competitorsIntro")}</p>
+                <p className="text-sm text-muted-foreground">{c("continuity.compareHint")}</p>
                 {[0, 1, 2].map((i) => (
                   <Input
                     key={i}

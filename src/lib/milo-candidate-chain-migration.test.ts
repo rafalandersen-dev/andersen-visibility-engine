@@ -89,6 +89,8 @@ const candidates = [
   // over the released operational_email_outbox chain so a terminally exhausted item can be rescanned.
   "20261028120000_operational_email_preflight_recovery.sql",
   "20261121120000_milo_blog_content_store.sql",
+  // Recheck the unique saved import under the project lock when attaching a measurement.
+  "20261229161000_publication_observation_source.sql",
 ];
 // Unapplied candidate outside this chain: it only re-pins the email queue wrappers, which this
 // fixture does not create, so it is enumerated (never silently released) but executed by its own
@@ -180,6 +182,14 @@ afterAll(async () => {
   await db?.close();
 });
 describe("candidate migration chain", () => {
+  it("applies the same publication source check exercised by both database sessions", () => {
+    expect(
+      readFileSync(
+        "supabase/migrations/20261229161000_publication_observation_source.sql",
+        "utf8",
+      ),
+    ).toBe(readFileSync("scripts/qa/publication-observation-proposal.sql", "utf8"));
+  });
   it("keeps the monthly discovery migration identical to the SQL exercised in both lock orders", () => {
     expect(
       readFileSync(
@@ -271,6 +281,7 @@ describe("candidate migration chain", () => {
     // Redefined by the preflight/lease recovery candidate 20261028120000 (CREATE OR REPLACE
     // re-grants service_role only over the released operational_email_outbox function).
     "queue_operational_email_digest(uuid)",
+    "link_publication_observation(uuid,text,uuid,jsonb,jsonb)",
   ])("%s is executable by service_role only", async (fn) => {
     expect(await allowed("service_role", fn)).toBe(true);
     for (const role of ["anon", "authenticated", "public"])
@@ -339,6 +350,7 @@ describe("candidate migration chain", () => {
       "begin_milo_conversation_turn",
       "create_project_team_invitation",
       "change_project_team_member",
+      "link_publication_observation",
       // The applied 20260920180000 migration CREATE OR REPLACEs these with identical signatures — it
       // must not fork a second overload (a signature typo would leave the old NOWAIT body
       // live alongside the new one).

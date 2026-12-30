@@ -94,6 +94,13 @@ export function makeEntityBackend(): {
     }
     if (fn === "apply_workspace_entity_batch") {
       if (state.errors.apply) return { data: null, error: state.errors.apply };
+      // The DB checks the optional revision before any entity or meta writes.
+      if (args.p_expected_rev != null) {
+        if (state.doc === null)
+          return { data: null, error: { code: "P0002", message: "workspace_not_migrated" } };
+        if (args.p_expected_rev !== state.rev)
+          return { data: null, error: { code: "40001", message: "workspace_conflict" } };
+      }
       try {
         return { data: applyBatch(args), error: null };
       } catch (e) {
