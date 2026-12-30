@@ -35,6 +35,7 @@ beforeAll(async () => {
     "20260910200000_publication_evidence.sql",
   ])
     await db.exec(readFileSync("supabase/migrations/" + name, "utf8"));
+  await db.exec(readFileSync("scripts/qa/publication-observation-proposal.sql", "utf8"));
 }, 30000);
 beforeEach(async () => {
   await db.exec("RESET ROLE;TRUNCATE workspace_entities CASCADE;UPDATE workspace_meta SET rev=1;");
@@ -165,4 +166,125 @@ it("deduplicates immutable workflow comparisons and refuses other project data",
     /permission denied/,
   );
   await db.exec("RESET ROLE");
+});
+
+describe("current publication observation source", () => {
+  const source = { id: "gsc", rows: [{ clicks: 3 }] };
+  const changed = { id: source.id, rows: [{ clicks: 4 }] };
+  const setImports = (imports: unknown) =>
+    db.query(
+      "UPDATE workspace_entities SET data=$2 WHERE user_id=$1 AND collection='projects' AND entity_id='p'",
+      [user, { gscLite: { imports } }],
+    );
+  const link = (
+    saved: unknown = source,
+    observation: unknown = { clicks: 3 },
+    owner = user,
+    project = "p",
+  ) =>
+    db.query<{ ok: boolean }>("SELECT link_publication_observation($1,$2,$3,$4,$5) ok", [
+      owner,
+      project,
+      id,
+      saved,
+      observation,
+    ]);
+  const savedRows = async () =>
+    (await db.query("SELECT * FROM publication_observations ORDER BY import_id")).rows;
+
+  beforeEach(async () => {
+    await approve();
+    await begin();
+    await setImports([source]);
+  });
+
+  it("rejects duplicate IDs added after the initial read, regardless of order or equality", async () => {
+    await finish();
+    const original = (
+      await db.query<{ source: unknown }>(
+        "SELECT data#>'{gscLite,imports,0}' source FROM workspace_entities WHERE user_id=$1 AND collection='projects' AND entity_id='p'",
+        [user],
+      )
+    ).rows[0].source;
+    for (const imports of [
+      [source, changed],
+      [changed, source],
+      [source, source],
+      [changed],
+      [],
+      null,
+      {},
+    ]) {
+      await setImports(imports);
+      await expect(link(original)).rejects.toThrow("observation_source_changed");
+    }
+    expect(await savedRows()).toEqual([]);
+    await setImports([source, { ...changed, id: "another" }]);
+    expect((await link(original)).rows).toEqual([{ ok: true }]);
+  });
+
+  it("revalidates the current source on replay without rewriting the retained observation", async () => {
+    await finish();
+    await link();
+    const before = await savedRows();
+    await setImports([source, changed]);
+    await expect(link()).rejects.toThrow("observation_source_changed");
+    await setImports([changed]);
+    await expect(link(changed)).rejects.toThrow("observation_immutable");
+    await setImports([source]);
+    await expect(link(source, { clicks: 4 })).rejects.toThrow("observation_immutable");
+    await link();
+    expect(await savedRows()).toEqual(before);
+  });
+
+  it("requires a published attempt, the right project and owner, and service-only execution", async () => {
+    await expect(link()).rejects.toThrow("observation_source_changed");
+    await finish();
+    await db.query(
+      "INSERT INTO workspace_entities(user_id,collection,entity_id,data) VALUES($1,'projects','q',$3),($2,'projects','p',$3)",
+      [user, other, { gscLite: { imports: [source] } }],
+    );
+    await expect(link(source, {}, other)).rejects.toThrow("observation_source_changed");
+    await expect(link(source, {}, user, "q")).rejects.toThrow("observation_source_changed");
+    await setImports([]);
+    await expect(link()).rejects.toThrow("observation_source_changed");
+    await setImports([source]);
+    for (const role of ["anon", "authenticated"]) {
+      await db.exec(`SET ROLE ${role}`);
+      await expect(link()).rejects.toThrow(/permission denied/);
+      await db.exec("RESET ROLE");
+    }
+    await db.exec("SET ROLE service_role");
+    expect((await link()).rows).toEqual([{ ok: true }]);
+    await db.exec("RESET ROLE");
+    expect(await savedRows()).toHaveLength(1);
+  });
+
+  it("rejects invalid identifiers, oversized data and malformed observations", async () => {
+    await finish();
+    for (const bad of [
+      { id: "" },
+      { id: "  " },
+      { id: 42 },
+      { id: "a".repeat(101) },
+      { id: "x", body: "a".repeat(2000000) },
+    ]) {
+      await setImports([bad]);
+      await expect(link(bad)).rejects.toThrow("observation_source_changed");
+    }
+    await setImports([source]);
+    for (const obs of [null, [], { clicks: "a".repeat(12000) }])
+      await expect(link(source, obs)).rejects.toThrow("observation_source_changed");
+    expect(await savedRows()).toEqual([]);
+  });
+
+  it("preserves the 20-link cap and permits exact replay even at capacity", async () => {
+    await finish();
+    const imports = Array.from({ length: 21 }, (_, i) => ({ id: "gsc-" + i }));
+    await setImports(imports);
+    for (const item of imports.slice(0, 20)) await link(item);
+    await expect(link(imports[20])).rejects.toThrow("observation_capacity");
+    expect((await link(imports[0])).rows).toEqual([{ ok: true }]);
+    expect(await savedRows()).toHaveLength(20);
+  });
 });
