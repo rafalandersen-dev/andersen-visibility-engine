@@ -723,7 +723,7 @@ function isAuditSetupClean(baseline: WorkspaceSnapshot | null): boolean {
 
 export async function reloadWorkspaceForUser(
   userId: string,
-  options: { auditSetup?: boolean } = {},
+  options: { auditSetup?: boolean; mayApply?: () => boolean } = {},
 ): Promise<WorkspaceReloadResult> {
   if (typeof window === "undefined") return "skipped";
   const epoch = workspaceEpoch;
@@ -738,7 +738,7 @@ export async function reloadWorkspaceForUser(
           persistedSnapshot(state) as Record<string, unknown>,
         ).isEmpty;
   if (state.userId !== userId || !state.hydrated) return "skipped";
-  if (!isClean()) return "unsaved";
+  if (!isClean() || options.mayApply?.() === false) return "unsaved";
   try {
     const abort = new AbortController();
     let deadline: ReturnType<typeof setTimeout> | undefined;
@@ -771,7 +771,7 @@ export async function reloadWorkspaceForUser(
       lastSavedDoc !== baseline
     )
       return "skipped";
-    if (!isClean()) return "unsaved";
+    if (!isClean() || options.mayApply?.() === false) return "unsaved";
     if (!bundleRaw) return "unavailable";
     const bundle = bundleRaw as unknown as WorkspaceBundle;
     const doc = assembleWorkspaceDoc(bundle);

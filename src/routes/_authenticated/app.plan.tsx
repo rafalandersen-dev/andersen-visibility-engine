@@ -1,3 +1,5 @@
+import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
+import { bookingActionCopy } from "@/i18n/booking-actions";
 import { copyTask } from "@/lib/homepage-task";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
 import { AuditFirstActionCard } from "@/components/PublicAuditHandoff";
@@ -652,9 +654,21 @@ function PlanPage() {
         throw new Error(t("flow.changed"));
       const instant = check();
       if (+instant !== +proposed) throw new Error(t("flow.changed"));
-      await scheduleContentPublishFn({
+      const expectedRev = getState().rev;
+      const expectedAsset = await savedAssetKey(asset);
+      if (
+        !currentIntent() ||
+        hasUnsavedWorkspaceChanges() ||
+        getState().rev !== expectedRev ||
+        +check() !== +instant
+      ) throw new Error("schedule_changed");
+      const booked = await scheduleContentPublishFn({
         data: {
-          assetId: dropIntent.asset.id,
+          assetId: asset.id,
+          projectId: project.id,
+          expectedOwnerId: actor,
+          expectedRev,
+          expectedAsset,
           publishAt: instant.toISOString(),
           timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
         },
@@ -664,9 +678,13 @@ function PlanPage() {
       if (sameView) showDay(instant);
       if (!(await refresh()) || !sameView) return;
       if (getState().userId !== actor || getState().activeProjectId !== project.id) return;
+      if (!confirmedSlot(getState().content, asset, booked)) {
+        toast.error(t("flow.changed"));
+        return;
+      }
       toast.success(
         t(dropIntent.reschedule ? "planScreen.publication.moved" : "planScreen.publication.armed", {
-          date: formatDateTimeLocal(instant.toISOString(), locale),
+          date: formatDateTimeLocal(booked.publishAt, locale),
         }),
       );
     } catch (error) {
@@ -677,6 +695,16 @@ function PlanPage() {
           const day = calendarDate(dropTime.slice(0, 10));
           if (day) showDay(day);
         }
+      }
+      if (getState().userId !== actor || getState().activeProjectId !== project.id ||
+          getWorkspaceSaveContext().epoch !== dropIntent.epoch) return;
+      if (error instanceof Error && error.message === "schedule_changed") {
+        toast.error(t("flow.changed"));
+        return;
+      }
+      if (error instanceof Error && error.message === "schedule_unconfirmed") {
+        toast.error(bookingActionCopy[locale].bookingUnknown);
+        return;
       }
       toast.error(
         error instanceof Error && error.message === "publication_approval_required"

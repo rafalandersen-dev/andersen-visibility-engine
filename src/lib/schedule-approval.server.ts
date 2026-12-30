@@ -1,3 +1,4 @@
+import { savedAssetKey } from "./schedule-snapshot";
 import { readWorkspaceRow } from "./workspace.server";
 import { publicationVersion } from "./publication-version";
 import { assertPublicationApproved } from "./publication-approval.server";
@@ -7,6 +8,12 @@ import { scheduledUpdateIntent, scheduledUpdateRefusal } from "./scheduled-publi
 import type { ContentAsset, Project } from "./types";
 import { assertLivePublicationAllowed } from "./publication-authority";
 import { z } from "zod";
+
+import { instantKey } from "./schedule-instant";
+const bookingId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+const unconfirmed = () => new Error("schedule_unconfirmed");
+
 /** The authenticated owner's manual scheduling action uses the saved exact
  * approval. Validate before replacing an existing schedule; the SQL transaction
  * then rechecks revision/approval and cancels+inserts atomically. */
@@ -15,12 +22,22 @@ export async function scheduleApprovedPublication(
   projectId: string,
   assetId: string,
   publishAt: string,
+  expectedRev: number,
+  expectedAsset: string,
 ) {
+  const expected = instantKey(publishAt);
+  if (expected === null) throw new Error("Use a valid publish time with a time zone.");
   const row = await readWorkspaceRow(ownerId);
+  if (!Number.isSafeInteger(expectedRev) || row?.rev !== expectedRev) throw new Error("schedule_changed");
   const content = (row?.data.content as ContentAsset[] | undefined) ?? [];
   const asset = content.find((a) => a.id === assetId && a.projectId === projectId);
   const project = (row?.data.projects as Project[] | undefined)?.find((p) => p.id === projectId);
   if (!row || !asset || !project) throw new Error("Content asset not found in your workspace.");
+  if (
+    content.filter((a) => a.id === assetId).length !== 1 ||
+    (await savedAssetKey(asset)) !== expectedAsset
+  )
+    throw new Error("schedule_changed");
   const paths = buildActiveInternalPaths(
     project,
     content.filter((a) => a.projectId === projectId),
@@ -33,6 +50,10 @@ export async function scheduleApprovedPublication(
   const unresolved = scheduledUpdateRefusal(asset, project);
   if (unresolved) throw new Error(unresolved);
   const version = await publicationVersion(asset, project, paths);
+  // Refuse an inconsistent queue before replacement. The final cross-table
+  // check must still be made in the same transaction as the queue write.
+  const { checkPriorBooking } = await import("./schedule-booking.server");
+  await checkPriorBooking(ownerId, asset);
   const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
   const db = supabaseAdmin as unknown as {
     rpc(
@@ -40,31 +61,38 @@ export async function scheduleApprovedPublication(
       args: Record<string, unknown>,
     ): PromiseLike<{ data: unknown; error: unknown }>;
   };
-  const result = await db.rpc("schedule_approved_publication", {
-    p_user: ownerId,
-    p_project: projectId,
-    p_asset: assetId,
-    p_expected: row.rev,
-    p_hash: version.hash,
-    p_publish: publishAt,
-  });
-  if (result.error)
-    throw new Error(
-      "The article or its schedule changed. Refresh and check its approval before scheduling again.",
-    );
-  const queued = z
+  let result;
+  try {
+    result = await db.rpc("schedule_approved_publication", {
+      p_user: ownerId,
+      p_project: projectId,
+      p_asset: assetId,
+      p_expected: row.rev,
+      p_hash: version.hash,
+      p_publish: publishAt,
+    });
+  } catch {
+    // The replacement may already have committed. Never submit it twice.
+    throw unconfirmed();
+  }
+  if (result?.error !== null) throw unconfirmed();
+  const confirmed = z
     .object({
-      id: z.string().uuid(),
+      id: z.string().regex(bookingId),
+      user_id: z.literal(ownerId),
       project_id: z.literal(projectId),
       asset_id: z.literal(assetId),
-      publish_at: z.string().datetime({ offset: true }),
+      publish_at: z.string().refine((value) => instantKey(value) === expected),
       status: z.literal("pending"),
-      attempts: z.number().int().nonnegative(),
-      created_at: z.string().datetime({ offset: true }),
-      last_error: z.string().nullable().optional(),
-      published_at: z.string().nullable().optional(),
+      attempts: z.literal(0),
+      created_at: z.string().refine((value) => instantKey(value) !== null),
+      claimed_at: z.null().optional(),
+      last_error: z.null().optional(),
+      published_at: z.null().optional(),
     })
-    .parse(result.data);
+    .safeParse(result.data);
+  if (!confirmed.success) throw unconfirmed();
+  const { user_id: _owner, claimed_at: _claim, ...queued } = confirmed.data;
   // `asset` is the snapshot the RPC just verified by exact revision and version
   // hash, so an already-live asset here arms an UPDATE bound to this queue row.
   return { ...queued, updateIntent: scheduledUpdateIntent(asset, queued.id, version.hash) };
