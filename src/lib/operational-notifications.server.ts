@@ -9,6 +9,7 @@ import {
 import { readWeeklyStages } from "./weekly-stage.server";
 import { schedulerDemand, schedulerCapacityNotifications } from "./scheduler-capacity";
 import { readGenerationCapacity } from "./generation-capacity.server";
+import { usagePeriod } from "./ai-usage.server";
 import { operationalEmailAllowedFor } from "./operational-email-gate";
 import type { Project, ContentAsset, Opportunity } from "./types";
 const identity = z.string().min(1).max(200);
@@ -46,6 +47,12 @@ const snapshotSchema = z.object({
   content: z.array(assetSchema).default([]),
   opportunities: z.array(opportunitySchema).default([]),
 });
+// An ambiguous scan could replace a real alert with a different title or
+// resolve the current inbox by omission. Keep the last confirmed scan intact.
+function uniqueIds(rows: ReadonlyArray<{ id: string }>) {
+  if (new Set(rows.map((row) => row.id)).size !== rows.length)
+    throw new Error("notification_identity_ambiguous");
+}
 type Response = { data: unknown; error: unknown; count?: number | null };
 /** Never clear active alerts based on a silently truncated database response. */
 function completeNotificationSource(
@@ -96,6 +103,8 @@ export async function refreshOperationalNotifications(
   const row = await notificationOperation(readWorkspaceRow(userId));
   if (!row) return false; // unavailable source must never clear an existing inbox
   const snapshot = snapshotSchema.parse(row.data);
+  uniqueIds(snapshot.projects);
+  uniqueIds(snapshot.content);
   const db = await admin();
   const response = await notificationOperation(
     db
@@ -118,6 +127,7 @@ export async function refreshOperationalNotifications(
       attempts: r.attempts,
       createdAt: r.created_at,
     }));
+  uniqueIds(scheduled);
   const leaseResponse = await notificationOperation(
     db
       .from("auto_scheduler_leases")
@@ -218,7 +228,15 @@ export async function refreshOperationalNotifications(
     now,
   });
   if (demand.length) {
-    const capacity = await notificationOperation(readGenerationCapacity(userId, now, db));
+    // A stalled allowance check must leave publication and approval alerts
+    // available, just like a rejected read. Keep other source failures fatal.
+    const controller = new AbortController();
+    const capacity = await notificationOperation(
+      readGenerationCapacity(userId, now, db, controller.signal),
+    ).catch(() => {
+      controller.abort();
+      return { status: "unavailable", usagePeriod: usagePeriod(now) } as const;
+    });
     events.push(...schedulerCapacityNotifications(demand, capacity));
   }
   if (events.length > 500) throw new Error("notification_scan_too_large");
