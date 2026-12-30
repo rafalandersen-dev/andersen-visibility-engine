@@ -170,7 +170,7 @@ describe("CX requested draft created in the background after the workspace loade
       seedServer(40, [original]);
       await hydrateForUser("owner");
       const reads = h.bundleReads;
-      const view: { current: object | null } = { id: WEEKLY };
+      const view: { current: object | null } = { current: { id: WEEKLY } };
       seedServer(41, [
         { ...original, title: "Another tab edited this", updatedAt: "2026-10-02T00:00:00Z" },
         asset(WEEKLY),
