@@ -4,6 +4,8 @@
  * notReady, and no raw error text (only translated keys render). The sign-out dialog is a portal
  * component and is exercised in the local harness, not statically.
  */
+import { projectSaveConflictCopy } from "@/i18n/workspace-project-conflict";
+import { deriveWorkspaceSaveStatus } from "@/lib/workspace-save-status";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
@@ -92,3 +94,48 @@ describe("WorkspaceSaveStatusBar", () => {
     expect(html).toContain(">Ponów zapis</button>");
   });
 });
+
+it.each(["en", "pl", "sv", "da"] as const)(
+  "%s identifies the workspace save and gives recovery steps for project conflicts",
+  (language) => {
+    const scope = { userId: "owner", epoch: 4, editSeq: 7 };
+    const input = {
+      ...scope,
+      saveInFlight: 0,
+      hydrated: true,
+      hasBaseline: true,
+      isDirty: () => true,
+      saveScheduled: false,
+      lastOutcome: {
+        ...scope,
+        kind: "unconfirmed",
+        reason: "conflict",
+        conflictScope: "project",
+      },
+    } as const;
+    const status = deriveWorkspaceSaveStatus(input);
+    expect(status).toEqual({ kind: "conflict", conflictScope: "project" });
+    for (const change of [{ epoch: 5 }, { userId: "other" }, { editSeq: 8 }]) {
+      expect(deriveWorkspaceSaveStatus({ ...input, ...change })).toEqual({
+        kind: "unsaved",
+        scheduled: false,
+      });
+    }
+    const html = renderToStaticMarkup(
+      createElement(WorkspaceSaveStatusBar, {
+        status,
+        language,
+        retrying: false,
+        onRetry: () => undefined,
+        t: (key: string) => translate(language, key),
+      }),
+    );
+    expect(html).toContain('role="alert"');
+    expect(html).toContain("print:hidden");
+    expect(html).toContain(projectSaveConflictCopy[language]);
+    if (language !== "en") expect(html).not.toContain(projectSaveConflictCopy.en);
+    expect(html).not.toContain(translate(language, "planScreen.discovery.save.retryNote"));
+    expect(html).toContain(translate(language, "planScreen.discovery.save.retry"));
+    expect(html).not.toMatch(/draft|workspace_conflict|workspace_project_changed/i);
+  },
+);

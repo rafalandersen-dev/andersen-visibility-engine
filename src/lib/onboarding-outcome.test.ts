@@ -1,3 +1,4 @@
+import { requestSetupTopics } from "./setup-topics";
 import { readFileSync } from "node:fs";
 import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
@@ -31,7 +32,8 @@ function fixture(
   options: {
     auditEntry?: boolean;
     planFails?: boolean;
-    calendarFails?: boolean;
+    prior?: boolean;
+    unchecked?: boolean;
     auditFails?: boolean;
     oldOpportunity?: boolean;
   } = {},
@@ -40,11 +42,23 @@ function fixture(
   const opportunities = options.oldOpportunity
     ? [{ id: "old-opportunity", projectId: "test-project" }]
     : [];
+  const batch = [{ id: "new-topic", projectId: "test-project", status: "suggested" }];
   const deps = {
+    requestSetupTopics,
+    mayRequestTopics: true,
+    confirmedSetupStillCurrent: vi.fn(async () => true),
+    getActiveProjectRevision: () => 1,
+    aiConsent: !options.unchecked,
+    c: (key: string) => key,
+    getConfirmedSetupTopics: vi
+      .fn()
+      .mockReturnValueOnce(options.prior ? batch : [])
+      .mockReturnValue(batch),
     audit: options.auditEntry ? { onReady: vi.fn() } : undefined,
     generatingRef: { current: false },
     alive: { current: true },
     setGenerating: vi.fn(),
+    setAiConsent: vi.fn(),
     setGenStatus: vi.fn(),
     setReviewProjectId: vi.fn(),
     setCompletedProjectId: vi.fn(),
@@ -64,6 +78,7 @@ function fixture(
     persistSetupProject: vi.fn(),
     saveWorkspaceNow: vi.fn().mockResolvedValue(undefined),
     getState: () => ({
+      activeProjectId: "test-project",
       projects: [{ id: "test-project", primaryLanguage: "English" }],
       services: [],
       opportunities,
@@ -77,10 +92,8 @@ function fixture(
     ProjectLimitError: class extends Error {},
     generateSeoOpportunities: options.planFails
       ? vi.fn().mockRejectedValue(new Error("budget_unconfigured"))
-      : vi.fn().mockResolvedValue([{}]),
-    generateContentCalendar: options.calendarFails
-      ? vi.fn().mockRejectedValue(new Error("calendar unavailable"))
-      : vi.fn().mockResolvedValue([{}]),
+      : vi.fn().mockResolvedValue(batch),
+    generateContentCalendar: vi.fn(),
     runSiteAudit: options.auditFails
       ? vi.fn().mockRejectedValue(new Error("audit unavailable"))
       : vi.fn(),
@@ -146,38 +159,80 @@ describe("real onboarding completion outcome", () => {
     expect(f.deps.toast.error).toHaveBeenCalledWith("onboarding.toast.saveError");
     expect(f.deps.generateSeoOpportunities).not.toHaveBeenCalled();
   });
-  it("keeps saved setup when an unfunded plan fails and reports the partial outcome after navigation", async () => {
+  it("on denial leaves the setup in place, reports no work ready and never auto retries", async () => {
     const f = fixture({ planFails: true, oldOpportunity: true });
     await f.run(true, true);
+    expect(f.deps.setAiConsent).toHaveBeenCalledExactlyOnceWith(false);
     expect(f.deps.saveWorkspaceNow).toHaveBeenCalled();
     expect(f.deps.generateSeoOpportunities).toHaveBeenCalledTimes(1);
     expect(f.deps.generateContentCalendar).not.toHaveBeenCalled();
     expect(f.deps.generateContentForOpportunity).not.toHaveBeenCalled();
-    expect(f.events).toEqual(["navigation", "onboarding.toast.partial"]);
+    expect(f.events).toEqual([]);
+    expect(f.deps.toast.error).toHaveBeenCalledWith("continuity.ai.failed");
     expect(f.deps.generatingRef.current).toBe(false);
   });
-  it("does not announce a complete plan when the calendar fails", async () => {
-    const f = fixture({ calendarFails: true });
+  it.each([true, false])(
+    "hands saved topics to Discover instead of drafting any previous opportunity (%s)",
+    async (oldOpportunity) => {
+      const f = fixture({ oldOpportunity, auditFails: true });
+      await f.run(true, true);
+      expect(f.deps.generateSeoOpportunities).toHaveBeenCalledExactlyOnceWith("test-project", {
+        expectedSetupOwnerId: "test-owner",
+      });
+      expect(f.deps.generateContentCalendar).not.toHaveBeenCalled();
+      expect(f.deps.generateContentForOpportunity).not.toHaveBeenCalled();
+      expect(f.deps.runSiteAudit).not.toHaveBeenCalled();
+      expect(f.deps.runCompetitorGap).not.toHaveBeenCalled();
+      expect(f.deps.navigate).toHaveBeenCalledWith({
+        to: "/app/plan",
+        search: { view: "discover" },
+      });
+      expect(f.events).toEqual(["navigation", "continuity.ai.saved"]);
+    },
+  );
+  it("will not dispatch without the current permission, even if called directly", async () => {
+    const f = fixture({ unchecked: true });
     await f.run(true, true);
-    expect(f.events).toEqual(["navigation", "onboarding.toast.partial"]);
+    expect(f.deps.generateSeoOpportunities).not.toHaveBeenCalled();
+    expect(f.deps.saveWorkspaceNow).not.toHaveBeenCalled();
+    expect(f.events).toEqual([]);
   });
-  it("records an independent audit failure instead of converting it into success", async () => {
-    const f = fixture({ auditFails: true });
-    await f.run(true, true);
-    expect(f.events).toEqual(["navigation", "onboarding.toast.partial"]);
-  });
-  it("announces a completed plan only after successful generation and navigation", async () => {
+  it("does not generate when access has not been confirmed", async () => {
     const f = fixture();
-    await f.run(true, true);
-    expect(f.events).toEqual(["navigation", "onboarding.toast.ready"]);
+    f.deps.mayRequestTopics = false;
+    const deps = f.deps;
+    const run = new Function(...Object.keys(deps), executable + "\nreturn handleGenerate;")(
+      ...Object.values(deps),
+    );
+    await run(true, true);
+    expect(deps.generateSeoOpportunities).not.toHaveBeenCalled();
+    expect(deps.navigate).not.toHaveBeenCalled();
   });
-  it("still opens a successfully prepared first draft", async () => {
-    const f = fixture({ oldOpportunity: true });
+  it("reuses an existing pending suggestion without generation", async () => {
+    const f = fixture({ prior: true });
     await f.run(true, true);
-    expect(f.deps.navigate).toHaveBeenCalledWith({
-      to: "/app/editor",
-      search: { id: "sample-draft" },
-    });
-    expect(f.events).toEqual(["navigation", "onboarding.toast.sampleReady"]);
+    expect(f.deps.generateSeoOpportunities).not.toHaveBeenCalled();
+    expect(f.events).toEqual(["navigation", "continuity.ai.saved"]);
+  });
+  it.each([
+    { after: null },
+    { after: [] },
+    { after: [{ id: "another-topic", projectId: "test-project", status: "suggested" }] },
+  ])("waits for the exact saved result before navigation (%j)", async ({ after }) => {
+    const f = fixture();
+    f.deps.getConfirmedSetupTopics.mockReturnValueOnce(after);
+    await f.run(true, true);
+    expect(f.deps.navigate).not.toHaveBeenCalled();
+    expect(f.deps.sessionStorage.removeItem).not.toHaveBeenCalled();
+    expect(f.deps.toast.error).toHaveBeenCalledWith("continuity.ai.failed");
+    expect(f.events).toEqual([]);
+  });
+  it("recovers a rejected navigation without clearing the saved setup", async () => {
+    const f = fixture();
+    f.deps.navigate.mockRejectedValueOnce(Error("link failed"));
+    await f.run(true, true);
+    expect(f.events).toEqual([]);
+    expect(f.deps.sessionStorage.removeItem).not.toHaveBeenCalled();
+    expect(f.deps.generatingRef.current).toBe(false);
   });
 });

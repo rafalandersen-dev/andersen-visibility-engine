@@ -17,14 +17,15 @@ function canonical(value: unknown): unknown {
     );
   return value;
 }
-/** Identifies the assembled deliverable, reviewed evidence and destination.
- * This does not grant approval. A server-owned approval record must bind this
- * version to account/project/asset and re-derive it at publication time. */
-export async function publicationVersion(
+/** Exact material used for the approval hash. Revision-guarded writes can
+ * compare it synchronously before attaching a delayed receipt. It includes
+ * unpublished content and destination settings. Never store, log or return it
+ * across a request boundary. */
+export function publicationVersionPayload(
   asset: ContentAsset,
   project: Project,
   knownInternalPaths: string[] = [],
-): Promise<PublicationVersion> {
+): string {
   if (asset.projectId !== project.id) throw new Error("publication_version_scope");
   const paths = z.array(z.string().max(2000)).max(5000).parse(knownInternalPaths);
   const assembled = assembleContentAsset(asset, project, { activeInternalPaths: new Set(paths) });
@@ -95,7 +96,20 @@ export async function publicationVersion(
       },
     },
   };
-  const bytes = new TextEncoder().encode(JSON.stringify(canonical(input)));
+  return JSON.stringify(canonical(input));
+}
+
+/** Identifies the assembled deliverable, reviewed evidence and destination.
+ * This does not grant approval. A server-owned approval record must bind this
+ * version to account/project/asset and re-derive it at publication time. */
+export async function publicationVersion(
+  asset: ContentAsset,
+  project: Project,
+  knownInternalPaths: string[] = [],
+): Promise<PublicationVersion> {
+  const bytes = new TextEncoder().encode(
+    publicationVersionPayload(asset, project, knownInternalPaths),
+  );
   if (bytes.byteLength > 2000000) throw new Error("publication_version_too_large");
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return {

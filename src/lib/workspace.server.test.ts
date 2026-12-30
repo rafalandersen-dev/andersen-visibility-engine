@@ -275,10 +275,18 @@ describe("readWorkspaceRow / updateWorkspaceRow / mutateWorkspace (DB wiring)", 
   it("unmigrated user: falls back to the blob and lazily backfills (entities+meta)", async () => {
     const calls: RpcCall[] = [];
     const log: QueryLog[] = [];
-    h.rpc = rpcFake(
-      { read_workspace_bundle: { data: null }, backfill_workspace_entities: { data: true } },
-      calls,
-    );
+    const stored = {
+      meta: { ...BUNDLE.meta, rev: 0 },
+      entities: [{ collection: "projects", entity_id: "p1", ord: 0, data: { id: "p1" } }],
+    };
+    h.rpc = (fn, args) => {
+      const firstRead = calls.length === 0;
+      calls.push({ fn, args });
+      return Promise.resolve({
+        data: fn === "backfill_workspace_entities" ? true : firstRead ? null : stored,
+        error: null,
+      });
+    };
     h.from = workspacesFake({
       selectRow: { data: { projects: [{ id: "p1" }], activeProjectId: "p1" }, rev: 9 },
       log,

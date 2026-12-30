@@ -1,5 +1,8 @@
 import { scheduleReview } from "@/i18n/schedule-review";
 import { scheduleConnectorReady } from "@/lib/calendar-schedule";
+import { PublicationUpdateNotice } from "@/components/PublicationUpdateNotice";
+import { publicationUpdateCopy } from "@/i18n/publication-update";
+import { needsUpdateReminder } from "@/lib/publication-update-ui";
 import { scheduledUpdateRefusal } from "@/lib/scheduled-published-updates";
 import { useScheduleRefresh } from "@/hooks/useScheduleRefresh";
 import { useEditorExitGuard } from "@/hooks/useEditorExitGuard";
@@ -131,7 +134,7 @@ import type {
   PresentationVariant,
 } from "@/lib/types";
 import { effectivePublishMode } from "@/lib/publish-targets";
-import { pipelineStage } from "@/lib/pipeline";
+import { OVERDUE_AFTER_MS, pipelineStage } from "@/lib/pipeline";
 import { StageChip } from "@/components/StageChip";
 import {
   cancelScheduledPublishFn,
@@ -379,6 +382,34 @@ function EditorPage() {
       </AlertDialog>
     </AppShell>
   );
+}
+
+// Wake an open editor when its saved time becomes unconfirmed. No polling,
+// workspace writes or scheduling requests. A browser timer is limited to
+// a signed 32-bit delay, so recheck long waits before arming the final timer.
+function useScheduleOverdue(at?: string) {
+  const deadline = at ? Date.parse(at) + OVERDUE_AFTER_MS : NaN;
+  const overdue = Date.now() > deadline;
+  const [, refresh] = useState(0);
+  useEffect(() => {
+    if (!Number.isFinite(deadline) || overdue) return;
+    let timer: ReturnType<typeof setTimeout>;
+    const check = () => {
+      clearTimeout(timer);
+      const left = deadline - Date.now();
+      if (left < 0) refresh((n) => n + 1);
+      else timer = setTimeout(check, Math.min(left + 1, 2_147_483_647));
+    };
+    check();
+    window.addEventListener("pageshow", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearTimeout(timer);
+      window.removeEventListener("pageshow", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [deadline, overdue]);
+  return overdue;
 }
 
 function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDelete: () => void }) {
@@ -1139,7 +1170,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   };
 
   // sync with store after AI updates
-  const fromStore = useStore((s) => s.content.find((c) => c.id === asset.id));
+  const fromStore = useStore((s) =>
+    s.content.find((c) => c.id === asset.id && c.projectId === asset.projectId),
+  );
   fromStoreRef.current = fromStore ?? fromStoreRef.current;
   useEffect(() => {
     if (fromStore) setF(fromStore);
@@ -1171,6 +1204,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   // Publish status reads from the live store value (publish actions don't bump
   // updatedAt, so the local `f` copy would otherwise show a stale status).
   const live = fromStore ?? asset;
+  const checkUpdate = needsUpdateReminder(live);
+  // An update error may contain raw provider output. Only show the localized
+  // guidance for these updates, including a still-pending workspace record.
+  const scheduleError = checkUpdate ? undefined : live.scheduledPublishError;
 
   /**
    * A datetime-local input yields a ZONELESS string ("2026-07-21T09:00"), which
@@ -1241,10 +1278,9 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
   const minGoLiveLocal = formatDateTimeLocalInput(
     new Date(Math.ceil((Date.now() + SCHEDULE_TICK_MS) / 60_000) * 60_000),
   );
-  const scheduleOverdue =
-    live.scheduledPublishStatus === "pending" &&
-    Boolean(live.scheduledPublishAt) &&
-    Date.now() - new Date(live.scheduledPublishAt!).getTime() > 15 * 60_000;
+  const scheduleOverdue = useScheduleOverdue(
+    live.scheduledPublishStatus === "pending" ? live.scheduledPublishAt : undefined,
+  );
   // Only a ready article, on a connector that can publish, offers scheduling.
   // An already-live article may schedule an UPDATE of the same destination: the
   // current page stays live until the slot, and the server binds the queue row to
@@ -1770,6 +1806,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
         tabIndex={-1}
         className="scroll-mt-4 px-5 py-3 border-b border-border focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
+        {checkUpdate && <PublicationUpdateNotice locale={locale} />}
         {publishBlocked && (
           <button className="flow-link" onClick={() => openPanel("review")}>
             {t("editor.schedule.blockedCta")} · {publishBlockers.length}
@@ -1959,10 +1996,10 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
               </Button>
             </div>
           </div>
-        ) : live.scheduledPublishStatus === "failed" && live.scheduledPublishError ? (
+        ) : live.scheduledPublishStatus === "failed" && (checkUpdate || scheduleError) ? (
           <div className="mt-3 rounded-md border border-destructive/30 bg-destructive/5 px-3 py-2">
             <div className="text-xs font-medium text-destructive">
-              {t("editor.schedule.failedTitle")}
+              {checkUpdate ? publicationUpdateCopy[locale].error : t("editor.schedule.failedTitle")}
               {live.sourceHeldPublishAt ? (
                 <span className="mt-1 block text-xs font-normal">
                   {t("editor.schedule.sourceHeldAt", {
@@ -1971,7 +2008,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 </span>
               ) : null}
             </div>
-            <p className="mt-0.5 text-xs text-destructive/90">{live.scheduledPublishError}</p>
+            {scheduleError && <p className="mt-0.5 text-xs text-destructive/90">{scheduleError}</p>}
           </div>
         ) : live.scheduledPublishStatus === "pending" && live.scheduledPublishAt ? (
           <div
@@ -1993,9 +2030,11 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                   ? t("editor.schedule.overdue", {
                       when: formatDateTimeLocal(live.scheduledPublishAt, locale),
                     })
-                  : t("editor.schedule.pending", {
-                      when: formatDateTimeLocal(live.scheduledPublishAt, locale),
-                    })}
+                  : checkUpdate
+                    ? `${publicationUpdateCopy[locale].savedTime} · ${formatDateTimeLocal(live.scheduledPublishAt, locale)}`
+                    : t("editor.schedule.pending", {
+                        when: formatDateTimeLocal(live.scheduledPublishAt, locale),
+                      })}
               </span>
               <Button
                 size="sm"
@@ -2006,9 +2045,7 @@ function Editor({ asset, onRequestDelete }: { asset: ContentAsset; onRequestDele
                 {t("editor.schedule.cancel")}
               </Button>
             </div>
-            {live.scheduledPublishError ? (
-              <p className="mt-1 text-xs text-amber-700">{live.scheduledPublishError}</p>
-            ) : null}
+            {scheduleError ? <p className="mt-1 text-xs text-amber-700">{scheduleError}</p> : null}
           </div>
         ) : null}
         {canSchedule &&

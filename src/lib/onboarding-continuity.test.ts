@@ -235,9 +235,11 @@ describe("the routes wire the decisions the way they are tested", () => {
     expect(onboarding.match(/handleGenerate\(true, true\)/g)).toHaveLength(1);
     expect(onboarding).toContain("if (aiConsent) void handleGenerate(true, true);");
     expect(onboarding).toContain("disabled={!aiConsent || generating}");
-    // Consent is per visit: it is neither prefilled nor restored from the draft.
+    // Consent is per attempt: it is neither prefilled nor restored from the draft.
     expect(onboarding).toContain("const [aiConsent, setAiConsent] = useState(false);");
-    expect(onboarding.match(/setAiConsent\(/g)).toHaveLength(1); // only the checkbox itself
+    expect(onboarding.match(/setAiConsent\(/g)).toHaveLength(2);
+    expect(onboarding).toContain("if (useAi) setAiConsent(false);");
+    expect(onboarding).toContain("setAiConsent(e.target.checked)");
     expect(onboarding).not.toContain("saved.aiConsent");
   });
   it("onboarding only links to billing and never touches checkout or entitlements", () => {

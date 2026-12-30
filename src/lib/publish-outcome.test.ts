@@ -68,8 +68,8 @@ function blob(): WorkspaceData {
       { id: "a2", projectId: "p1", title: "Other" },
     ],
     opportunities: [
-      { id: "o1", title: "Opp", status: "approved" },
-      { id: "o2", title: "Untouched", status: "captured" },
+      { id: "o1", projectId: "p1", title: "Opp", status: "approved" },
+      { id: "o2", projectId: "p1", title: "Untouched", status: "captured" },
     ],
     // A collection this module knows nothing about — must survive untouched.
     backlinkAnalyses: [{ id: "b1" }],
