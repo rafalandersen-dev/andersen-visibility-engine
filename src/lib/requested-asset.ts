@@ -34,17 +34,31 @@ export function requestedAssetStatus(
   return "unavailable";
 }
 
+type EditorView = { readonly current: object | null };
+
 /** One recovery attempt for a requested id that the local workspace lacks. */
 export async function recoverRequestedAsset(
   assetId: string,
   deps: {
     userId: string;
-    reload: (userId: string) => Promise<WorkspaceReloadResult>;
+    view?: EditorView;
+    reload: (
+      userId: string,
+      options?: { mayApply: () => boolean },
+    ) => Promise<WorkspaceReloadResult>;
     has: (assetId: string) => boolean;
   },
 ): Promise<RequestedAssetStatus> {
   if (deps.has(assetId)) return "present";
-  const result = await deps.reload(deps.userId);
+  // A local editor form is not part of the persisted store's dirty check.
+  // Never apply an old missing-article read over a newly opened editor.
+  const view = deps.view;
+  const token = view?.current;
+  const result = view
+    ? await deps.reload(deps.userId, {
+        mayApply: () => token != null && view.current === token && !deps.has(assetId),
+      })
+    : await deps.reload(deps.userId);
   return requestedAssetStatus(result, deps.has(assetId));
 }
 
@@ -66,7 +80,7 @@ const hasInProject = (
  * never set the status. The status shown is only ever the current key's result,
  * otherwise `loading` while its attempt runs. Returning to an earlier key starts a
  * fresh attempt rather than waiting on an invalidated one. */
-export function useRequestedAsset(requestedId: string | undefined) {
+export function useRequestedAsset(requestedId: string | undefined, view?: EditorView) {
   const userId = useStore((s) => s.userId);
   const hydrated = useStore((s) => s.hydrated);
   const projectId = useStore((s) => s.activeProjectId);
@@ -84,6 +98,7 @@ export function useRequestedAsset(requestedId: string | undefined) {
     let live = true;
     void recoverRequestedAsset(requestedId, {
       userId,
+      view,
       reload: reloadWorkspaceForUser,
       has: (id) => hasInProject(getState().content, id, projectId),
     }).then((status) => {
@@ -93,7 +108,7 @@ export function useRequestedAsset(requestedId: string | undefined) {
       live = false;
       setResult((r) => (r?.key === key ? null : r));
     };
-  }, [active, key, requestedId, userId, projectId]);
+  }, [active, key, requestedId, userId, projectId, view]);
   const status: RequestedAssetStatus =
     !requestedId || present ? "present" : result?.key === key ? result.status : "loading";
   // After an `unsaved` refusal, retry once automatically when the save is confirmed

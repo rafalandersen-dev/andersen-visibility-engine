@@ -163,6 +163,44 @@ describe("CX requested draft created in the background after the workspace loade
     expect(getState().rev).toBe(40);
   });
 
+  it.each(["another draft", "same draft reopened", "unmounted"])(
+    "discards a late editor recovery after switching to %s",
+    async (destination) => {
+      seedServer(40, existing);
+      await hydrateForUser("owner");
+      const reads = h.bundleReads;
+      const view: { current: object | null } = { id: WEEKLY };
+      const changed = existing.map((draft) =>
+        draft.id === "existing-5"
+          ? { ...draft, title: "Another tab edited this", updatedAt: "2026-10-02T00:00:00Z" }
+          : draft,
+      );
+      seedServer(41, [...changed, asset(WEEKLY)]);
+      const pending = recoverRequestedAsset(WEEKLY, {
+        userId: "owner", view, reload: reloadWorkspaceForUser, has,
+      });
+      expect(h.bundleReads).toBe(reads + 1);
+      view.current = destination === "unmounted" ? null : { id: "existing-5" };
+      if (destination === "same draft reopened") view.current = { id: WEEKLY };
+      await expect(pending).resolves.toBe("unsaved");
+      expect(getState().rev).toBe(40);
+      expect(getState().content.find((c) => c.id === "existing-5")?.title).toBe("Draft existing-5");
+      expect(has(WEEKLY)).toBe(false);
+    },
+  );
+
+  it("keeps live editor recovery for a draft created in the background", async () => {
+    seedServer(40, existing);
+    await hydrateForUser("owner");
+    seedServer(41, [...existing, asset(WEEKLY)]);
+    const view = { current: {} };
+    const pending = recoverRequestedAsset(WEEKLY, {
+      userId: "owner", view, reload: reloadWorkspaceForUser, has,
+    });
+    await expect(pending).resolves.toBe("present");
+    expect(getState().rev).toBe(41);
+  });
+
   it("a failed read is bounded and leaves the workspace untouched", async () => {
     seedServer(40, existing);
     await hydrateForUser("owner");

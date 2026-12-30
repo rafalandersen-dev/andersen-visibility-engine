@@ -1,3 +1,9 @@
+// The delete action already reads the workspace. Its response can remove
+// the article before the router has left its URL. This is not a missing draft.
+export function requestedAfterRemoval(requested?: string, removing?: string) {
+  return requested === removing ? undefined : requested;
+}
+
 /** Settle only in the same editor that started the request. A route change,
  * including leaving and reopening the same article, retires this view. */
 export async function finishEditorRemoval(step: {

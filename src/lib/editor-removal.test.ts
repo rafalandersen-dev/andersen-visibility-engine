@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { finishEditorRemoval } from "./editor-removal";
+import { finishEditorRemoval, requestedAfterRemoval } from "./editor-removal";
 
 function editor() {
   let view = 1;
@@ -73,4 +73,11 @@ it("navigates once after a matching confirmation and reload", async () => {
   expect(await result).toBe(true);
   expect(e.step.leave).toHaveBeenCalledOnce();
   expect(e.step.refresh).toHaveBeenCalledOnce();
+});
+
+it("suppresses only the recovery request for the article being deleted", () => {
+  expect(requestedAfterRemoval("A", "A")).toBeUndefined();
+  expect(requestedAfterRemoval("B", "A")).toBe("B");
+  expect(requestedAfterRemoval("A", undefined)).toBe("A");
+  expect(requestedAfterRemoval(undefined, "A")).toBeUndefined();
 });

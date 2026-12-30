@@ -1,4 +1,4 @@
-import { finishEditorRemoval } from "@/lib/editor-removal";
+import { finishEditorRemoval, requestedAfterRemoval } from "@/lib/editor-removal";
 import { confirmedSlot, savedAssetKey } from "@/lib/schedule-snapshot";
 import { bookingActionCopy } from "@/i18n/booking-actions";
 import { scheduleReview } from "@/i18n/schedule-review";
@@ -351,7 +351,10 @@ function EditorPage() {
   const asset = useMemo(() => assets.find((a) => a.id === selectedId), [assets, selectedId]);
   // An explicitly requested asset (e.g. a notification's Open task) may have been
   // created on the server after this tab loaded; recover it with one bounded reload.
-  const requested = useRequestedAsset(search.id);
+  const requested = useRequestedAsset(
+    requestedAfterRemoval(search.id, removing ? deletion?.target.id : undefined),
+    view,
+  );
 
   return (
     <AppShell title={t("editor.title")} description={t("editor.subtitle")}>
