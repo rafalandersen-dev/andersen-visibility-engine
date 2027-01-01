@@ -8,7 +8,7 @@
  * handler another way — which is exactly how an owner reset or a manual grant
  * on top of a live Stripe subscription would happen.
  *
- * `renderToStaticMarkup` does not run effects, so the route always renders its
+ * `renderToStaticMarkup` does not run effects, so by default the route renders its
  * pre-read state here: the authoritative summary is UNKNOWN. That is the
  * strictest case for the safety assertions below, and the verified states are
  * covered by `StripeCommercialPanel.test.ts`, `stripe-commercial-ui.test.ts`
@@ -25,6 +25,8 @@ import {
   cancellationAvailable,
   freeSelectionAvailable,
   initialCommercialUiState,
+  commercialUiReducer,
+  type CommercialUiState,
   routeCancellation,
   routeFreeSelection,
 } from "./stripe-commercial-ui";
@@ -32,6 +34,7 @@ import type { OnboardingLanguage } from "./types";
 
 const state = vi.hoisted(() => ({
   owner: false,
+  verified: null as CommercialUiState | null,
   confirmedCountry: "PL" as string | null,
   locale: "en" as OnboardingLanguage,
   buttons: [] as { label: string; disabled?: boolean; click?: () => unknown }[],
@@ -51,6 +54,17 @@ const state = vi.hoisted(() => ({
    * callbacks can be executed directly. */
   panelProps: null as Record<string, unknown> | null,
 }));
+// SSR runs no effects. Inject only the initial snapshot, after the actual
+// reducer and summary reader have validated the simulated server response.
+vi.mock("@/lib/stripe-commercial-ui", async (original) => {
+  const ui = await original<typeof import("./stripe-commercial-ui")>();
+  return {
+    ...ui,
+    get initialCommercialUiState() {
+      return state.verified ?? ui.initialCommercialUiState;
+    },
+  };
+});
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({
     isOwner: state.owner,
@@ -174,6 +188,7 @@ const mutations = () => [
 beforeEach(() => {
   vi.clearAllMocks();
   state.owner = false;
+  state.verified = null;
   state.confirmedCountry = "PL";
   state.locale = "en";
   state.buttons = [];
@@ -412,5 +427,89 @@ describe("alternate entry points look the way their handlers behave", () => {
     // fresh/stale/held matrix is exercised in stripe-commercial-ui.test.ts.
     expect(freeSelectionAvailable(initialCommercialUiState, { isOwner: true })).toBe(false);
     expect(cancellationAvailable(initialCommercialUiState)).toBe(false);
+  });
+});
+
+function paidAccount(heldReason: string | null, canCancel = false) {
+  const userId = "00000000-0000-4000-8000-0000000000u1";
+  const signedIn = commercialUiReducer(initialCommercialUiState, {
+    type: "identity", userId, epoch: 1,
+  });
+  const pending = commercialUiReducer(signedIn, { type: "summary/request", epoch: 1, token: 1 });
+  const verified = commercialUiReducer(pending, {
+    type: "summary/resolved",
+    epoch: 1,
+    token: 1,
+    response: {
+      ok: true,
+      summary: {
+        provider: "stripe",
+        mode: "test",
+        planId: "growth",
+        access: "paid",
+        status: "active",
+        purchasedSeats: 0,
+        periodEnd: "2099-12-01T00:00:00.000Z",
+        cancelAtPeriodEnd: false,
+        currentAmountMinor: null,
+        currentCurrency: null,
+        currentAmountEvidence: "unknown",
+        operation: null,
+        operationEvidence: "none",
+        eligibleCancellationId: null,
+        actions: {
+          paddlePortal: false,
+          prepareChange: false,
+          cancel: canCancel,
+          reverseCancellation: false,
+          recoverOperation: false,
+          manualOverride: false,
+        },
+        heldReason,
+      },
+    },
+  });
+  expect(verified.identity).toBe(userId);
+  expect(verified.summary?.access).toBe("paid");
+  expect(verified.summary?.heldReason).toBe(heldReason);
+  state.verified = verified;
+}
+
+describe("verified paid account on the actual billing screen", () => {
+  const neutral = {
+    en: "Free Preview isn’t available for this account right now.",
+    pl: "Bezpłatny podgląd jest teraz niedostępny dla tego konta.",
+    sv: "Kostnadsfri förhandsvisning är inte tillgänglig för det här kontot just nu.",
+    da: "Gratis forhåndsvisning er ikke tilgængelig for denne konto lige nu.",
+  };
+  it.each(UI_LANGUAGE_CODES)("%s does not imply a request just because Free is disabled", (locale) => {
+    state.locale = locale;
+    state.owner = true;
+    paidAccount(null);
+    const html = render();
+    expect(button("billing.choose")?.disabled).toBe(true);
+    expect(shows(html, neutral[locale])).toBe(true);
+    expect(shows(html, label("billingScreen.reason.outcomeUncertain"))).toBe(false);
+    for (const fn of mutations()) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(UI_LANGUAGE_CODES)("%s preserves explicit uncertainty", (locale) => {
+    state.locale = locale;
+    paidAccount("change_uncertain");
+    const html = render();
+    expect(button("billing.choose")?.disabled).toBe(true);
+    expect(shows(html, label("billingScreen.reason.outcomeUncertain"))).toBe(true);
+    expect(shows(html, neutral[locale])).toBe(false);
+    for (const fn of mutations()) expect(fn).not.toHaveBeenCalled();
+  });
+
+  it.each(UI_LANGUAGE_CODES)("%s omits the hold when cancellation is eligible", (locale) => {
+    state.locale = locale;
+    paidAccount(null, true);
+    const html = render();
+    expect(button("billing.choose")?.disabled).toBe(false);
+    expect(shows(html, neutral[locale])).toBe(false);
+    expect(shows(html, label("billingScreen.reason.outcomeUncertain"))).toBe(false);
+    for (const fn of mutations()) expect(fn).not.toHaveBeenCalled();
   });
 });
