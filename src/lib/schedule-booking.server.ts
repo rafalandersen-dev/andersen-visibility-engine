@@ -135,6 +135,7 @@ async function updateMirror(
           (asset.scheduledPublishStatus ||
             asset.scheduledPublishQueueId ||
             asset.scheduledPublishedUpdate ||
+            asset.scheduledUpdateFailure !== undefined ||
             asset.scheduledPublishAt ||
             asset.sourceHeldPublishAt ||
             (asset.livePublishStatus && asset.livePublishStatus !== "notPublished") ||
@@ -150,6 +151,8 @@ async function updateMirror(
               scheduledPublishAt: booking.publishAt,
               scheduledPublishQueueId: booking.queueId,
               scheduledPublishedUpdate: intent,
+              // A new confirmed booking supersedes the earlier failed update.
+              scheduledUpdateFailure: undefined,
               sourceHeldPublishAt: undefined,
               scheduledPublishStatus: "pending",
               scheduledPublishError: undefined,
