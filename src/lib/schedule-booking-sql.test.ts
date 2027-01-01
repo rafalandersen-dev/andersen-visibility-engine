@@ -1,4 +1,5 @@
 import { assertPublishingBooking, assertManualQueueClear } from "./publication-queue-guard.server";
+import { scheduledUpdateIntent, updateRefusal } from "./scheduled-published-updates";
 import { confirmedSlot, savedAssetKey } from "./schedule-snapshot";
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
@@ -569,4 +570,61 @@ it.each([true, false])("never clears a saved replacement while a cancellation re
   expect(article().scheduledPublishStatus).toBe("pending");
   expect(h.update).not.toHaveBeenCalled();
   expect(patchCount()).toBe(1);
+});
+
+function failedEdit() {
+  const marker = { queueId: originalId, publishAt };
+  Object.assign(article(), {
+    wordpressPostId: 77,
+    liveUrl: "https://example.invalid/a",
+    livePublishStatus: "published",
+    scheduledPublishStatus: "failed",
+    scheduledPublishError: "Previous edit failed",
+    scheduledUpdateFailure: marker,
+  });
+  return marker;
+}
+
+it("supersedes a failed update only with a confirmed new booking at the same time", async () => {
+  const failure = failedEdit();
+  await insert(originalId, publishAt, "failed");
+  await insert(newerId, publishAt, "pending");
+  const hash = "a".repeat(64);
+  const intent = scheduledUpdateIntent(article(), newerId, hash)!;
+  await mirrorConfirmedBooking(owner, { ...original, queueId: newerId }, intent);
+  expect(article().scheduledUpdateFailure).toBeUndefined();
+  expect(article().scheduledPublishError).toBeUndefined();
+  expect(article().scheduledPublishQueueId).toBe(newerId);
+  expect(article().scheduledPublishStatus).toBe("pending");
+  expect(article().scheduledPublishedUpdate).toEqual(intent);
+  expect(updateRefusal(article(), intent, hash)).toBeNull();
+  expect(article().wordpressPostId).toBe(77);
+  expect(await queue()).toEqual([
+    { id: failure.queueId, status: "failed" },
+    { id: newerId, status: "pending" },
+  ]);
+  expect(patchCount()).toBe(0);
+});
+
+it("keeps the previous failure when the requested replacement is no longer pending", async () => {
+  const failure = failedEdit();
+  await insert(originalId, publishAt, "failed");
+  await insert(newerId, publishAt, "review_required");
+  const intent = scheduledUpdateIntent(article(), newerId, "a".repeat(64));
+  await expect(mirrorConfirmedBooking(owner, { ...original, queueId: newerId }, intent))
+    .rejects.toThrow("schedule_changed");
+  expect(article().scheduledUpdateFailure).toEqual(failure);
+  expect(article().scheduledPublishError).toBe("Previous edit failed");
+  expect(h.update).not.toHaveBeenCalled();
+  expect(patchCount()).toBe(0);
+});
+
+it("never treats an unresolved failed edit as a fresh automatic draft", async () => {
+  const marker = { queueId: originalId, publishAt };
+  Object.assign(article(), { autoSchedulerPlannedAt: publishAt, scheduledUpdateFailure: marker });
+  await insert(newerId, publishAt, "pending");
+  await expect(mirrorAutomaticBooking(owner, scope, publishAt)).rejects.toThrow("schedule_changed");
+  expect(article().scheduledUpdateFailure).toEqual(marker);
+  expect(h.update).not.toHaveBeenCalled();
+  expect(patchCount()).toBe(0);
 });
