@@ -25,6 +25,7 @@ import {
 import { useAppLanguage, useT } from "@/i18n";
 import { planBaseLabel, planCopy } from "@/i18n/owner-allowance";
 import {
+  freeChoiceNotice,
   billingCountryLabel,
   billingFeatureLabel,
   billingMarketLabel,
@@ -487,7 +488,7 @@ function BillingPage() {
         await applyManualEntitlement("freePreview", "freePreview");
         return;
       case "held":
-        toast.message(t(commercialReasonKey(summary?.heldReason ?? "operation_unavailable")));
+        toast.message(freeChoiceNotice(locale, summary?.heldReason, t));
         return;
       default:
         toast.message(
@@ -1004,7 +1005,7 @@ function BillingPage() {
           holds either way; this says so beside the disabled control. */}
       {summary && summary.access !== "free" && !freeChoiceAllowed ? (
         <p role="status" className="mt-1 max-w-3xl text-xs text-muted-foreground">
-          {t(commercialReasonKey(summary.heldReason ?? "operation_unavailable"))}
+          {freeChoiceNotice(locale, summary.heldReason, t)}
         </p>
       ) : null}
       {summary?.provider === "stripe" && verifiedPaid ? (

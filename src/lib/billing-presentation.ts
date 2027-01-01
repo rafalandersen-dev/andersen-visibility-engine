@@ -1,9 +1,26 @@
 import { siteIntro } from "@/i18n/site-intro";
 import { formatMoney, type BillingMarket } from "./billing";
-import { UI_SUPPORTED_CURRENCY_EXPONENT } from "./stripe-commercial-ui";
+import { commercialReasonKey, UI_SUPPORTED_CURRENCY_EXPONENT } from "./stripe-commercial-ui";
 import type { OnboardingLanguage } from "./types";
 
 type TranslateLabel = (key: string) => string;
+
+const freeChoiceUnavailable = {
+  en: "Free Preview isn’t available for this account right now.",
+  pl: "Bezpłatny podgląd jest teraz niedostępny dla tego konta.",
+  sv: "Kostnadsfri förhandsvisning är inte tillgänglig för det här kontot just nu.",
+  da: "Gratis forhåndsvisning er ikke tilgængelig for denne konto lige nu.",
+} satisfies Record<OnboardingLanguage, string>;
+
+// A disabled plan option alone says nothing about an earlier billing request.
+// Leave actual provider and operation warnings to the commercial reason mapper.
+export function freeChoiceNotice(
+  language: OnboardingLanguage,
+  reason: string | null | undefined,
+  t: TranslateLabel,
+): string {
+  return reason?.trim() ? t(commercialReasonKey(reason)) : freeChoiceUnavailable[language];
+}
 
 // Exact source text identifies a catalog feature, not its array position. Unknown
 // future features retain their supplied text until explicitly translated.
