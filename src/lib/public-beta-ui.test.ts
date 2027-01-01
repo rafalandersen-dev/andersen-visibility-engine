@@ -76,6 +76,23 @@ it.each(UI_LANGUAGE_CODES)(
   },
 );
 
+it.each(UI_LANGUAGE_CODES)(
+  "keeps %s setup actions locked until the fragment is read",
+  (language) => {
+    state.locale = language;
+    const html = render(Demo);
+    const buttons = html.match(/<button[^>]*data-guide-[^>]*>/g) ?? [];
+    expect(buttons).toHaveLength(9);
+    for (const tag of buttons) expect(tag).toMatch(/\sdisabled=/);
+    expect(html.match(/<select[^>]*>/)?.[0]).toMatch(/\sdisabled=/);
+    expect(html).toContain('data-guide-step="market"');
+    expect(html.match(/aria-current="step"/g)).toHaveLength(1);
+    expect(html).toContain('href="/demo-script"');
+    expect(html).toContain('href="/free-ai-visibility-audit"');
+    expect(html).toContain("<details");
+  },
+);
+
 it("keeps callers without localized content in English without a misleading language control", () => {
   state.locale = "sv";
   const html = renderToStaticMarkup(createElement(MarketingShell, { children: "Existing page" }));

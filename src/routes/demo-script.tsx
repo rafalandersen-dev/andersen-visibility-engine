@@ -1,16 +1,19 @@
+import { useGuideStep } from "@/hooks/use-guide-step";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { Button } from "@/components/ui/button";
+import { SetupGuide } from "@/components/SetupGuide";
 import { MarketingShell } from "@/components/MarketingShell";
 
 export const Route = createFileRoute("/demo-script")({
   head: () => ({
     meta: [
-      { title: "Demo script — Milo Growth" },
+      { title: "Setup guide and demo script — Milo Growth" },
       { name: "robots", content: "noindex" },
       {
         name: "description",
-        content: "An 8–10 minute walkthrough of the Milo Growth workflow for assisted-beta demos.",
+        content:
+          "Set up your first project in seven steps or open the 8–10 minute assisted demo script.",
       },
     ],
   }),
@@ -19,6 +22,7 @@ export const Route = createFileRoute("/demo-script")({
 
 function DemoScriptPage() {
   const languageControls = useAuthLanguage();
+  const { current, ready } = useGuideStep();
   const { t } = languageControls;
   const STEPS: { step: string; say: string }[] = [
     { step: t("publicBeta.startWithTheFreeAudit"), say: t("betaGuide.demoAudit") },
@@ -45,12 +49,12 @@ function DemoScriptPage() {
   ];
 
   return (
-    <MarketingShell languageControls={languageControls}>
-      <section className="mx-auto max-w-3xl px-6 py-14">
-        <div className="text-[10px] uppercase tracking-[0.22em] text-gold">
-          {t("publicBeta.demoScript")}
-        </div>
-        <h1 className="mt-3 font-display text-4xl">{t("publicBeta.miloDemo810Minutes")}</h1>
+    <MarketingShell languageControls={{ ...languageControls, disabled: !ready }}>
+      <SetupGuide language={languageControls.language} ready={ready} current={current} />
+      <details className="milo-demo-notes">
+        <summary>
+          <span>{t("publicBeta.demoScript")}</span> {t("publicBeta.miloDemo810Minutes")}
+        </summary>
         <p className="mt-3 text-muted-foreground">
           {t("publicBeta.aSimpleWalkthroughForAssistedBetaDemos")}{" "}
           <span className="text-foreground/85">
@@ -104,7 +108,7 @@ function DemoScriptPage() {
         <p className="mt-6 text-xs text-muted-foreground">
           {t("publicBeta.miloIsAiAssistedAndHumanReviewed")}
         </p>
-      </section>
+      </details>
     </MarketingShell>
   );
 }

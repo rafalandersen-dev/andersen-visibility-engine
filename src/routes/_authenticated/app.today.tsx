@@ -18,6 +18,7 @@ import { upcomingPublishRisks } from "@/lib/calendar-schedule";
 import { PublishRiskBanner } from "@/components/PublishRiskBanner";
 import { SavedAuditActions } from "@/components/PublicAuditHandoff";
 import { StageChip } from "@/components/StageChip";
+import { SetupGuideLink } from "@/components/SetupGuideLink";
 import {
   ArrowRight,
   CalendarBlank,
@@ -57,6 +58,9 @@ function Dashboard() {
             {t("today.create")}
           </Link>
         </Button>
+        <div>
+          <SetupGuideLink language={locale} />
+        </div>
       </AppShell>
     );
   const content = state.content.filter((item) => item.projectId === active.id);
@@ -452,6 +456,7 @@ function Dashboard() {
               {checklist.progress.percent}%
             </span>
           </Link>
+          <SetupGuideLink language={locale} />
         </div>
       </div>
     </AppShell>
