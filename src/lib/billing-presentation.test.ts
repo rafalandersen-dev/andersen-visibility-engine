@@ -9,6 +9,7 @@ import {
   formatMoney,
 } from "./billing";
 import {
+  freeChoiceNotice,
   billingCountryLabel,
   billingFeatureLabel,
   billingMarketLabel,
@@ -19,6 +20,7 @@ import {
   formatBillingMoney,
 } from "./billing-presentation";
 import { UI_LANGUAGE_CODES } from "@/i18n/catalogs";
+import { commercialReasonKey } from "./stripe-commercial-ui";
 import { translate } from "@/i18n/translate";
 
 describe("billing presentation keeps commercial values separate from language", () => {
@@ -219,4 +221,36 @@ it.each(UI_LANGUAGE_CODES)("advertises only the available homepage check in %s",
   expect(on).toBe(t("billingScreen.feature.audit"));
   expect(off).not.toContain(on);
   expect(off.length).toBeGreaterThan(5);
+});
+
+describe("disabled Free choice", () => {
+  it.each(UI_LANGUAGE_CODES)(
+    "explains a missing hold reason in %s without inventing a request",
+    (language) => {
+      const t = (key: string) => translate(language, key);
+      const expected = {
+        en: "Free Preview isn’t available for this account right now.",
+        pl: "Bezpłatny podgląd jest teraz niedostępny dla tego konta.",
+        sv: "Kostnadsfri förhandsvisning är inte tillgänglig för det här kontot just nu.",
+        da: "Gratis forhåndsvisning er ikke tilgængelig for denne konto lige nu.",
+      };
+      for (const reason of [undefined, null, "", "   ", "\n\t "]) {
+        const result = freeChoiceNotice(language, reason, t);
+        expect(result).toBe(expected[language]);
+        expect(result).not.toBe(t(commercialReasonKey("operation_unavailable")));
+      }
+    },
+  );
+  it.each([
+    "operation_unavailable",
+    "change_uncertain",
+    "payment_pending",
+    "permission_denied",
+    "unexpected_code",
+  ])("keeps the existing warning for an explicit %s", (reason) => {
+    for (const language of UI_LANGUAGE_CODES) {
+      const t = (key: string) => translate(language, key);
+      expect(freeChoiceNotice(language, reason, t)).toBe(t(commercialReasonKey(reason)));
+    }
+  });
 });

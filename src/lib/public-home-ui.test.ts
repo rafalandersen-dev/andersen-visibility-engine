@@ -2,6 +2,7 @@ import { createElement, type ComponentType, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, expect, it, vi } from "vitest";
 import { UI_LANGUAGE_CODES } from "@/i18n/catalogs";
+import { guideLabel } from "@/lib/setup-guide";
 import { translate } from "@/i18n/translate";
 import type { OnboardingLanguage } from "@/lib/types";
 
@@ -50,6 +51,9 @@ it.each(UI_LANGUAGE_CODES)(
     state.locale = language;
     const html = render();
     expect(destinations(html)).toEqual(destinations(baseline));
+    const footer = html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/)?.[1] ?? "";
+    expect(footer).toContain(`<a href="/demo-script">${escaped(guideLabel[language])}</a>`);
+    expect(footer.match(/href="\/demo-script/g)).toHaveLength(1);
     expect(html).toContain(`<main lang="${language}"`);
     expect(html.match(/<select/g)).toHaveLength(1);
     expect(html).toContain(`value="${language}" selected=""`);

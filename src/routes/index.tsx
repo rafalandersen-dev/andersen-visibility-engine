@@ -1,4 +1,5 @@
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
+import { guideLabel } from "@/lib/setup-guide";
 import { useAuthLanguage } from "@/hooks/use-auth-language";
 import { translate } from "@/i18n/translate";
 import { createFileRoute, Link } from "@tanstack/react-router";
@@ -303,6 +304,7 @@ function PublicFooter({ language, t }: { language: keyof typeof siteIntro; t: Ho
                 ? t("publicHome.freeAudit")
                 : siteIntro[language].copyLabel}
             </Link>
+            <Link to="/demo-script">{guideLabel[language]}</Link>
             <Link to="/case-studies">{t("publicHome.caseStudies")}</Link>
             <Link to="/beta">{t("publicHome.beta")}</Link>
             {/* The guide itself is written in English only, so the label stays
