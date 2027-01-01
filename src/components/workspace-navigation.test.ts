@@ -55,6 +55,8 @@ vi.mock("@/lib/pending-actions.functions", () => ({ resolvePendingActionFn: vi.f
 vi.mock("@/lib/auth", () => ({
   useAuth: () => ({
     user: { id: "session", email: "owner@example.invalid" },
+    session: { user: { id: "session" } },
+    loading: false,
     isOwner: fixture.owner,
     signOut: vi.fn(),
   }),
@@ -179,6 +181,11 @@ describe("Workspace integration", () => {
     expect(html.match(/class="milo-next-row group".*?<\/a>/s)?.[0]).toContain(
       "Ready for next week",
     );
+  });
+  it("withholds the published count while the workspace belongs to another session", () => {
+    fixture.state.content = [{ ...draft, livePublishStatus: "published" }];
+    fixture.state.userId = "outgoing-owner";
+    expect(today()).toContain('data-today-published="unavailable"');
   });
   const liveUpdate = {
     ...draft,
