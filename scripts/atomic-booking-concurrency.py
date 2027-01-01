@@ -48,6 +48,7 @@ def migration_ddl(root):
         GRANT USAGE ON SCHEMA auth TO authenticated,service_role;
         """,
         sql("20260719120000_scheduled_publishes", "-- 1. The queue.", "-- 2. Atomic claim."),
+        sql("20260719120000_scheduled_publishes", "-- 2b. Interrupted-run reaper.", "-- 3. Cron shared secret"),
         sql("20260726120000_workspace_entities", "CREATE TABLE public.workspace_entities", "-- Project cap"),
         sql("20260909160000_generation_result_recovery", "CREATE OR REPLACE FUNCTION public.apply_workspace_entity_batch"),
         sql("20260726120000_workspace_entities", "REVOKE ALL ON FUNCTION public.apply_workspace_entity_batch",
@@ -239,12 +240,12 @@ def install(db, root):
     db.sql(migration_ddl(root))
     marker = "CREATE TEMP TABLE milo_atomic_fixture(marker boolean);\n"
     disposable = "SET milo.fixture = 'disposable';\n"
-    for name in ("atomic-booking-lab.sql", "atomic-booking-compatibility.sql"):
+    for name in ("atomic-booking-lab.sql", "atomic-booking-compatibility.sql", "booking-transaction-api.sql"):
         ddl = (root / "scripts" / name).read_text(encoding="utf-8")
         db.sql(marker + ddl, "fixture_only")
         db.sql(disposable + ddl, "fixture_only")
         db.sql(disposable + marker + ddl)
-    print("Both experiments refused incomplete setup and installed in the disposable database.")
+    print("All experiments refused incomplete setup and installed in the disposable database.")
 
 
 def fresh(db):
@@ -420,6 +421,103 @@ def evidence_races(db):
             AND e.project_id=h.project_id AND e.asset_id=h.asset_id;""") == f"{attempt}|started", "lost send evidence")
 
 
+OWNER = "10000000-0000-4000-8000-000000000001"
+SWEEP = "SET ROLE service_role; SELECT count(*) FROM public.prepare_scheduled_publishes_v1();"
+
+def sweep_seed(db):
+    fresh(db)
+    # Two distinct bookings, admitted with reviewed workspace snapshots before the races.
+    first = str(uuid.UUID(db.sql(request(db).replace(
+        "atomic_booking_lab.commit_booking(", "public.commit_publication_booking_v1("))))
+    confirm(db, first)
+    ok = db.sql(f"""
+      INSERT INTO workspace_entities(user_id,collection,entity_id,data)
+        VALUES ('{OWNER}','content','b','{{"id":"b","projectId":"p","status":"Approved",
+          "title":"Second synthetic","markdown":"Local","slug":"b"}}');
+      INSERT INTO output_knowledge_reviews(user_id,project_id,asset_id,review_id,version_hash,context_hash)
+        VALUES('{OWNER}','p','b',gen_random_uuid(),repeat('c',64),repeat('d',64));
+      SELECT set_publication_approval('{OWNER}','p','b',8,repeat('c',64),true);
+    """)
+    check(ok == "t", "second approval missing")
+    saved = db.sql("SELECT data::text FROM workspace_entities WHERE collection='content' AND entity_id='b';")
+    second = str(uuid.UUID(db.sql(f"""SET ROLE service_role;
+      SELECT public.commit_publication_booking_v1('manual','{OWNER}','p','b',8,
+        '{saved.replace("'", "''")}'::jsonb,NULL,NULL,NULL,'{SLOT}',repeat('c',64),NULL,NULL)->>'id';""")))
+    check(first != second, "distinct bookings expected")
+    db.sql(f"""BEGIN;
+      UPDATE scheduled_publishes SET publish_at='{DUE}';
+      UPDATE workspace_entities SET data=data||jsonb_build_object('scheduledPublishAt','{DUE}'::text)
+        WHERE collection='content';
+      COMMIT;""")
+    check(db.sql("SET ROLE service_role; SELECT count(*) FROM claim_scheduled_publishes(2,3);") == "2",
+          "two actual claims required")
+    # Simulate the passage of time without changing any clock or server setting.
+    db.sql("UPDATE scheduled_publishes SET claimed_at=now()-interval '16 minutes';")
+    check(db.sql(STATE) == "9|t|t|publishing,publishing", "stale seed state")
+    claim = db.sql(f"SELECT claimed_at::text FROM scheduled_publishes WHERE id='{first}';")
+    return f"""SET ROLE service_role; SELECT count(*) FROM public.finish_claimed_publication_v1(
+      '{first}','{OWNER}','p','a','{DUE}','{claim}',1,'published',now(),now(),NULL,false,NULL);"""
+
+
+def snapshot(db):
+    return json.loads(db.sql("""SELECT jsonb_build_object(
+      'tickets',(SELECT jsonb_agg(q ORDER BY asset_id) FROM scheduled_publishes q),
+      'entities',(SELECT jsonb_agg(e ORDER BY collection,entity_id) FROM workspace_entities e),
+      'meta',(SELECT to_jsonb(m) FROM workspace_meta m),
+      'reviews',(SELECT jsonb_agg(r ORDER BY asset_id) FROM output_knowledge_reviews r),
+      'approval',(SELECT jsonb_agg(p ORDER BY asset_id) FROM publication_approvals p),
+      'holds',(SELECT jsonb_agg(h) FROM publication_send_holds h),
+      'evidence',(SELECT jsonb_agg(x) FROM publication_evidence x)
+    )::text;"""))
+
+
+def confirmed(db, before, late):
+    after = snapshot(db)
+    check(db.sql(STATE) == "11|t|f|failed,failed", "queue and mirror failed to progress")
+    check(len(after["tickets"]) == len(before["tickets"]) == 2, "wrong batch size")
+    for old, new in zip(before["tickets"], after["tickets"]):
+        check(new["status"] == "failed" and new["last_error"] and new["published_at"] is None,
+              "wrong disposition")
+        check(new == dict(old, status="failed", last_error=new["last_error"], updated_at=new["updated_at"]),
+              "claim identity or delivery counts changed")
+    by_asset = {q["asset_id"]: q for q in after["tickets"]}
+    check(len(after["entities"]) == len(before["entities"]) == 3, "missing or extra workspace row")
+    for old, new in zip(before["entities"], after["entities"]):
+        expected = dict(old["data"])
+        if old["collection"] == "content":
+            q = by_asset[old["entity_id"]]
+            check(expected.pop("scheduledPublishQueueId") == q["id"], "wrong original claim")
+            expected.pop("scheduledPublishAt")
+            expected.update(scheduledPublishStatus="failed", scheduledPublishError=q["last_error"])
+        check(new["data"] == expected, "mirror mismatch or unrelated editorial changes")
+    for key in ("reviews", "approval", "holds", "evidence"):
+        check(after[key] == before[key], "changed " + key)
+    check(db.sql(late) == "0" and db.sql(SWEEP) == "0" and db.sql(CLAIM) == "0",
+          "completion/reaper/claim not fenced after cleanup")
+    check(snapshot(db) == after, "late or repeated operation mutated the completed sweep")
+
+
+def interrupted_sweep_races(db):
+    late = sweep_seed(db)
+    before = snapshot(db)
+    for label, relation in [
+        ("revision", "workspace_meta"),
+        ("project", "workspace_entities WHERE collection='projects' AND entity_id='p'"),
+        ("article a", "workspace_entities WHERE collection='content' AND entity_id='a'"),
+        ("article b", "workspace_entities WHERE collection='content' AND entity_id='b'"),
+    ]:
+        first, refusal = db.pair("SELECT 'locked' FROM "+relation+" FOR UPDATE;",
+                                 SWEEP, "55P03", immediate=True)
+        check((first, refusal) == ("locked", "55P03"), "unexpected busy result")
+        check(snapshot(db) == before, "partial sweep under " + label + " lock")
+        print("PASS", label, "NOWAIT refused while locked; both claims and full snapshots intact")
+    # Reaper has processed the rows inside its open transaction. Confirm a real
+    # competing late finish waits on that lock, then sees the committed state.
+    check(db.pair(SWEEP, late) == ("2", "0"), "late completion won after sweep")
+    confirmed(db, before, late)
+    print("PASS both mirrors reconciled, revision +2, late writer lost, replay inert")
+
+
 if __name__ == "__main__":
     args = argparse.ArgumentParser(description=__doc__)
     args.add_argument("checkout", type=Path)
@@ -430,4 +528,5 @@ if __name__ == "__main__":
         lifecycle_races(lab)
         claim_races(lab)
         evidence_races(lab)
+        interrupted_sweep_races(lab)
     print("PASS")

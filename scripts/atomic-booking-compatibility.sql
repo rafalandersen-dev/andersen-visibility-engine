@@ -186,7 +186,7 @@ CREATE OR REPLACE FUNCTION public.invalidate_output_knowledge_review()
 RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
 DECLARE
   ignored CONSTANT text[]:=ARRAY['status','updatedAt','scheduledPublishAt','sourceHeldPublishAt',
-    'scheduledPublishQueueId','scheduledPublishStatus','scheduledPublishError','scheduledPublishedUpdate'];
+    'scheduledPublishQueueId','scheduledPublishStatus','scheduledPublishError','scheduledPublishedUpdate','scheduledUpdateFailure'];
 BEGIN
   IF NEW.data IS NOT DISTINCT FROM OLD.data THEN RETURN NEW; END IF;
   IF OLD.collection='content' THEN

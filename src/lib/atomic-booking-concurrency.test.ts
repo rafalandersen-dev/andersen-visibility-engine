@@ -21,8 +21,9 @@ it.runIf(hosted)(
       },
     );
     console.info(results.trim());
-    expect(results.match(/lock verified/g)).toHaveLength(21);
-    expect(results.match(/Verified immediate result/g)).toHaveLength(2);
+    expect(results.match(/lock verified/g)).toHaveLength(22);
+    expect(results.match(/Verified immediate result/g)).toHaveLength(6);
+    expect(results).toContain("PASS both mirrors reconciled, revision +2, late writer lost, replay inert");
     expect(results).toContain(
       "Verified owned disposable data directory, private Unix socket, no TCP listener.",
     );

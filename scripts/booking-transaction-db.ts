@@ -26,7 +26,7 @@ async function install(db: PGlite) {
     SET TIME ZONE 'Asia/Kathmandu';
   `);
   for (const ddl of [
-    migration("20260719120000_scheduled_publishes", "-- 1. The queue.", "-- 2. Atomic claim."),
+    migration("20260719120000_scheduled_publishes", "-- 1. The queue.", "-- 3. Cron shared secret"),
     migration(workspace, "CREATE TABLE public.workspace_entities", "-- Project cap"),
     migration("20260907190000_auto_scheduler_leases"),
     migration(
