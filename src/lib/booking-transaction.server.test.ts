@@ -335,3 +335,15 @@ describe("a refusal is different from a lost reply", () => {
     expect(request.mock.calls[0][1]?.signal?.aborted).toBe(true);
   });
 });
+
+it("stops a stale failure marker before automatic booking transport", async () => {
+  const args = await input("automatic");
+  const asset = args.content[0];
+  asset.scheduledUpdateFailure = { queueId: oldId, publishAt: slot };
+  args.expectedAsset = await savedAssetKey(asset);
+  args.expectedHash = (
+    await publicationVersion(asset, args.project, buildActiveInternalPaths(args.project, args.content))
+  ).hash;
+  await expect(commitBooking(args)).rejects.toMatchObject(changed);
+  expect(request).not.toHaveBeenCalled();
+});

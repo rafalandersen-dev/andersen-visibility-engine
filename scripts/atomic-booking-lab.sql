@@ -109,7 +109,7 @@ BEGIN
         coalesce(nullif(saved->>'publishSlug',''),saved->>'slug',''),coalesce(saved->>'publishDestinationType','')))
       THEN RAISE EXCEPTION 'wrong_destination'; END IF;
     IF action='automatic' THEN
-      IF live OR saved ?| ARRAY['sourceHeldPublishAt','scheduledPublishStatus']
+      IF live OR saved ?| ARRAY['sourceHeldPublishAt','scheduledPublishStatus','scheduledUpdateFailure']
         OR coalesce(saved->>'livePublishStatus','notPublished')<>'notPublished'
         OR coalesce(saved->>'liveUrl','')<>''
         OR coalesce(saved->>'autoSchedulerPlannedAt','') !~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]{1,6})?(Z|[+-](0[0-9]|1[0-5]):?[0-5][0-9])$'
@@ -130,6 +130,9 @@ BEGIN
       AND asset_id=article AND status='pending' AND publish_at=requested AND attempts=0
       AND claimed_at IS NULL AND published_at IS NULL FOR UPDATE NOWAIT;
     IF action='manual' AND admitted IS DISTINCT FROM to_jsonb(q) THEN RAISE EXCEPTION 'booking_result_changed'; END IF;
+    -- Only a committed replacement retires the prior incident on the article.
+    -- The failed queue row and any recorded receipts remain unchanged.
+    mirror := mirror - 'scheduledUpdateFailure';
     mirror := mirror || jsonb_build_object('scheduledPublishQueueId',q.id,
       'scheduledPublishAt',q.publish_at,'scheduledPublishStatus',q.status);
     IF live THEN
@@ -214,7 +217,7 @@ BEGIN
             caller='service_role' OR (caller=session_user::text AND caller=current_user::text)
           )) AND EXISTS (
             SELECT 1 FROM unnest(ARRAY['scheduledPublishAt','scheduledPublishQueueId',
-              'scheduledPublishStatus','scheduledPublishedUpdate','scheduledPublishError',
+              'scheduledPublishStatus','scheduledPublishedUpdate','scheduledUpdateFailure','scheduledPublishError',
               'sourceHeldPublishAt']) AS fields(key)
             WHERE OLD.data->fields.key IS DISTINCT FROM NEW.data->fields.key
           ) THEN RAISE EXCEPTION 'active_booking' USING ERRCODE='40001'; END IF;

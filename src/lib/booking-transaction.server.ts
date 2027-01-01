@@ -149,6 +149,7 @@ async function prepare(input: BookingInput) {
         destination !== null ||
         asset.sourceHeldPublishAt !== undefined ||
         asset.scheduledPublishStatus !== undefined ||
+        asset.scheduledUpdateFailure !== undefined ||
         (asset.livePublishStatus !== undefined && asset.livePublishStatus !== "notPublished") ||
         asset.liveUrl ||
         instantKey(asset.autoSchedulerPlannedAt ?? "") !== instantKey(requested ?? "")

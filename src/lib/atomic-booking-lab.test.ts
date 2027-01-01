@@ -809,3 +809,57 @@ it("rejects delayed legacy saves after cancellation, including recreation after 
   const next = await send(await prepare());
   expect(next.id).not.toBe(ticket.id);
 });
+
+it("retires the prior failed edit only after a new approved transaction commits", async () => {
+  const marker = { queueId: "10000000-0000-4000-8000-000000000057", publishAt: at };
+  const failed: ContentAsset = {
+    ...draft,
+    liveUrl: "https://site.invalid/a",
+    publishPlatform: "wordpress",
+    wordpressPostId: 77,
+    livePublishStatus: "published",
+    scheduledPublishStatus: "failed",
+    scheduledPublishError: "Previous edit failed",
+    scheduledUpdateFailure: marker,
+  };
+  await fresh(failed);
+  const original = await state();
+  const req = await prepare();
+  await expect(send({ ...req, destination: null })).rejects.toThrow("missing_or_unexpected_identity");
+  expect(await state()).toEqual(original);
+
+  // The response can disappear after SQL has committed. Read back once.
+  await expect(send(req, true)).rejects.toThrow("ack_lost");
+  const saved = await state();
+  const ticket = active(saved, 8);
+  expect(saved.asset.scheduledUpdateFailure).toBeUndefined();
+  expect(saved.asset.scheduledPublishError).toBeUndefined();
+  expect(saved.asset.scheduledPublishedUpdate).toEqual(
+    scheduledUpdateIntent(failed, ticket.id, req.hash!),
+  );
+  expect(saved.asset.wordpressPostId).toBe(77);
+  await expect(saveRow({ ...saved.asset, scheduledUpdateFailure: marker })).rejects.toThrow(
+    "active_booking",
+  );
+  expect(await state()).toEqual(saved);
+});
+
+it("refuses an automatic draft with a prior incident even with a valid lease", async () => {
+  await fresh({
+    ...draft,
+    autoSchedulerPlannedAt: at,
+    scheduledUpdateFailure: { queueId: "10000000-0000-4000-8000-000000000057", publishAt: at },
+  }, false);
+  const lease = (
+    await db.query<{ token: string }>(
+      "select claim_auto_scheduler_lease($1,'p','2099-12') AS token",
+      [owner],
+    )
+  ).rows[0].token;
+  expect(lease).toBeTruthy();
+  const before = await state();
+  await expect(send({ ...(await prepare(undefined, "automatic")), lease })).rejects.toThrow(
+    "not_a_fresh_draft",
+  );
+  expect(await state()).toEqual(before);
+});
