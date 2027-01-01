@@ -1,3 +1,4 @@
+import { articleActions } from "@/i18n/today-publications";
 import { createFileRoute, Link, useNavigate, useRouterState } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -9,6 +10,7 @@ import { computeLaunchChecklist } from "@/lib/launch";
 import { GHOST_STAGES, nextAction, upNext } from "@/lib/pipeline";
 import { growthWork, contentCover } from "@/lib/growth-work";
 import { todayFocus } from "@/lib/today-focus";
+import { todayPublications, type TodayPublication } from "@/lib/today-publications";
 import {
   CONTENT_LANGUAGE_OPTIONS,
   projectContentLanguage,
@@ -44,7 +46,7 @@ function Dashboard() {
   const navigate = useNavigate();
   const activity = useRouterState({ select: (router) => router.location.hash === "activity" });
   const state = useStore((state) => state);
-  const { isOwner } = useAuth();
+  const { isOwner, user, session, loading } = useAuth();
   const t = useT();
   const locale = useAppLanguage();
   const active =
@@ -68,6 +70,8 @@ function Dashboard() {
     (item) => item.projectId === active.id && !item.deletedAt,
   );
   const work = growthWork(rawOpportunities, content);
+  const actorId = !loading && session?.user.id === user?.id ? user?.id : undefined;
+  const publications = todayPublications(actorId, state, active.id, work.rows);
   const focus = todayFocus(
     state.opportunities.filter((item) => item.projectId === active.id),
     content,
@@ -405,14 +409,7 @@ function Dashboard() {
                 <strong className="text-foreground">{work.scheduled.length}</strong>
                 {t("today.scheduled")}
               </Link>
-              <Link
-                to="/app/editor"
-                className="inline-flex min-h-11 items-center gap-2 hover:text-primary"
-              >
-                <CheckCircle size={17} />
-                <strong className="text-foreground">{work.published}</strong>
-                {t("today.published")}
-              </Link>
+              <PublishedArticles key={JSON.stringify([actorId, active.id])} items={publications} />
             </div>
           </section>
         </div>
@@ -460,5 +457,83 @@ function Dashboard() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+function PublishedArticles({ items }: { items: TodayPublication[] | undefined }) {
+  const t = useT();
+  const actions = articleActions[useAppLanguage()];
+  const count = (
+    <>
+      <CheckCircle size={17} aria-hidden />
+      <strong className="text-foreground">{items?.length ?? "—"}</strong>
+      {t("today.published")}
+    </>
+  );
+  const countStyle = "inline-flex min-h-11 max-w-full items-center gap-2";
+  if (!items?.length)
+    return (
+      <span data-today-published={items ? "empty" : "unavailable"} className={countStyle}>
+        {count}
+      </span>
+    );
+
+  const entry = (item: TodayPublication, single = false) => {
+    const title =
+      typeof item.title === "string" && item.title.trim() ? item.title : actions.untitled;
+    const action = actions[item.kind];
+    const props = single
+      ? { "data-today-published": item.kind, className: countStyle + " hover:text-primary" }
+      : {
+          "data-today-publication": item.kind,
+          className: "block min-h-11 py-3 hover:text-primary",
+        };
+    const label = single ? (
+      <>
+        {count}
+        {item.kind === "unavailable" ? (
+          <span> · {action}</span>
+        ) : (
+          <span className="sr-only">
+            {title} · {action}
+          </span>
+        )}
+      </>
+    ) : (
+      <>
+        <strong className="block font-medium text-foreground">{title}</strong>
+        <span className="text-xs">{action}</span>
+      </>
+    );
+    if (item.kind === "unavailable") return <span {...props}>{label}</span>;
+    return item.kind === "editor" ? (
+      <Link {...props} to="/app/editor" search={{ id: item.id }}>
+        {label}
+      </Link>
+    ) : (
+      <Link {...props} to="/app/plan" search={{ selected: item.id }}>
+        {label}
+      </Link>
+    );
+  };
+
+  if (items.length === 1) return entry(items[0], true);
+  return (
+    <details className="group min-w-0 max-w-full open:w-full">
+      <summary
+        data-today-published="picker"
+        className={countStyle + " cursor-pointer list-none hover:text-primary"}
+      >
+        {count}
+        <CaretRight size={16} className="group-open:rotate-90" aria-hidden />
+      </summary>
+      <ul className="divide-y divide-border border-t border-border">
+        {items.map((item, index) => (
+          <li key={item.kind === "unavailable" ? "missing-" + index : item.kind + item.id}>
+            {entry(item)}
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
