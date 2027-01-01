@@ -83,6 +83,7 @@ import type {
 } from "@/lib/types";
 import { useEffect, useId, useRef, useState } from "react";
 import { ProjectKnowledgePanel } from "@/components/ProjectKnowledgePanel";
+import { SetupGuideLink } from "@/components/SetupGuideLink";
 import { toast } from "sonner";
 import { ArrowLeft, ArrowRight, Check, Globe, Loader2, Plus, Sparkles, X } from "lucide-react";
 
@@ -993,6 +994,7 @@ function OwnedOnboardingWizard({
           <p className="text-sm text-muted-foreground">
             {c("continuity.done.intro", { project: completedProject.name })}
           </p>
+          <SetupGuideLink language={w.appLanguage} step={7} />
           {suggestion && copyFix ? (
             <section className="rounded-xl border border-border bg-card p-5 space-y-3">
               <h2 className="font-display text-xl">{suggestion.title}</h2>
@@ -1082,6 +1084,7 @@ function OwnedOnboardingWizard({
         </div>
         <div className="mx-auto max-w-2xl space-y-5">
           <h1 className="font-display text-3xl"> {t("knowledge.ui.setupReview")} </h1>
+          <SetupGuideLink language={w.appLanguage} step={7} />
           <p className="text-sm text-muted-foreground"> {t("knowledge.ui.setupIntro")} </p>
           <ProjectKnowledgePanel
             key={`${user.id}:${reviewProjectId}`}
@@ -1141,6 +1144,7 @@ function OwnedOnboardingWizard({
       <main className="intake-page">
         <div>
           <h1 aria-live="polite">{t(`onboarding.step${step}.title`)}</h1>
+          <SetupGuideLink language={w.appLanguage} step={step} />
 
           <div className="mt-7 space-y-6">
             {step === 1 && (

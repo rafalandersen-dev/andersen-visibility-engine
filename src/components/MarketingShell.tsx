@@ -1,3 +1,4 @@
+import { guideLabel } from "@/lib/setup-guide";
 import { AuthLanguagePicker } from "@/components/AuthLanguagePicker";
 import { translate } from "@/i18n/translate";
 import type { OnboardingLanguage } from "@/lib/types";
@@ -73,6 +74,7 @@ export function MarketingShell({
           </div>
           <div className="flex flex-wrap gap-x-6">
             <Link to="/free-ai-visibility-audit">{t("publicAudit.badge")}</Link>
+            <Link to="/demo-script">{guideLabel[pageLanguage]}</Link>
             <Link to="/beta">{t("publicBeta.beta")}</Link>
             <Link to="/case-studies">{t("publicBeta.caseStudies")}</Link>
             <Link to="/pricing">{t("betaScreen.pricing")}</Link>

@@ -6,6 +6,7 @@ import {
 } from "@/lib/content-languages";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
+import { SetupGuideLink } from "@/components/SetupGuideLink";
 import { ScheduleForecast } from "@/components/ScheduleForecast";
 import { WeeklyPreparationPanel } from "@/components/WeeklyPreparationPanel";
 import { Button } from "@/components/ui/button";
@@ -95,7 +96,8 @@ function ProjectSetup() {
   const [forecastRevision, setForecastRevision] = useState(0);
   const [creating, setCreating] = useState(Boolean(search.new) || !active);
   const contentLanguage = projectContentLanguage(form);
-  const zoneHint = forecastCopy[useAppLanguage()].invalidZone;
+  const language = useAppLanguage();
+  const zoneHint = forecastCopy[language].invalidZone;
   const zone = form.autoScheduler?.timeZone ?? AUTO_SCHEDULER_DEFAULTS.timeZone;
   const savedZone = active?.autoScheduler?.timeZone ?? AUTO_SCHEDULER_DEFAULTS.timeZone;
   const zoneValid = validScheduleZone(zone);
@@ -198,6 +200,7 @@ function ProjectSetup() {
         </>
       }
     >
+      <SetupGuideLink language={language} />
       <div className="max-w-4xl space-y-10">
         <Section title={t("setup.section.identity")}>
           <Field label={t("setup.projectName")}>
