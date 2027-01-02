@@ -17,6 +17,7 @@ import { changeArtifactSchema } from "./citation-change";
 import { evidenceRowSchema } from "./publication-evidence";
 import { captureContextSchema } from "./citation-panel";
 import { roundStart, studyPairs } from "./study-pairs";
+import { getStudyInspectionDetail } from "./citation-record.server";
 
 const id = (n: number) => "abcd0000-0000-4000-8000-" + String(n).padStart(12, "0");
 const owner = id(1);
@@ -925,6 +926,29 @@ describe("study evidence counts", () => {
     expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(0);
     receipt.observedAt = assignment.currentGrantAt;
     expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(1);
+  });
+
+  it.each([
+    ["2026-11-14T09:00:00Z", 1],
+    [null, null],
+    ["2026-11-15T11:00:00.000002Z", 0],
+  ] as const)("passes a grant window of %s from the scoped reader to the report", async (at, count) => {
+    const input = pairedStudyFixture();
+    const { detail, assignment } = inspected(input, 0);
+    assignment.currentGrantAt = at;
+    const target = { ownerId: owner, projectId: "synthetic" };
+    const value = await getStudyInspectionDetail(target, detail.id, async (name, params) => {
+      expect(name).toBe("read_study_citation_improvement_v1");
+      expect(params).toEqual({ p_user: owner, p_project: "synthetic", p_id: detail.id });
+      return { data: structuredClone(detail), error: null };
+    });
+    input.improvementDetails.set(detail.id, value);
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(count);
+    for (const wrong of [{ ...detail, actorId: id(950) }, { ...detail, id: id(951) }]) {
+      await expect(
+        getStudyInspectionDetail(target, detail.id, async () => ({ data: wrong, error: null })),
+      ).rejects.toThrow("study_comparison_unavailable");
+    }
   });
 
   it("uses the actual inspection time at the week four boundary", () => {

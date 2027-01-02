@@ -11,7 +11,7 @@
 import { PGlite } from "@electric-sql/pglite";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { saveCitationFinding } from "./citation-record.server";
+import { getStudyInspectionDetail, saveCitationFinding } from "./citation-record.server";
 import { importAnswerEvidence, saveEvidencePrompt } from "./answer-evidence.server";
 import { lockedPanelInsert } from "./citation-panel-fixture";
 import type { KnowledgeRpc } from "./project-knowledge.server";
@@ -1521,18 +1521,11 @@ describe("R1 regressions (Codex SQL-stage review 2026-09-28): the required behav
         p_row: key,
         p_inspector: delegate,
       });
-    const study = async () =>
-      citationImprovementDetailSchema.parse(
-        await call("read_study_citation_improvement_v1", {
-          p_user: user,
-          p_project: "p",
-          p_id: key,
-        }),
-      );
+    const study = () => getStudyInspectionDetail({ ownerId: user, projectId: "p" }, key, rpc);
     const original = citationImprovementDetailSchema.parse(await readRow(key)).assignments![0];
-    const nowAt = async () =>
-      (await db.query<{ at: string }>("SELECT to_jsonb(clock_timestamp())::text AS at")).rows[0].at;
-    const instant = async (): Promise<string> => JSON.parse(await nowAt());
+    const instant = async () =>
+      (await db.query<{ stamp: string }>("SELECT to_jsonb(clock_timestamp()) #>> '{}' AS stamp"))
+        .rows[0].stamp;
     // readyChange uses a synthetic delivery up to one second in the future.
     // Ensure the legacy observation would pass the delivery and approval gates.
     await new Promise((resolve) => setTimeout(resolve, 1050));
@@ -1644,6 +1637,31 @@ describe("R1 regressions (Codex SQL-stage review 2026-09-28): the required behav
       await revoke();
       expect((await study()).assignments![0].currentGrantAt).toBeNull();
       expect((await study()).inspections![0].effective).toBe(false);
+
+      // A first grant is authoritative without any reactivation marker.
+      expect(await grant(key, inspector2)).toMatchObject({ revision: 1 });
+      const first = (await study()).assignments!.find((a) => a.inspectorId === inspector2)!;
+      expect(first.currentGrantAt).toBe(first.grantedAt);
+      await inspect(inspector2, key, sha, "shows_approved_content", first.grantedAt);
+      await db.exec("SET LOCAL ROLE service_role");
+      const fromService = await study();
+      expect(fromService.independentStatus).toBe("independently_inspected");
+      expect(fromService.inspections!.find((r) => r.inspectorId === inspector2)?.effective).toBe(true);
+      await db.exec("RESET ROLE");
+
+      // An inspector can still dispute and then withdraw a prior statement.
+      // No missing or inferred grant date should suppress a negative result.
+      const head = fromService.inspections!.find((r) => r.inspectorId === inspector2)!;
+      const negative = await inspect(inspector2, key, sha, "does_not_show", await instant(), {
+        expectedVersion: head.version,
+        expectedHeadId: head.id,
+      });
+      expect((await study()).independentStatus).toBe("disputed");
+      await inspect(inspector2, key, sha, "withdrawn", null, {
+        expectedVersion: 2,
+        expectedHeadId: String(negative.id),
+      });
+      expect((await study()).independentStatus).toBe("none");
     } finally {
       await db.exec("ROLLBACK");
     }

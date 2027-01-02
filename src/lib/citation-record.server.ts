@@ -214,6 +214,27 @@ export async function getCitationImprovement(
     ),
   );
 }
+// Read-only, owner-scoped projection. Do not infer a regrant date from the
+// ordinary detail reader. Only the study comparison needs this extra field.
+export async function getStudyInspectionDetail(
+  raw: z.infer<typeof scope>,
+  id: string,
+  rpc?: KnowledgeRpc,
+) {
+  const s = scope.parse(raw);
+  const row = z.string().uuid().parse(id);
+  const detail = citationImprovementDetailSchema.parse(
+    await call(
+      "read_study_citation_improvement_v1",
+      { p_user: s.ownerId, p_project: s.projectId, p_id: row },
+      rpc,
+    ),
+  );
+  if (detail.id.toLowerCase() !== row.toLowerCase() || detail.actorId.toLowerCase() !== s.ownerId.toLowerCase())
+    throw Error("study_comparison_unavailable");
+  return detail;
+}
+
 export async function removeCitationImprovement(
   raw: z.infer<typeof scope>,
   id: string,

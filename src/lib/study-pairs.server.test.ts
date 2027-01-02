@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   finding: vi.fn(),
   changes: vi.fn(),
   change: vi.fn(),
+  inspected: vi.fn(),
   publication: vi.fn(),
   artifacts: vi.fn(),
   compare: vi.fn(),
@@ -22,6 +23,7 @@ vi.mock("./citation-record.server", () => ({
   getCitationFinding: h.finding,
   readCitationImprovements: h.changes,
   getCitationImprovement: h.change,
+  getStudyInspectionDetail: h.inspected,
   saveCitationFinding: h.write,
   saveCitationImprovement: h.write,
   removeCitationFinding: h.write,
@@ -239,8 +241,8 @@ describe("private study comparison read", () => {
         ],
       };
       let reads = 0;
-      h.change.mockImplementation(async (_scope, key) => {
-        if (key !== page.id) return key === listing.id ? listingChange : historic;
+      h.inspected.mockImplementation(async (_scope, key) => {
+        if (key !== page.id) throw Error();
         if (++reads === 1) return structuredClone(detail);
         const updated = structuredClone(detail);
         if (change === "receipt") updated.inspections[0].isHead = false;
@@ -251,6 +253,11 @@ describe("private study comparison read", () => {
         await expect(readStudyPairs(input)).resolves.toMatchObject({ report });
       } else await refused();
       expect(reads).toBe(2);
+      expect(h.inspected.mock.calls).toEqual([
+        [target, page.id],
+        [target, page.id],
+      ]);
+      expect(h.change).not.toHaveBeenCalledWith(target, page.id);
       expect(h.write).not.toHaveBeenCalled();
     },
   );
