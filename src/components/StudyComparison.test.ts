@@ -111,7 +111,9 @@ const props: Props = { ...pick, projectId: "example", snapshot };
 function fresh() {
   const report: Report = {
     accounted: 7,
+    eligibleAnswers: 2,
     verifiedChanges: 2,
+    independentlyVerifiedChanges: 0,
     pairs: [
       {
         questionId: panel.questions[0].id,
@@ -440,6 +442,24 @@ const malformed: [string, (r: Response) => void][] = [
     "slot count",
     (r) => {
       r.report.accounted++;
+    },
+  ],
+  [
+    "too many reviewed answers",
+    (r) => {
+      r.report.eligibleAnswers = 3;
+    },
+  ],
+  [
+    "pair without two reviewed answers",
+    (r) => {
+      r.report.eligibleAnswers = 1;
+    },
+  ],
+  [
+    "more independently checked changes than verified changes",
+    (r) => {
+      r.report.independentlyVerifiedChanges = 3;
     },
   ],
   [

@@ -125,7 +125,9 @@ const report = {
     .slice(1)
     .map((q) => ({ questionId: q.id, reason: "baseline_not_eligible" })),
   accounted: 2,
+  eligibleAnswers: 2,
   verifiedChanges: 2,
+  independentlyVerifiedChanges: 0,
 };
 const refused = (request = input) =>
   expect(readStudyPairs(request)).rejects.toThrow(/^study_comparison_unavailable$/);
@@ -219,6 +221,39 @@ describe("private study comparison read", () => {
     h.findings.mockResolvedValueOnce({ findings }).mockResolvedValue({ findings: latest });
     await refused();
   });
+
+  it.each(["receipt", "assignment", "unchanged"])(
+    "rechecks the %s when a second positive keeps the summary stable",
+    async (change) => {
+      const independentStatus = "independently_inspected";
+      const rows = structuredClone(improvements);
+      rows[0].independentStatus = independentStatus;
+      h.changes.mockResolvedValue({ improvements: rows });
+      const detail = {
+        ...publicChange,
+        independentStatus,
+        assignments: [{ active: true }, { active: true }],
+        inspections: [
+          { isHead: true, createdAt: "2026-11-14T09:00:00Z" },
+          { isHead: true, createdAt: "2026-12-03T09:00:00Z" },
+        ],
+      };
+      let reads = 0;
+      h.change.mockImplementation(async (_scope, key) => {
+        if (key !== page.id) return key === listing.id ? listingChange : historic;
+        if (++reads === 1) return structuredClone(detail);
+        const updated = structuredClone(detail);
+        if (change === "receipt") updated.inspections[0].isHead = false;
+        if (change === "assignment") updated.assignments[0].active = false;
+        return updated;
+      });
+      if (change === "unchanged") {
+        await expect(readStudyPairs(input)).resolves.toMatchObject({ report });
+      } else await refused();
+      expect(reads).toBe(2);
+      expect(h.write).not.toHaveBeenCalled();
+    },
+  );
 
   it("rejects an improvement losing eligibility on the final read", async () => {
     const latest = structuredClone(improvements);

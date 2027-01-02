@@ -131,6 +131,18 @@ export async function readStudyPairs(raw: Request) {
     });
     if (!report) throw Error();
     checkpoint();
+    // A late withdrawal can leave the summary and owner verification unchanged
+    // if another inspector still has a positive head. Recheck full detail too.
+    const inspectedIds = improvementIds.filter(
+      (id) => improvementDetails.get(id)?.independentStatus === "independently_inspected",
+    );
+    const finalDetails = await group(checkpoint, inspectedIds, (id) =>
+      getCitationImprovement(target, id),
+    );
+    for (const id of inspectedIds) {
+      if (!unchanged(improvementDetails.get(id), finalDetails.get(id))) throw Error();
+    }
+    checkpoint();
     const [fresh, latest] = await Promise.all([readResolvedCaptures(target), load()]);
     checkpoint();
     if (!unchanged(initial, latest) || !unchanged(snapshot, fresh)) throw Error();

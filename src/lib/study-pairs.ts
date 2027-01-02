@@ -67,6 +67,64 @@ function index<T extends { id: string }>(records: ReadonlyMap<string, T>) {
   return byId;
 }
 
+// A live owner attestation can predate the independent inspection. Only credit
+// a current inspection that was already recorded when the last round began.
+function independentlyInspected(
+  d: CitationImprovementDetail,
+  owner: string,
+  delivered: readonly string[],
+  week4: string,
+): boolean | null {
+  if (
+    d.independentStatus !== "independently_inspected" ||
+    !d.inspections?.length ||
+    !d.assignments?.length ||
+    d.dissent?.length !== 0 ||
+    !delivered.length
+  )
+    return false;
+  const assignments = new Map<string, string | null>();
+  for (const a of d.assignments) {
+    if (!a.active || !a.effective || a.revokedAt !== null) continue;
+    const user = canon(a.inspectorId);
+    if (assignments.has(user)) return false;
+    const current = a.currentGrantAt;
+    assignments.set(user, current && approvalCovers(a.grantedAt, current) ? current : null);
+  }
+  const receipts = new Set<string>();
+  const reviewers = new Set<string>();
+  let confirmed = false;
+  let unknown = false;
+  for (const receipt of d.inspections) {
+    const id = canon(receipt.id);
+    if (receipts.has(id)) return false;
+    receipts.add(id);
+    if (!receipt.isHead) continue;
+    const user = canon(receipt.inspectorId);
+    if (reviewers.has(user)) return false;
+    reviewers.add(user);
+    if (!receipt.effective) continue;
+    if (receipt.checkResult === "does_not_show") return false;
+    const grantedAt = assignments.get(user);
+    const observed = receipt.observedAt;
+    if (
+      receipt.ineffectiveReason === null &&
+      receipt.checkResult === "shows_approved_content" &&
+      user !== owner &&
+      grantedAt !== undefined &&
+      observed &&
+      approvalCovers(d.record.change.approvedAt, observed) &&
+      delivered.every((at) => approvalCovers(at, observed)) &&
+      approvalCovers(observed, receipt.createdAt) &&
+      beforeChange(receipt.createdAt, week4)
+    ) {
+      if (grantedAt === null) unknown = true;
+      else if (approvalCovers(grantedAt, observed)) confirmed = true;
+    }
+  }
+  return confirmed || (unknown ? null : false);
+}
+
 /** A descriptive report, never a statement that a pilot is complete. A null
  * result means the evidence could not be reconciled. The caller must supply
  * one owner's current project reads, including every relevant finding. */
@@ -174,6 +232,9 @@ function compare(source: Source) {
   }
   const changesToCompare: CitationImprovementDetail[] = [];
   const deliveryTimes: string[] = [];
+  const deliveriesById = new Map<string, string[]>();
+  let missingWindow = false;
+  const inspected = new Set<CitationImprovementDetail["record"]>();
   const ids = new Set<string>(),
     versions = new Set<string>();
   for (const s of improvements) {
@@ -194,6 +255,7 @@ function compare(source: Source) {
       d.version !== s.version
     )
       return null;
+    const start = deliveryTimes.length;
     const pub = d.publicationBinding,
       change = d.changeBinding;
     if (pub && change) return null;
@@ -212,6 +274,7 @@ function compare(source: Source) {
       if (receipts?.length !== 1) return null;
       deliveryTimes.push(receipts[0].performedAt);
     }
+    deliveriesById.set(id, deliveryTimes.slice(start));
   }
   for (const s of currentImprovementHeads(improvements)) {
     if (
@@ -248,6 +311,9 @@ function compare(source: Source) {
     const at = liveVerifiedAt(d);
     if (!at || !beforeChange(at, day4)) continue;
     changesToCompare.push(d);
+    const proof = independentlyInspected(d, owner, deliveriesById.get(canon(d.id)) ?? [], day4);
+    if (proof === null) missingWindow = true;
+    if (proof) inspected.add(d.record);
   }
   const result = comparablePairs(
     panel,
@@ -284,10 +350,15 @@ function compare(source: Source) {
     ];
   });
   if (pairs.length + missing.length !== 10) return null;
+  const records = changesToCompare.map((d) => d.record);
   return {
     pairs,
     missing,
     accounted: rounds.reduce((sum, r) => sum + r.observed + r.erased, 0),
-    verifiedChanges: countDistinctSubstantiveChanges(changesToCompare.map((d) => d.record)),
+    eligibleAnswers: observations.filter((c) => c.citationsComplete === true).length,
+    verifiedChanges: countDistinctSubstantiveChanges(records),
+    independentlyVerifiedChanges: missingWindow
+      ? null
+      : countDistinctSubstantiveChanges(records, (r) => inspected.has(r)),
   };
 }

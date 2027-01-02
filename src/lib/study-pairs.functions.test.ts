@@ -130,7 +130,9 @@ describe("private study-pairs endpoint", () => {
       report: {
         pairs: [],
         accounted: 0,
+        eligibleAnswers: 0,
         verifiedChanges: 0,
+        independentlyVerifiedChanges: 0,
         missing: panel.questions.map((q) => ({
           questionId: q.id,
           reason: "baseline_not_eligible",

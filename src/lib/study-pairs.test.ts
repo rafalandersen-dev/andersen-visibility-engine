@@ -626,3 +626,313 @@ describe("when the follow-up round started", () => {
     expect(roundStart("not a timestamp", [late], false)).toBeNull();
   });
 });
+
+describe("study evidence counts", () => {
+  function inspected(input: ReturnType<typeof pairedStudyFixture>, index: number) {
+    const summary = input.improvements[index];
+    const detail = input.improvementDetails.get(summary.id)!;
+    summary.independentStatus = detail.independentStatus = "independently_inspected";
+    const inspectorId = id(711 + index);
+    detail.assignments = [
+      {
+        inspectorId,
+        active: true,
+        effective: true,
+        grantedAt: "2026-11-14T09:00:00Z",
+        currentGrantAt: "2026-11-14T09:00:00Z",
+        revokedAt: null,
+      },
+    ];
+    detail.inspections = [
+      {
+        id: id(721 + index),
+        inspectorId,
+        version: 1,
+        supersedesId: null,
+        checkResult: "shows_approved_content",
+        observedAt: "2026-11-15T11:00:00.000001Z",
+        createdAt: "2026-11-15T12:00:00.000002+01:00",
+        isHead: true,
+        effective: true,
+        ineffectiveReason: null,
+      },
+    ];
+    detail.dissent = [];
+    return { detail, assignment: detail.assignments[0], receipt: detail.inspections[0] };
+  }
+
+  it("retains owner checks without treating them as independent reviews", () => {
+    const report = studyPairs(pairedStudyFixture());
+    expect(report?.pairs).toHaveLength(1);
+    expect(report).toMatchObject({
+      accounted: 2,
+      eligibleAnswers: 2,
+      verifiedChanges: 2,
+      independentlyVerifiedChanges: 0,
+    });
+  });
+
+  it("keeps erased answers separate from complete reviews across four weeks", () => {
+    const input = pairedStudyFixture();
+    const rows: StoredCaptureAnswer[] = [];
+    for (const round of [1, 2, 3, 4]) {
+      for (const [i, question] of panel.questions.entries()) {
+        const answer = capture(round);
+        if (!i && (round === 1 || round === 4)) {
+          rows.push(answer);
+          continue;
+        }
+        const offset = round * 10 + i;
+        const context = captureContextSchema.parse(answer.captureContext);
+        context.slot.questionId = question.id;
+        context.instructions.questionText = question.text;
+        answer.id = id(200 + offset);
+        answer.promptId = question.promptId;
+        answer.captureContext = context;
+        rows.push(answer);
+        const { summary, detail } = finding(round, round > 1);
+        if (!detail.recordValid) throw Error("Synthetic review unavailable");
+        summary.id = detail.id = id(300 + offset);
+        summary.findingId = detail.findingId = detail.record.findingId = id(400 + offset);
+        detail.record.evidence = [{ kind: "answer", id: answer.id }];
+        input.findings.push(summary);
+        input.findingDetails.set(summary.id, detail);
+      }
+    }
+    const captures = resolveStoredCaptures(rows, [panel], []).map((row) => ({
+      ...row,
+      citationListComplete: row.outcome === "complete",
+    }));
+    const snapshot = (slots: Parameters<typeof citationReport>[2]["slots"]) => ({
+      panels: [panel],
+      captures,
+      erasedSlots: slots,
+      reports: [
+        citationReport(panel, captures, {
+          slots,
+          excludedByVersion: {},
+          coverageCompleteByVersion: {},
+          consumedByRun: {},
+          extraAttemptsByVersion: {},
+        }),
+      ],
+    });
+    const all = studyPairs({ ...input, snapshot: snapshot([]) });
+    expect(all?.pairs).toHaveLength(10);
+    const index = captures.findIndex((c) => c.slot?.round === 2 && c.slot.questionId === q.id);
+    const [removed] = captures.splice(index, 1);
+    const missing = studyPairs({ ...input, snapshot: snapshot([]) });
+    const deleted = studyPairs({
+      ...input,
+      snapshot: snapshot([
+        {
+          answerId: removed.answerId,
+          panelId: panel.panelId,
+          panelVersion: panel.version,
+          panelResolved: true,
+          brandRunId: null,
+          brandRunResolved: null,
+          round: 2,
+          questionId: q.id,
+        },
+      ]),
+    });
+    expect(missing?.pairs).toHaveLength(10);
+    expect(deleted?.pairs).toHaveLength(10);
+    expect(all).toMatchObject({ accounted: 40, eligibleAnswers: 40 });
+    expect(missing).toMatchObject({ accounted: 39, eligibleAnswers: 39 });
+    expect(deleted).toMatchObject({ accounted: 40, eligibleAnswers: 39 });
+  });
+
+  it.each(["failed", "truncated"] as const)("excludes a %s attempt", (followUpStatus) => {
+    const report = studyPairs(pairedStudyFixture({ followUpStatus }));
+    expect(report).toMatchObject({ accounted: 2, eligibleAnswers: 1, pairs: [] });
+  });
+
+  it("excludes an incomplete citation list and an unreviewed answer", () => {
+    const input = pairedStudyFixture();
+    input.snapshot.captures[1].citationListComplete = false;
+    expect(studyPairs(input)).toMatchObject({ accounted: 2, eligibleAnswers: 1, pairs: [] });
+    input.snapshot.captures[1].citationListComplete = true;
+    input.findingDetails.delete(input.findings.pop()!.id);
+    expect(studyPairs(input)).toMatchObject({ accounted: 2, eligibleAnswers: 1, pairs: [] });
+  });
+
+  it("returns only aggregate counts for inspected changes", () => {
+    const input = pairedStudyFixture();
+    const { assignment, receipt } = inspected(input, 0);
+    inspected(input, 1);
+    assignment.inspectorId = assignment.inspectorId.toUpperCase();
+    const report = studyPairs(input);
+    expect(report).toMatchObject({ verifiedChanges: 2, independentlyVerifiedChanges: 2 });
+    expect(JSON.stringify(report)).not.toContain(receipt.inspectorId);
+    expect(JSON.stringify(report)).not.toContain(receipt.id);
+    input.improvementDetails.get(input.improvements[1].id)!.record.taskId = "task-1";
+    expect(studyPairs(input)).toMatchObject({
+      verifiedChanges: 1,
+      independentlyVerifiedChanges: 1,
+    });
+  });
+
+  it("retains owner-only links in groups of inspected tasks and destinations", () => {
+    const input = pairedStudyFixture();
+    inspected(input, 0);
+    inspected(input, 1);
+    const { summary, detail } = improvement("listing", "2026-11-13T10:00:00Z");
+    summary.id = detail.id = id(880);
+    summary.improvementId = detail.improvementId = detail.record.improvementId = id(881);
+    detail.record.taskId = "task-1";
+    input.improvements.push(summary);
+    input.improvementDetails.set(summary.id, detail);
+    expect(studyPairs(input)).toMatchObject({ verifiedChanges: 1, independentlyVerifiedChanges: 1 });
+  });
+
+  it("credits multiple reviewers of the same delivery only once", () => {
+    const input = pairedStudyFixture();
+    const { detail, assignment, receipt } = inspected(input, 0);
+    detail.assignments!.push({ ...assignment, inspectorId: id(885) });
+    detail.inspections!.push({ ...receipt, id: id(886), inspectorId: id(885) });
+    expect(studyPairs(input)).toMatchObject({ independentlyVerifiedChanges: 1 });
+    detail.inspections![1].checkResult = "does_not_show";
+    expect(studyPairs(input)).toMatchObject({ independentlyVerifiedChanges: 0 });
+  });
+
+  it.each([
+    "inactive",
+    "ineffective assignment",
+    "missing",
+    "revoked",
+    "other",
+    "self",
+    "ineffective",
+    "superseded",
+    "no receipt",
+    "inconclusive",
+    "before assignment",
+    "withdrawn",
+    "invalid time",
+    "backdated",
+    "recorded late",
+    "too late",
+    "dissent",
+    "missing dissent state",
+    "duplicate receipt",
+    "duplicate assignment",
+    "duplicate head",
+  ] as const)("does not upgrade owner verification when the review is %s", (fault) => {
+    const input = pairedStudyFixture();
+    const { detail, assignment, receipt } = inspected(input, 0);
+    switch (fault) {
+      case "inactive":
+        assignment.active = false;
+        break;
+      case "ineffective assignment":
+        assignment.effective = false;
+        break;
+      case "missing":
+        detail.assignments = [];
+        break;
+      case "revoked":
+        assignment.revokedAt = at(3);
+        break;
+      case "other":
+        assignment.inspectorId = id(810);
+        break;
+      case "self":
+        receipt.inspectorId = assignment.inspectorId = owner.toUpperCase();
+        break;
+      case "ineffective":
+        receipt.effective = false;
+        break;
+      case "superseded":
+        receipt.isHead = false;
+        break;
+      case "no receipt":
+        detail.inspections = [];
+        break;
+      case "inconclusive":
+        receipt.checkResult = "inconclusive";
+        break;
+      case "before assignment":
+        receipt.observedAt = "2026-11-14T08:59:59.999999Z";
+        break;
+      case "withdrawn":
+        receipt.checkResult = "withdrawn";
+        break;
+      case "invalid time":
+        receipt.observedAt = "2026-11-31T09:00:00Z";
+        break;
+      case "backdated":
+        receipt.createdAt = "2026-11-15T11:00:00Z";
+        break;
+      case "recorded late":
+        receipt.createdAt = at(4);
+        break;
+      case "too late":
+        receipt.createdAt = receipt.observedAt = at(4);
+        break;
+      case "dissent":
+        detail.dissent = [
+          {
+            receiptId: id(913),
+            inspectorId: id(914),
+            improvementRowId: detail.id,
+            observedAt: at(3),
+          },
+        ];
+        break;
+      case "missing dissent state":
+        delete detail.dissent;
+        break;
+      case "duplicate receipt":
+        detail.inspections!.push({ ...receipt, isHead: false });
+        break;
+      case "duplicate assignment":
+        detail.assignments!.push({ ...assignment });
+        break;
+      case "duplicate head":
+        detail.inspections!.push({ ...receipt, id: id(891) });
+        break;
+    }
+    expect(studyPairs(input)).toMatchObject({
+      verifiedChanges: 2,
+      independentlyVerifiedChanges: 0,
+    });
+  });
+
+  it("requires the actual delivery before an inspection of the same listing", () => {
+    const input = pairedStudyFixture();
+    const { assignment, receipt } = inspected(input, 1);
+    assignment.grantedAt = assignment.currentGrantAt = approvedAt;
+    receipt.observedAt = before;
+    expect(studyPairs(input)).toMatchObject({
+      verifiedChanges: 2,
+      independentlyVerifiedChanges: 0,
+    });
+  });
+
+  it("does not mistake the original grant for a current authorization window", () => {
+    const input = pairedStudyFixture();
+    const { assignment, receipt } = inspected(input, 0);
+    delete assignment.currentGrantAt;
+    expect(studyPairs(input)).toMatchObject({
+      verifiedChanges: 2,
+      independentlyVerifiedChanges: null,
+    });
+    assignment.currentGrantAt = null;
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBeNull();
+    assignment.currentGrantAt = "2026-11-15T11:00:00.000002Z";
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(0);
+    receipt.observedAt = assignment.currentGrantAt;
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(1);
+  });
+
+  it("uses the actual inspection time at the week four boundary", () => {
+    const input = pairedStudyFixture();
+    const { receipt } = inspected(input, 1);
+    receipt.createdAt = receipt.observedAt = "2026-11-23T08:59:59.999999+01:00";
+    expect(studyPairs(input)).toMatchObject({ independentlyVerifiedChanges: 1 });
+    receipt.createdAt = receipt.observedAt = "2026-11-23T08:00:00.000001Z";
+    expect(studyPairs(input)).toMatchObject({ independentlyVerifiedChanges: 0 });
+  });
+});

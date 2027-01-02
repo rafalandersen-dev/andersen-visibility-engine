@@ -24,7 +24,9 @@ const reasons = [
 function example(count: number, accounted: number): Result {
   return {
     accounted,
+    eligibleAnswers: count * 2,
     verifiedChanges: 3,
+    independentlyVerifiedChanges: 1,
     pairs: questions.slice(0, count).map((questionId, i) => ({
       questionId,
       baseline: i % 2 === 1,
@@ -96,7 +98,9 @@ describe("owner discovery comparison", () => {
       const copy = comparisonText[language];
       expect(visible(html)).toContain(copy.summary);
       expect(visible(html)).toContain(copy.slots + " 23 / 40");
+      expect(visible(html)).toContain(copy.eligible + " 2 / 40");
       expect(visible(html)).toContain(copy.changes + " 3");
+      expect(visible(html)).toContain(copy.independent + " 1");
       expect(visible(rows(html, "pair")[0])).toContain(
         [copy.week1, copy.no, copy.week4, copy.yes, copy.elapsed].join(" "),
       );
@@ -114,6 +118,15 @@ describe("owner discovery comparison", () => {
       expect(html).not.toContain("data-partial-study");
     },
   );
+  it.each(locales)("distinguishes unknown assignment dates from zero in %s", (language) => {
+    const report = example(1, 23);
+    report.independentlyVerifiedChanges = null;
+    const html = visible(render(report, language));
+    const copy = comparisonText[language];
+    expect(html).toContain(copy.independent + " " + copy.unconfirmed);
+    expect(html).not.toContain(copy.independent + " 0");
+  });
+
   it("distinguishes having all ten pairs from having records for all forty slots", () => {
     const partial = render(example(10, 20));
     expect(partial).toContain("data-partial-study");
@@ -121,6 +134,7 @@ describe("owner discovery comparison", () => {
     const complete = render(example(0, 40));
     expect(complete).not.toContain("data-partial-study");
     expect(complete).toContain("data-no-pairs");
+    expect(visible(complete)).toContain(comparisonText.en.eligible + " 0 / 40");
     expect(visible(complete)).not.toContain("%");
   });
   it("localizes the missing reasons in each supported language", () => {
