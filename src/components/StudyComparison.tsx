@@ -21,7 +21,7 @@ const response = z
         accounted: z.number().int().min(0).max(40),
         eligibleAnswers: z.number().int().min(0).max(40),
         verifiedChanges: z.number().int().min(0).max(200),
-        independentlyVerifiedChanges: z.number().int().min(0).max(200),
+        independentlyVerifiedChanges: z.number().int().min(0).max(200).nullable(),
         pairs: z
           .array(
             z
@@ -221,7 +221,8 @@ function Bound({
         r.eligibleAnswers > complete ||
         r.eligibleAnswers > r.accounted ||
         r.pairs.length * 2 > r.eligibleAnswers ||
-        r.independentlyVerifiedChanges > r.verifiedChanges ||
+        (r.independentlyVerifiedChanges !== null &&
+          r.independentlyVerifiedChanges > r.verifiedChanges) ||
         (r.pairs.length > 0 && r.verifiedChanges < 2)
       )
         throw Error();

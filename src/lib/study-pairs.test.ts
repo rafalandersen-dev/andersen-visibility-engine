@@ -639,6 +639,7 @@ describe("study evidence counts", () => {
         active: true,
         effective: true,
         grantedAt: "2026-11-14T09:00:00Z",
+        currentGrantAt: "2026-11-14T09:00:00Z",
         revokedAt: null,
       },
     ];
@@ -902,12 +903,28 @@ describe("study evidence counts", () => {
   it("requires the actual delivery before an inspection of the same listing", () => {
     const input = pairedStudyFixture();
     const { assignment, receipt } = inspected(input, 1);
-    assignment.grantedAt = approvedAt;
+    assignment.grantedAt = assignment.currentGrantAt = approvedAt;
     receipt.observedAt = before;
     expect(studyPairs(input)).toMatchObject({
       verifiedChanges: 2,
       independentlyVerifiedChanges: 0,
     });
+  });
+
+  it("does not mistake the original grant for a current authorization window", () => {
+    const input = pairedStudyFixture();
+    const { assignment, receipt } = inspected(input, 0);
+    delete assignment.currentGrantAt;
+    expect(studyPairs(input)).toMatchObject({
+      verifiedChanges: 2,
+      independentlyVerifiedChanges: null,
+    });
+    assignment.currentGrantAt = null;
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBeNull();
+    assignment.currentGrantAt = "2026-11-15T11:00:00.000002Z";
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(0);
+    receipt.observedAt = assignment.currentGrantAt;
+    expect(studyPairs(input)?.independentlyVerifiedChanges).toBe(1);
   });
 
   it("uses the actual inspection time at the week four boundary", () => {

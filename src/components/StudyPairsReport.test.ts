@@ -118,6 +118,15 @@ describe("owner discovery comparison", () => {
       expect(html).not.toContain("data-partial-study");
     },
   );
+  it.each(locales)("distinguishes unknown assignment dates from zero in %s", (language) => {
+    const report = example(1, 23);
+    report.independentlyVerifiedChanges = null;
+    const html = visible(render(report, language));
+    const copy = comparisonText[language];
+    expect(html).toContain(copy.independent + " " + copy.unconfirmed);
+    expect(html).not.toContain(copy.independent + " 0");
+  });
+
   it("distinguishes having all ten pairs from having records for all forty slots", () => {
     const partial = render(example(10, 20));
     expect(partial).toContain("data-partial-study");

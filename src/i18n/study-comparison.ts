@@ -11,6 +11,7 @@ const en = {
   eligible: "Complete answers with a citation review",
   changes: "Distinct changes verified before week 4",
   independent: "Changes independently checked before week 4",
+  unconfirmed: "Unconfirmed",
   partial: "Some planned slots have no record. These results cover only the available evidence.",
   empty: "No questions can be compared yet.",
   pairs: "Comparable questions",
@@ -43,6 +44,7 @@ export const comparisonText: Record<OnboardingLanguage, typeof en> = {
     eligible: "Pełne odpowiedzi ze sprawdzonymi cytowaniami",
     changes: "Różne zmiany potwierdzone przed 4. tygodniem",
     independent: "Zmiany niezależnie sprawdzone przed 4. tygodniem",
+    unconfirmed: "Niepotwierdzone",
     partial:
       "Dla części zaplanowanych obserwacji brakuje zapisu. Wyniki obejmują tylko dostępne dane.",
     empty: "Nie można jeszcze porównać żadnego pytania.",
@@ -75,6 +77,7 @@ export const comparisonText: Record<OnboardingLanguage, typeof en> = {
     eligible: "Fullständiga svar med granskade källhänvisningar",
     changes: "Olika ändringar som verifierats före vecka 4",
     independent: "Oberoende granskade ändringar före vecka 4",
+    unconfirmed: "Ej bekräftat",
     partial:
       "Vissa planerade observationer saknas. Resultaten omfattar bara tillgängliga uppgifter.",
     empty: "Inga frågor kan jämföras ännu.",
@@ -107,6 +110,7 @@ export const comparisonText: Record<OnboardingLanguage, typeof en> = {
     eligible: "Fuldstændige svar med gennemgåede kildehenvisninger",
     changes: "Forskellige ændringer bekræftet før uge 4",
     independent: "Uafhængigt kontrollerede ændringer før uge 4",
+    unconfirmed: "Ikke bekræftet",
     partial:
       "Der mangler registreringer for nogle planlagte observationer. Resultaterne dækker kun de tilgængelige oplysninger.",
     empty: "Ingen spørgsmål kan sammenlignes endnu.",

@@ -67,7 +67,9 @@ export function StudyPairsReport({
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">{c.independent}</dt>
-          <dd className="font-medium tabular-nums">{result.independentlyVerifiedChanges}</dd>
+          <dd className="font-medium tabular-nums">
+            {result.independentlyVerifiedChanges ?? c.unconfirmed}
+          </dd>
         </div>
       </dl>
       {result.accounted < 40 && (

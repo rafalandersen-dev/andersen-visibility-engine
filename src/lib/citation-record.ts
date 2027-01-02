@@ -392,6 +392,9 @@ export const citationDissentSchema = z
 export const citationInspectionAssignmentSchema = z
   .object({
     inspectorId: uuid,
+    // The legacy grant timestamp may be the first grant, even after a
+    // revocation. Only the study reader can attest to the current window.
+    currentGrantAt: z.string().nullable().optional(),
     active: z.boolean(),
     grantedAt: z.string(),
     revokedAt: z.string().nullable(),
