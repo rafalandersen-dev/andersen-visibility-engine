@@ -33,11 +33,11 @@ const post = (
     server: { handlers: { POST: (args: { request: Request }) => Promise<Response> } };
   }
 ).server.handlers.POST;
-const call = (payload: unknown) =>
+const call = (payload: unknown, token = "synthetic-test") =>
   post({
     request: new Request("https://example.com/api/mcp", {
       method: "POST",
-      headers: { Authorization: "Bearer synthetic-test" },
+      headers: { Authorization: "Bearer " + token },
       body: JSON.stringify(payload),
     }),
   });
@@ -140,6 +140,65 @@ describe("actual MCP HTTP admission and dispatch", () => {
     expect(response.status).toBe(401);
     expect(mocks.handle).not.toHaveBeenCalled();
   });
+  it.each(["single", "batch"])(
+    "rechecks the grant on a %s request after a confirmed write and revocation",
+    async (mode) => {
+      const message = { jsonrpc: "2.0", id: 1, method: "write-fixture" };
+      const payload = mode === "batch" ? [{ id: 2, method: "ping" }, message] : message;
+      expect((await call(payload)).status).toBe(200);
+      expect(mocks.resolve).toHaveBeenCalledExactlyOnceWith("synthetic-test");
+      expect(mocks.write).toHaveBeenCalledOnce();
+      const dispatches = mode === "batch" ? 2 : 1;
+      expect(mocks.handle).toHaveBeenCalledTimes(dispatches);
+
+      // The HTTP request still uses the transport limiter after revocation.
+      // No dispatched tool means no additional write quota or write result.
+      mocks.resolve.mockResolvedValue(null);
+      const denied = await call(payload);
+      expect(denied.status).toBe(401);
+      expect(denied.headers.get("WWW-Authenticate")).toMatch(/^Bearer/);
+      expect(await denied.json()).toMatchObject({ id: null, error: { code: -32001 } });
+      expect(mocks.resolve.mock.calls).toEqual([["synthetic-test"], ["synthetic-test"]]);
+      expect(mocks.handle).toHaveBeenCalledTimes(dispatches);
+      expect(mocks.write).toHaveBeenCalledOnce();
+      expect(mocks.bump.mock.calls.map(([bucket]) => bucket)).toEqual([
+        RATE_BUCKETS.mcpToken.bucket,
+        RATE_BUCKETS.write.bucket,
+        RATE_BUCKETS.mcpToken.bucket,
+      ]);
+      expect(mocks.audit).not.toHaveBeenCalled();
+    },
+  );
+
+  it("attributes each confirmed write to the current grant across a reconnect", async () => {
+    mocks.handle.mockImplementation(async (_grant, message, hooks) => {
+      const rate = await hooks.checkWriteLimit();
+      if (rate.allowed) {
+        mocks.write();
+        await hooks.audit("mcp_write", { result: "confirmed" });
+      }
+      return { jsonrpc: "2.0", id: message.id, result: {} };
+    });
+    const message = { id: 1, method: "write-fixture" };
+    expect((await call(message)).status).toBe(200);
+    mocks.resolve.mockImplementation(async (token) =>
+      token === "synthetic-reconnected"
+        ? { userId: "second-owner", scope: "milo.content.write", clientId: "second-client" }
+        : null,
+    );
+    expect((await call(message)).status).toBe(401);
+    expect((await call({ ...message, id: 2 }, "synthetic-reconnected")).status).toBe(200);
+    expect((await call(message)).status).toBe(401);
+    expect(mocks.resolve).toHaveBeenCalledTimes(4);
+    expect(mocks.handle).toHaveBeenCalledTimes(2);
+    expect(mocks.write).toHaveBeenCalledTimes(2);
+    const detail = { result: "confirmed" };
+    expect(mocks.audit.mock.calls).toEqual([
+      ["mcp_write", { userId: "owner", clientId: "client", detail }],
+      ["mcp_write", { userId: "second-owner", clientId: "second-client", detail }],
+    ]);
+  });
+
   it("rejects an entire oversized batch before any tool starts", async () => {
     const response = await call(
       Array.from({ length: 21 }, (_, id) => ({ id, method: "write-fixture" })),
