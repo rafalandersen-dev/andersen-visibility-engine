@@ -23,7 +23,11 @@ it.runIf(hosted)(
     console.info(results.trim());
     expect(results).toContain("Verified legacy claim and cleanup refused after cutover.");
     expect(results.match(/lock verified/g)).toHaveLength(22);
-    expect(results.match(/Verified immediate result/g)).toHaveLength(6);
+    expect(results.match(/Verified immediate result/g)).toHaveLength(7);
+    expect(results).toContain("Verified first install refused a concurrent and a committed legacy claim.");
+    expect(results).toContain(
+      "Verified first install restored legacy routines, grants, triggers and data on failure.",
+    );
     expect(results).toContain("PASS both mirrors reconciled, revision +2, late writer lost, replay inert");
     expect(results).toContain(
       "Verified owned disposable data directory, private Unix socket, no TCP listener.",

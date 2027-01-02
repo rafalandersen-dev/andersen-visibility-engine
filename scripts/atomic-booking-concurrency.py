@@ -236,15 +236,75 @@ BLIND = """SET ROLE authenticated; SELECT apply_workspace_entity_batch(auth.uid(
   '[]','{}',NULL);"""
 
 
+def catalog(db):
+    # Compare the identities, definitions and grants of the actual legacy
+    # functions, as well as any new schema or trigger left by a failed switch.
+    return json.loads(db.sql("""SELECT jsonb_build_object(
+      'lab',to_regnamespace('atomic_booking_lab')::text,
+      'routines',(SELECT jsonb_agg(jsonb_build_array(p.oid,p.proacl,pg_get_functiondef(p.oid))
+          ORDER BY p.oid) FROM pg_proc p WHERE p.pronamespace='public'::regnamespace
+          AND p.prokind='f'),
+      'triggers',(SELECT jsonb_agg(jsonb_build_array(t.oid,t.tgenabled,pg_get_triggerdef(t.oid))
+          ORDER BY t.oid) FROM pg_trigger t JOIN pg_class c ON t.tgrelid=c.oid
+          WHERE c.relnamespace='public'::regnamespace AND NOT t.tgisinternal)
+    )::text;"""))
+
+
 def install(db, root):
     db.sql(migration_ddl(root))
     marker = "CREATE TEMP TABLE milo_atomic_fixture(marker boolean);\n"
     disposable = "SET milo.fixture = 'disposable';\n"
+    bodies = []
     for name in ("atomic-booking-lab.sql", "atomic-booking-compatibility.sql", "booking-transaction-api.sql"):
         ddl = (root / "scripts" / name).read_text(encoding="utf-8")
         db.sql(marker + ddl, "fixture_only")
         db.sql(disposable + ddl, "fixture_only")
-        db.sql(disposable + marker + ddl)
+        # Preserve all three fixture checks. Only remove their outer
+        # transaction boundaries, never a PL/pgSQL block or a nested check.
+        boundaries = re.findall(r"(?im)^[ \t]*(BEGIN|COMMIT|ROLLBACK);[ \t]*$", ddl)
+        check(boundaries == ["BEGIN", "COMMIT"] and ddl.rstrip().endswith("\nCOMMIT;"),
+              "unexpected fixture transaction boundaries")
+        bodies.append(ddl.split("\nBEGIN;\n", 1)[1].rsplit("\nCOMMIT;", 1)[0])
+    switch = (disposable + marker + "BEGIN;\n"
+              "LOCK TABLE public.scheduled_publishes IN SHARE ROW EXCLUSIVE MODE NOWAIT;\n"
+              + "\n".join(bodies) + "\n")
+    full = switch + "COMMIT;"
+    db.sql(full.replace(marker, "", 1), "fixture_only")
+    db.sql(full.replace(disposable, "", 1), "fixture_only")
+
+    # A real old worker owns a claim before the first install, not a
+    # simulated status update on an already upgraded schema.
+    fresh(db)
+    ticket = str(uuid.UUID(db.sql(f"""BEGIN;
+      SET LOCAL ROLE service_role;
+      SELECT public.schedule_approved_publication('{OWNER}','p','a',7,repeat('a',64),'{SLOT}')->>'id';
+      RESET ROLE;
+      UPDATE scheduled_publishes SET publish_at='{DUE}' WHERE asset_id='a';
+      COMMIT;""")))
+    check(db.sql(STATE) == "7|t|f|pending", "legacy booking not pending")
+    initial = catalog(db)
+    check(initial["lab"] is None, "unexpected preinstalled schema")
+    old = "SET ROLE service_role; SELECT id FROM public.claim_scheduled_publishes(1,3);"
+    result = db.pair(old, full, "55P03", immediate=True)
+    check(result == (ticket, "55P03"), "switch did not refuse a concurrent claim")
+    check(db.sql(STATE) == "7|t|f|publishing", "claim did not commit")
+    check(catalog(db) == initial, "concurrent claim left a partial install")
+    claimed = snapshot(db)
+    db.sql(full, "worker_drain_required")
+    check(catalog(db) == initial and snapshot(db) == claimed, "refused install left changes")
+    print("Verified first install refused a concurrent and a committed legacy claim.")
+
+    # Reset only this disposable seed. Fail as late as possible, after
+    # revoking both legacy grants and installing the replacement procedures.
+    fresh(db)
+    empty = snapshot(db)
+    db.sql(switch + "DO $$ BEGIN RAISE EXCEPTION 'rollback_probe'; END; $$;\nCOMMIT;", "rollback_probe")
+    check(catalog(db) == initial and snapshot(db) == empty, "failed switch changed legacy state")
+    check(db.sql(old) == "", "old claim did not survive rollback")
+    db.sql("SET ROLE service_role; SELECT * FROM public.reap_stale_scheduled_publishes();")
+    check(snapshot(db) == empty, "empty legacy calls changed state")
+    print("Verified first install restored legacy routines, grants, triggers and data on failure.")
+    db.sql(full)
     print("All experiments refused incomplete setup and installed in the disposable database.")
 
 
