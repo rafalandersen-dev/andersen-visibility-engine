@@ -32,6 +32,15 @@ BEGIN
     THEN RAISE EXCEPTION 'fixture_incomplete'; END IF;
 END; $$;
 
+-- Fixture only. Refuse an in-flight switch and exclude competing writers
+-- until the transaction has installed both worker entry points.
+LOCK TABLE public.scheduled_publishes IN SHARE ROW EXCLUSIVE MODE NOWAIT;
+DO $$
+BEGIN
+  IF EXISTS (SELECT FROM public.scheduled_publishes WHERE status='publishing')
+    THEN RAISE EXCEPTION 'worker_drain_required'; END IF;
+END; $$;
+
 CREATE FUNCTION public.commit_publication_booking_v1(
   action text, owner_id uuid, project text, article text, expected bigint,
   saved jsonb, prior_id uuid, prior_at timestamptz, prior_state text,
@@ -260,18 +269,48 @@ REVOKE ALL ON FUNCTION atomic_booking_lab.reconcile_interruption() FROM PUBLIC,a
 CREATE TRIGGER lab_reconcile_interruption AFTER UPDATE OF status ON public.scheduled_publishes
   FOR EACH ROW WHEN (OLD.status='publishing' AND NEW.status='failed')
   EXECUTE FUNCTION atomic_booking_lab.reconcile_interruption();
--- Refuse incompatible deployments before any cleanup or delivery. Run as
--- the caller so this checks the worker's own permission to finish a claim.
-CREATE FUNCTION public.prepare_scheduled_publishes_v1()
-RETURNS TABLE(user_id uuid,asset_id text,last_error text)
-LANGUAGE plpgsql SECURITY INVOKER SET search_path='' AS $$
+-- Prevent legacy cleanup from bypassing mirror recovery and older workers
+-- from consuming jobs that now need a bound admission proof.
+REVOKE EXECUTE ON FUNCTION public.claim_scheduled_publishes(integer,integer)
+  FROM PUBLIC,anon,authenticated,service_role;
+REVOKE EXECUTE ON FUNCTION public.reap_stale_scheduled_publishes(interval)
+  FROM PUBLIC,anon,authenticated,service_role;
+
+-- Check the service role explicitly, never the definer.
+CREATE FUNCTION atomic_booking_lab.assert_worker_protocol() RETURNS void
+LANGUAGE plpgsql SET search_path='' AS $$
 BEGIN
-  IF NOT has_function_privilege(current_user,
+  IF has_function_privilege('service_role','public.claim_scheduled_publishes(integer,integer)','EXECUTE')
+    OR has_function_privilege('service_role','public.reap_stale_scheduled_publishes(interval)','EXECUTE')
+    THEN RAISE EXCEPTION 'legacy_worker_active'; END IF;
+  IF NOT has_function_privilege('service_role',
     'public.finish_claimed_publication_v1(uuid,uuid,text,text,timestamptz,timestamptz,integer,text,timestamptz,timestamptz,text,boolean,timestamptz)',
     'EXECUTE') THEN RAISE EXCEPTION 'outcome_writer_unavailable'; END IF;
-  IF NOT has_function_privilege(current_user,
+  IF NOT has_function_privilege('service_role',
     'public.begin_claimed_publication_v1(uuid,text,text,uuid,text,jsonb,uuid,timestamptz,timestamptz)',
     'EXECUTE') THEN RAISE EXCEPTION 'admission_unavailable'; END IF;
+END; $$;
+REVOKE ALL ON FUNCTION atomic_booking_lab.assert_worker_protocol() FROM PUBLIC,anon,authenticated,service_role;
+
+CREATE FUNCTION public.claim_scheduled_publishes_v1(batch_size integer,max_attempts integer)
+RETURNS SETOF public.scheduled_publishes
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+  PERFORM atomic_booking_lab.assert_worker_protocol();
+  IF batch_size IS NULL OR batch_size NOT BETWEEN 1 AND 20 OR max_attempts IS NULL OR max_attempts NOT BETWEEN 1 AND 3
+    THEN RAISE EXCEPTION 'invalid_worker_bounds'; END IF;
+  RETURN QUERY SELECT r.* FROM public.claim_scheduled_publishes(batch_size,max_attempts) AS r;
+END; $$;
+REVOKE ALL ON FUNCTION public.claim_scheduled_publishes_v1(integer,integer) FROM PUBLIC,anon,authenticated,service_role;
+GRANT EXECUTE ON FUNCTION public.claim_scheduled_publishes_v1(integer,integer) TO service_role;
+
+CREATE FUNCTION public.prepare_scheduled_publishes_v1()
+RETURNS TABLE(user_id uuid,asset_id text,last_error text)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path='' AS $$
+BEGIN
+  PERFORM atomic_booking_lab.assert_worker_protocol();
+  IF NOT has_function_privilege('service_role','public.claim_scheduled_publishes_v1(integer,integer)','EXECUTE')
+    THEN RAISE EXCEPTION 'claim_unavailable'; END IF;
   PERFORM set_config('milo.fixture_sweep','prepare-v1',true);
   RETURN QUERY SELECT r.user_id,r.asset_id,r.last_error
     FROM public.reap_stale_scheduled_publishes() AS r;

@@ -21,6 +21,7 @@ it.runIf(hosted)(
       },
     );
     console.info(results.trim());
+    expect(results).toContain("Verified legacy claim and cleanup refused after cutover.");
     expect(results.match(/lock verified/g)).toHaveLength(22);
     expect(results.match(/Verified immediate result/g)).toHaveLength(6);
     expect(results).toContain("PASS both mirrors reconciled, revision +2, late writer lost, replay inert");

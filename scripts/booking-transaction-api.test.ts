@@ -263,7 +263,7 @@ it("returns the real automatic row, then requires the exact worker claim for evi
     [due],
   );
   await db.exec(
-    "UPDATE workspace_meta SET rev=rev+1; SELECT id FROM claim_scheduled_publishes(1,3)",
+    "UPDATE workspace_meta SET rev=rev+1; SELECT id FROM claim_scheduled_publishes_v1(1,3)",
   );
   const claimed = await active(true);
   expect(claimed.data).toMatchObject([
@@ -316,4 +316,55 @@ it("the ordinary evidence RPCs block a separate booking until a proven rejection
   });
   expect(done.data).toBe(true);
   expect((await submit(args)).data).toMatchObject({ status: "pending", rev: 8 });
+});
+
+it("cannot switch protocols with an outstanding claim or consume a booking via a stale worker", async () => {
+  const { db } = lab;
+  const booking = await submit(await request());
+  expect(booking.error).toBeNull();
+  await db.query("UPDATE scheduled_publishes SET publish_at=now()-interval '1 minute'");
+  const before = await saved();
+  const state = async () =>
+    (await db.query("SELECT id,status,attempts,claimed_at FROM scheduled_publishes")).rows;
+  const untouched = await state();
+  const service = (sql: string) => db.transaction(async tx => {
+    await tx.exec("SET LOCAL ROLE service_role");
+    return tx.query(sql);
+  });
+  for (const sql of [
+    "SELECT * FROM claim_scheduled_publishes(1,3)",
+    "SELECT * FROM reap_stale_scheduled_publishes()",
+  ]) {
+    await expect(service(sql)).rejects.toMatchObject({ code: "42501" });
+    expect(await state()).toEqual(untouched);
+    expect(await saved()).toEqual(before);
+  }
+  await expect(service("SELECT * FROM claim_scheduled_publishes_v1(21,3)"))
+    .rejects.toThrow("invalid_worker_bounds");
+  expect(await state()).toEqual(untouched);
+  const claimed = await service("SELECT id,status,attempts FROM claim_scheduled_publishes_v1(1,3)");
+  expect(claimed.rows).toEqual([{id: booking.data.id, status:"publishing", attempts:1}]);
+  const activeClaim = await state();
+  const api = readFileSync("scripts/booking-transaction-api.sql","utf8");
+  try {
+    await expect(db.exec(api)).rejects.toThrow("worker_drain_required");
+  } finally {
+    await db.exec("ROLLBACK");
+  }
+  expect(await state()).toEqual(activeClaim);
+  expect(await saved()).toEqual(before);
+  expect((await service("SELECT * FROM claim_scheduled_publishes_v1(1,3)")).rows).toEqual([]);
+});
+
+it("refuses versioned work if either legacy procedure regains service access", async () => {
+  const { db } = lab;
+  for (const target of ["claim_scheduled_publishes(integer,integer)", "reap_stale_scheduled_publishes(interval)"]) {
+    for (const sql of ["SELECT * FROM prepare_scheduled_publishes_v1()", "SELECT * FROM claim_scheduled_publishes_v1(1,3)"]) {
+      await expect(db.transaction(async tx => {
+        await tx.exec("GRANT EXECUTE ON FUNCTION public." + target + " TO service_role; SET LOCAL ROLE service_role");
+        await tx.query(sql);
+        throw Error("unexpected permission");
+      })).rejects.toThrow("legacy_worker_active");
+    }
+  }
 });

@@ -230,7 +230,7 @@ class Lab:
 SLOT = "2099-12-01T10:00:00.123456Z"
 DUE = "2000-12-01T10:00:00.123456Z"
 PENDING = "8|t|t|pending"
-CLAIM = "SET ROLE service_role; SELECT count(*) FROM public.claim_scheduled_publishes(1,3);"
+CLAIM = "SET ROLE service_role; SELECT count(*) FROM public.claim_scheduled_publishes_v1(1,3);"
 BLIND = """SET ROLE authenticated; SELECT apply_workspace_entity_batch(auth.uid(),
   '[{"collection":"content","entity_id":"a","ord":0,"data":{"id":"a","projectId":"p","status":"Approved"}}]',
   '[]','{}',NULL);"""
@@ -449,7 +449,7 @@ def sweep_seed(db):
       UPDATE workspace_entities SET data=data||jsonb_build_object('scheduledPublishAt','{DUE}'::text)
         WHERE collection='content';
       COMMIT;""")
-    check(db.sql("SET ROLE service_role; SELECT count(*) FROM claim_scheduled_publishes(2,3);") == "2",
+    check(db.sql("SET ROLE service_role; SELECT count(*) FROM claim_scheduled_publishes_v1(2,3);") == "2",
           "two actual claims required")
     # Simulate the passage of time without changing any clock or server setting.
     db.sql("UPDATE scheduled_publishes SET claimed_at=now()-interval '16 minutes';")
@@ -500,6 +500,11 @@ def confirmed(db, before, late):
 def interrupted_sweep_races(db):
     late = sweep_seed(db)
     before = snapshot(db)
+    for sql in ("SELECT * FROM public.claim_scheduled_publishes(1,3);",
+                "SELECT * FROM public.reap_stale_scheduled_publishes();"):
+        db.sql("SET ROLE service_role; " + sql, "42501")
+        check(snapshot(db) == before, "legacy protocol touched work")
+    print("Verified legacy claim and cleanup refused after cutover.")
     for label, relation in [
         ("revision", "workspace_meta"),
         ("project", "workspace_entities WHERE collection='projects' AND entity_id='p'"),
