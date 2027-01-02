@@ -58,8 +58,16 @@ export function StudyPairsReport({
           <dd className="font-medium tabular-nums">{result.accounted} / 40</dd>
         </div>
         <div>
+          <dt className="text-xs text-muted-foreground">{c.eligible}</dt>
+          <dd className="font-medium tabular-nums">{result.eligibleAnswers} / 40</dd>
+        </div>
+        <div>
           <dt className="text-xs text-muted-foreground">{c.changes}</dt>
           <dd className="font-medium tabular-nums">{result.verifiedChanges}</dd>
+        </div>
+        <div>
+          <dt className="text-xs text-muted-foreground">{c.independent}</dt>
+          <dd className="font-medium tabular-nums">{result.independentlyVerifiedChanges}</dd>
         </div>
       </dl>
       {result.accounted < 40 && (

@@ -502,7 +502,10 @@ export function substantiveChangeKeys(i: Improvement): { taskKey: string; destin
 }
 /** Count distinct substantive changes: union the task and destination/version keys so any shared
  * key merges records into one change, then count the connected components. */
-export function countDistinctSubstantiveChanges(improvements: Improvement[]): number {
+export function countDistinctSubstantiveChanges(
+  improvements: Improvement[],
+  include: (improvement: Improvement) => boolean = () => true,
+): number {
   const parent = new Map<string, string>();
   const find = (key: string): string => {
     let node = key;
@@ -524,7 +527,11 @@ export function countDistinctSubstantiveChanges(improvements: Improvement[]): nu
     union(taskKey, destinationKey);
   }
   const components = new Set<string>();
-  for (const i of improvements) components.add(find(substantiveChangeKeys(i).taskKey));
+  // Select groups after joining every task and destination. An unselected
+  // row may be the only link between two records of the same change.
+  for (const i of improvements) {
+    if (include(i)) components.add(find(substantiveChangeKeys(i).taskKey));
+  }
   return components.size;
 }
 /** CI-3 numeric threshold: distinct substantive, verified changes; drafts, acknowledgements and

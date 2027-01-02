@@ -8,7 +8,9 @@ const en = {
   summary:
     "Only human-reviewed answers to the same question can be compared. A change in citations cannot establish what caused it. Reopen to check for updated records.",
   slots: "Recorded or deleted slots",
+  eligible: "Complete answers with a citation review",
   changes: "Distinct changes verified before week 4",
+  independent: "Changes independently checked before week 4",
   partial: "Some planned slots have no record. These results cover only the available evidence.",
   empty: "No questions can be compared yet.",
   pairs: "Comparable questions",
@@ -38,7 +40,9 @@ export const comparisonText: Record<OnboardingLanguage, typeof en> = {
     summary:
       "Porównujemy tylko odpowiedzi na to samo pytanie sprawdzone przez człowieka. Zmiana liczby cytowań nie wyjaśnia jej przyczyny. Otwórz ponownie, aby sprawdzić aktualne dane.",
     slots: "Zapisane lub usunięte obserwacje",
+    eligible: "Pełne odpowiedzi ze sprawdzonymi cytowaniami",
     changes: "Różne zmiany potwierdzone przed 4. tygodniem",
+    independent: "Zmiany niezależnie sprawdzone przed 4. tygodniem",
     partial:
       "Dla części zaplanowanych obserwacji brakuje zapisu. Wyniki obejmują tylko dostępne dane.",
     empty: "Nie można jeszcze porównać żadnego pytania.",
@@ -68,7 +72,9 @@ export const comparisonText: Record<OnboardingLanguage, typeof en> = {
     summary:
       "Bara manuellt granskade svar på samma fråga kan jämföras. En förändring i antalet hänvisningar visar inte vad som orsakade den. Öppna jämförelsen igen för att se aktuella uppgifter.",
     slots: "Sparade eller raderade observationer",
+    eligible: "Fullständiga svar med granskade källhänvisningar",
     changes: "Olika ändringar som verifierats före vecka 4",
+    independent: "Oberoende granskade ändringar före vecka 4",
     partial:
       "Vissa planerade observationer saknas. Resultaten omfattar bara tillgängliga uppgifter.",
     empty: "Inga frågor kan jämföras ännu.",
@@ -98,7 +104,9 @@ export const comparisonText: Record<OnboardingLanguage, typeof en> = {
     summary:
       "Kun manuelt gennemgåede svar på det samme spørgsmål kan sammenlignes. En ændring i antallet af henvisninger viser ikke, hvad der forårsagede den. Åbn sammenligningen igen for at se de seneste oplysninger.",
     slots: "Gemte eller slettede observationer",
+    eligible: "Fuldstændige svar med gennemgåede kildehenvisninger",
     changes: "Forskellige ændringer bekræftet før uge 4",
+    independent: "Uafhængigt kontrollerede ændringer før uge 4",
     partial:
       "Der mangler registreringer for nogle planlagte observationer. Resultaterne dækker kun de tilgængelige oplysninger.",
     empty: "Ingen spørgsmål kan sammenlignes endnu.",

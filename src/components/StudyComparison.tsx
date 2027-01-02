@@ -19,7 +19,9 @@ const response = z
     report: z
       .object({
         accounted: z.number().int().min(0).max(40),
+        eligibleAnswers: z.number().int().min(0).max(40),
         verifiedChanges: z.number().int().min(0).max(200),
+        independentlyVerifiedChanges: z.number().int().min(0).max(200),
         pairs: z
           .array(
             z
@@ -216,7 +218,10 @@ function Bound({
         new Set(ids).size !== 10 ||
         !questions.every((q) => ids.includes(q)) ||
         r.accounted !== accounted ||
-        r.pairs.length * 2 > complete ||
+        r.eligibleAnswers > complete ||
+        r.eligibleAnswers > r.accounted ||
+        r.pairs.length * 2 > r.eligibleAnswers ||
+        r.independentlyVerifiedChanges > r.verifiedChanges ||
         (r.pairs.length > 0 && r.verifiedChanges < 2)
       )
         throw Error();

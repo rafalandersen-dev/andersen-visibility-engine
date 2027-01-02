@@ -125,7 +125,9 @@ const report = {
     .slice(1)
     .map((q) => ({ questionId: q.id, reason: "baseline_not_eligible" })),
   accounted: 2,
+  eligibleAnswers: 2,
   verifiedChanges: 2,
+  independentlyVerifiedChanges: 0,
 };
 const refused = (request = input) =>
   expect(readStudyPairs(request)).rejects.toThrow(/^study_comparison_unavailable$/);
