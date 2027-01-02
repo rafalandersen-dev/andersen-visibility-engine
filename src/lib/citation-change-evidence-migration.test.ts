@@ -1509,6 +1509,151 @@ describe("R1 regressions (Codex SQL-stage review 2026-09-28): the required behav
     });
     expect((await readRow(String(v.id))).independentStatus).toBe("independently_inspected");
   });
+  it("ties positive study inspections to an evidenced assignment window", async () => {
+    // This is a rolled-back experiment in the suite's own in-memory database.
+    // No live schema or existing inspection projection is changed.
+    const { v, sha } = await readyChange();
+    const key = String(v.id);
+    const revoke = () =>
+      call("revoke_ai_citation_inspection_assignment", {
+        p_owner: user,
+        p_project: "p",
+        p_row: key,
+        p_inspector: delegate,
+      });
+    const study = async () =>
+      citationImprovementDetailSchema.parse(
+        await call("read_study_citation_improvement_v1", {
+          p_user: user,
+          p_project: "p",
+          p_id: key,
+        }),
+      );
+    const original = citationImprovementDetailSchema.parse(await readRow(key)).assignments![0];
+    const nowAt = async () =>
+      (await db.query<{ at: string }>("SELECT to_jsonb(clock_timestamp())::text AS at")).rows[0].at;
+    const instant = async (): Promise<string> => JSON.parse(await nowAt());
+    // readyChange uses a synthetic delivery up to one second in the future.
+    // Ensure the legacy observation would pass the delivery and approval gates.
+    await new Promise((resolve) => setTimeout(resolve, 1050));
+    await revoke();
+    const gap = await instant();
+    await grant(key, delegate);
+    const legacy = citationImprovementDetailSchema.parse(await readRow(key)).assignments![0];
+    expect(legacy.grantedAt).toBe(original.grantedAt);
+    await db.exec("BEGIN");
+    try {
+      await db.exec(`
+        DO $$ BEGIN
+          IF (pg_catalog.version() LIKE '%(PGlite %wasm32-%') IS NOT TRUE THEN
+            RAISE EXCEPTION 'fixture_only';
+          END IF;
+        END; $$;
+        -- Preserve the first recorded grant. Historical reactivations have
+        -- no known start and must never inherit the original timestamp.
+        ALTER TABLE public.ai_citation_inspection_assignments ADD COLUMN regranted_at timestamptz;
+        CREATE FUNCTION public.study_stamp_regrant() RETURNS trigger LANGUAGE plpgsql
+          SET search_path='' AS $$
+        BEGIN
+          NEW.regranted_at := OLD.regranted_at;
+          IF NEW.active AND NOT OLD.active THEN
+            IF NEW.revision <> OLD.revision + 1 OR NEW.revoked_at IS NOT NULL THEN
+              RAISE EXCEPTION 'citation_inspection_invalid';
+            END IF;
+            NEW.regranted_at := clock_timestamp();
+          END IF;
+          RETURN NEW;
+        END; $$;
+        REVOKE ALL ON FUNCTION public.study_stamp_regrant() FROM PUBLIC,anon,authenticated,service_role;
+        CREATE TRIGGER study_stamp_regrant BEFORE UPDATE ON public.ai_citation_inspection_assignments
+          FOR EACH ROW EXECUTE FUNCTION public.study_stamp_regrant();
+
+        CREATE FUNCTION public.study_guard_positive() RETURNS trigger LANGUAGE plpgsql
+          SET search_path='' AS $$
+        BEGIN
+          IF NEW.check_result='shows_approved_content' AND NOT EXISTS (
+            SELECT FROM public.ai_citation_inspection_assignments a
+            WHERE a.user_id=NEW.user_id AND a.project_id=NEW.project_id
+              AND a.improvement_row_id=NEW.improvement_row_id AND a.inspector_id=NEW.inspector_id
+              AND a.active AND a.revoked_at IS NULL AND a.revision=NEW.assignment_revision
+              AND NEW.observed_at >= CASE WHEN a.revision=1 THEN a.granted_at ELSE a.regranted_at END
+              AND NEW.observed_at <= NEW.created_at
+          ) THEN RAISE EXCEPTION 'citation_inspection_invalid' USING ERRCODE='22023'; END IF;
+          RETURN NEW;
+        END; $$;
+        REVOKE ALL ON FUNCTION public.study_guard_positive() FROM PUBLIC,anon,authenticated,service_role;
+        CREATE TRIGGER study_guard_positive BEFORE INSERT ON public.ai_citation_improvement_inspections
+          FOR EACH ROW EXECUTE FUNCTION public.study_guard_positive();
+
+        CREATE FUNCTION public.read_study_citation_improvement_v1(p_user uuid,p_project text,p_id uuid)
+        RETURNS jsonb LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path='' AS $$
+        DECLARE detail jsonb; assignments jsonb;
+        BEGIN
+          detail := public.read_ai_citation_improvement_v4(p_user,p_project,p_id);
+          SELECT coalesce(jsonb_agg(x.value || jsonb_build_object('currentGrantAt',
+                     CASE WHEN a.active AND a.revoked_at IS NULL THEN
+                       CASE WHEN a.revision=1 THEN a.granted_at ELSE a.regranted_at END
+                     END) ORDER BY x.ordinality),'[]'::jsonb)
+          INTO assignments FROM jsonb_array_elements(detail->'assignments') WITH ORDINALITY AS x
+          LEFT JOIN public.ai_citation_inspection_assignments a
+            ON a.user_id=p_user AND a.project_id=p_project AND a.improvement_row_id=p_id
+            AND a.inspector_id=(x.value->>'inspectorId')::uuid;
+          RETURN jsonb_set(detail,'{assignments}',assignments);
+        END; $$;
+        REVOKE ALL ON FUNCTION public.read_study_citation_improvement_v1(uuid,text,uuid)
+          FROM PUBLIC,anon,authenticated,service_role;
+        GRANT EXECUTE ON FUNCTION public.read_study_citation_improvement_v1(uuid,text,uuid) TO service_role;
+      `);
+      const rejectPositive = async (at: string) => {
+        await db.exec("SAVEPOINT reject_check");
+        try {
+          await expect(inspect(delegate, key, sha, "shows_approved_content", at)).rejects.toThrow(
+            "citation_inspection_invalid",
+          );
+        } finally {
+          await db.exec("ROLLBACK TO reject_check; RELEASE SAVEPOINT reject_check;");
+        }
+        expect((await study()).inspections).toEqual([]);
+      };
+      const privileges = await db.query<{ allowed: boolean }>(
+        "SELECT has_function_privilege(role_name::name, 'public.read_study_citation_improvement_v1(uuid,text,uuid)', 'EXECUTE') AS allowed FROM unnest(ARRAY['anon','authenticated','service_role']) AS roles(role_name)",
+      );
+      expect(privileges.rows.map((p) => p.allowed)).toEqual([false, false, true]);
+      expect((await study()).assignments![0].currentGrantAt).toBeNull();
+      await rejectPositive(gap);
+      await grant(key, delegate);
+      expect((await study()).assignments![0].currentGrantAt).toBeNull();
+      await revoke();
+      const secondGap = await instant();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(await grant(key, delegate)).toMatchObject({ revision: 3 });
+      const active = (await study()).assignments![0];
+      expect(active.grantedAt).toBe(original.grantedAt);
+      expect(Date.parse(active.currentGrantAt!)).toBeGreaterThan(Date.parse(secondGap));
+      expect(await grant(key, delegate)).toMatchObject({ revision: 3 });
+      expect((await study()).assignments![0]).toEqual(active);
+      await rejectPositive(secondGap);
+      await rejectPositive(await isoAt("+ interval '30 seconds'"));
+      await inspect(delegate, key, sha, "shows_approved_content", active.currentGrantAt!);
+      const proof = await study();
+      expect(proof.independentStatus).toBe("independently_inspected");
+      expect(proof.inspections).toMatchObject([{ effective: true, isHead: true }]);
+      expect(citationImprovementDetailSchema.parse(await readRow(key)).assignments![0]).toEqual(
+        original,
+      );
+      await revoke();
+      expect((await study()).assignments![0].currentGrantAt).toBeNull();
+      expect((await study()).inspections![0].effective).toBe(false);
+    } finally {
+      await db.exec("ROLLBACK");
+    }
+    expect((await readRow(key)).inspections).toEqual([]);
+    const removed = await db.query<{ absent: boolean }>(
+      "SELECT to_regprocedure('public.read_study_citation_improvement_v1(uuid,text,uuid)') IS NULL AS absent",
+    );
+    expect(removed.rows[0].absent).toBe(true);
+  }, 30000);
+
   it("R1/4 renewed authority: membership re-grant or assignment re-grant never revives an older positive; the inspector records a fresh receipt against their current head", async () => {
     const { v, sha } = await readyChange();
     const t = await isoAt("+ interval '2 seconds'");
