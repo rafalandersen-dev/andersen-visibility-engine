@@ -9,6 +9,7 @@ import {
   readCitationImprovements,
   getCitationFinding,
   getCitationImprovement,
+  getStudyInspectionDetail,
 } from "./citation-record.server";
 import { readPublicationEvidence } from "./publication-evidence.server";
 import { readChangeArtifacts } from "./citation-change.server";
@@ -99,9 +100,18 @@ export async function readStudyPairs(raw: Request) {
     const findingDetails = await group(checkpoint, findingIds, (id) =>
       getCitationFinding(target, id),
     );
-    const improvementDetails = await group(checkpoint, improvementIds, (id) =>
-      getCitationImprovement(target, id),
+    const inspectionRows = new Set(
+      improvements
+        .filter(
+          (r) => inStudy(r) && r.scopeEnforcedAt && r.independentStatus === "independently_inspected",
+        )
+        .map((r) => r.id),
     );
+    const readDetail = (id: string) =>
+      inspectionRows.has(id)
+        ? getStudyInspectionDetail(target, id)
+        : getCitationImprovement(target, id);
+    const improvementDetails = await group(checkpoint, improvementIds, readDetail);
     const changes = [...improvementDetails.values()];
     const pubIds = [
       ...new Set(
@@ -133,12 +143,8 @@ export async function readStudyPairs(raw: Request) {
     checkpoint();
     // A late withdrawal can leave the summary and owner verification unchanged
     // if another inspector still has a positive head. Recheck full detail too.
-    const inspectedIds = improvementIds.filter(
-      (id) => improvementDetails.get(id)?.independentStatus === "independently_inspected",
-    );
-    const finalDetails = await group(checkpoint, inspectedIds, (id) =>
-      getCitationImprovement(target, id),
-    );
+    const inspectedIds = [...inspectionRows];
+    const finalDetails = await group(checkpoint, inspectedIds, readDetail);
     for (const id of inspectedIds) {
       if (!unchanged(improvementDetails.get(id), finalDetails.get(id))) throw Error();
     }
